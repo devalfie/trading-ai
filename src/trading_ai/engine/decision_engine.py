@@ -1,0 +1,331 @@
+"""
+trading_ai.engine.decision_engine
+====================================
+The Decision Engine is the central coordinator — the "AI brain".
+
+It orchestrates the full trading pipeline:
+  1. Receive new bar data (MarketDataEvent)
+  2. Run SignalGenerator to produce candidate signals
+  3. Pass signals through RiskManager for validation & sizing
+  4. Submit approved orders to the broker
+  5. Publish events for downstream consumers (portfolio, dashboard)
+  6. Attach human-readable explanations to every trade
+
+Thread-safe: designed to run in a background thread or async context.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+import pandas as pd
+from loguru import logger
+
+from trading_ai.brokers.base import AbstractBroker
+from trading_ai.core.events import (
+    EventBus, FillEvent, MarketDataEvent, OrderEvent, SignalEvent,
+)
+from trading_ai.core.models import (
+    Order, OrderSide, OrderStatus, PortfolioSnapshot, RiskParameters,
+    Signal, SignalDirection, TimeFrame,
+)
+from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+from trading_ai.explainability.explainer import TradeExplainer
+from trading_ai.risk.risk_manager import RiskCheckStatus, RiskManager
+
+
+# ══════════════════════════════════════════════════════════════
+#  Engine configuration
+# ══════════════════════════════════════════════════════════════
+
+@dataclass
+class EngineConfig:
+    """Tunable parameters for the DecisionEngine."""
+    # Data
+    primary_timeframe:  TimeFrame      = TimeFrame.H1
+    secondary_timeframes: list[TimeFrame] = field(
+        default_factory=lambda: [TimeFrame.D1, TimeFrame.H4, TimeFrame.H1, TimeFrame.M15]
+    )
+    lookback_bars:      int            = 300
+
+    # Trading mode
+    paper_mode:         bool           = True         # never submit live orders in paper mode
+    trading_enabled:    bool           = True         # execute approved orders when True
+    allow_short:        bool           = True
+    close_on_reversal:  bool           = True         # close long on short signal
+
+    # Signal gating
+    min_bars_between_signals: int      = 3            # avoid whipsawing
+    max_signals_per_day:      int      = 5
+
+
+# ══════════════════════════════════════════════════════════════
+#  Portfolio tracker (lightweight in-engine version)
+# ══════════════════════════════════════════════════════════════
+
+class _PortfolioTracker:
+    """Minimal portfolio state tracker embedded in the decision engine."""
+
+    def __init__(self, initial_capital: float) -> None:
+        self.initial_capital = initial_capital
+        self.peak_equity     = initial_capital
+        self._daily_pnl_start: float | None = None
+        self._weekly_pnl_start: float | None = None
+
+    def snapshot(self, broker: AbstractBroker) -> PortfolioSnapshot:
+        """Pull current account state from broker and build a snapshot."""
+        try:
+            account   = broker.get_account()
+            positions = broker.get_positions()
+            open_orders = broker.get_open_orders()
+        except Exception as exc:
+            logger.warning(f"Failed to fetch broker state: {exc}")
+            account     = type("A", (), {"cash": 0, "equity": 0})()
+            positions   = []
+            open_orders = []
+
+        equity = getattr(account, "equity", 0.0)
+        self.peak_equity = max(self.peak_equity, equity)
+        current_dd = (self.peak_equity - equity) / self.peak_equity if self.peak_equity > 0 else 0.0
+
+        if self._daily_pnl_start is None:
+            self._daily_pnl_start = equity
+        if self._weekly_pnl_start is None:
+            self._weekly_pnl_start = equity
+
+        return PortfolioSnapshot(
+            timestamp       = datetime.now(timezone.utc),
+            cash            = getattr(account, "cash", 0.0),
+            equity          = equity,
+            positions       = tuple(positions),
+            open_orders     = tuple(open_orders),
+            total_pnl       = equity - self.initial_capital,
+            daily_pnl       = equity - (self._daily_pnl_start or equity),
+            weekly_pnl      = equity - (self._weekly_pnl_start or equity),
+            max_drawdown    = 0.0,
+            current_drawdown = current_dd,
+        )
+
+
+# ══════════════════════════════════════════════════════════════
+#  Decision Engine
+# ══════════════════════════════════════════════════════════════
+
+class DecisionEngine:
+    """
+    Main trading decision engine.
+
+    Parameters
+    ----------
+    broker            : Concrete broker (PaperBroker or AlpacaBroker)
+    signal_generators : One SignalGenerator per traded symbol
+    risk_params       : Risk configuration
+    event_bus         : Event bus for pub/sub integration
+    config            : Engine configuration
+    initial_capital   : Starting capital (for portfolio tracking)
+    """
+
+    def __init__(
+        self,
+        broker:            AbstractBroker,
+        signal_generators: dict[str, SignalGenerator],
+        risk_params:       RiskParameters | None        = None,
+        event_bus:         EventBus | None              = None,
+        config:            EngineConfig | None          = None,
+        initial_capital:   float                        = 100_000.0,
+    ) -> None:
+        self._broker    = broker
+        self._generators = signal_generators
+        self._bus       = event_bus or EventBus()
+        self._config    = config or EngineConfig()
+        self._risk      = RiskManager(params=risk_params, event_bus=self._bus)
+        self._explainer = TradeExplainer()
+        self._portfolio = _PortfolioTracker(initial_capital)
+        self._lock      = threading.Lock()
+        self._running   = False
+
+        # Per-symbol state
+        self._bars:          dict[str, pd.DataFrame]        = {}
+        self._last_signal:   dict[str, datetime | None]     = {s: None for s in signal_generators}
+        self._signal_count_today: dict[str, int]            = {}
+        self._open_signals:  dict[str, Signal | None]       = {s: None for s in signal_generators}
+
+        # Subscribe to fill events to update risk state
+        self._bus.register(FillEvent, self._on_fill)
+
+        logger.info(
+            f"DecisionEngine ready | mode={'PAPER' if config and config.paper_mode else 'LIVE'} "
+            f"| symbols={list(signal_generators.keys())}"
+        )
+
+    # ── Public API ───────────────────────────────────────────
+
+    def on_bar(self, symbol: str, df: pd.DataFrame) -> Signal | None:
+        """
+        Process a new bar for a symbol.
+
+        Called by the data feed on every new closed bar.
+        Runs the full analysis → signal → risk → order pipeline.
+
+        Returns the Signal if one was emitted, else None.
+        """
+        with self._lock:
+            self._bars[symbol] = df
+
+        # ── Rate limiting ─────────────────────────────────────
+        if not self._can_signal(symbol):
+            return None
+
+        # ── Generate signal ───────────────────────────────────
+        generator = self._generators.get(symbol)
+        if generator is None:
+            return None
+
+        signal = generator.generate(df_primary=df)
+        if signal is None:
+            return None
+
+        # Publish signal event for dashboard
+        self._bus.publish(SignalEvent(signal=signal))
+
+        # ── Handle close signals ──────────────────────────────
+        current_pos = self._broker.get_position(symbol)
+        if self._config.close_on_reversal and current_pos is not None:
+            if (signal.direction == SignalDirection.LONG  and current_pos.side == OrderSide.SELL
+            or  signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY):
+                self._close_position(symbol, reason="reversal signal")
+
+        # ── Validate asset eligibility before risk checks ───────────────
+        if signal.direction in (SignalDirection.LONG, SignalDirection.SHORT):
+            try:
+                asset_info = self._broker.get_asset_info(symbol)
+                if not asset_info.tradeable:
+                    logger.warning(f"{symbol} is not tradeable right now; skipping signal.")
+                    return signal
+                if signal.direction == SignalDirection.SHORT:
+                    if not self._config.allow_short:
+                        logger.info("Shorting disabled — signal will not create a new short order.")
+                        return signal
+                    if not asset_info.marginable:
+                        logger.warning(
+                            f"{symbol} is not marginable; skipping short signal to avoid Alpaca reject."
+                        )
+                        return signal
+                    if not asset_info.shortable:
+                        logger.warning(
+                            f"Shorting not supported for {symbol}; skipping short signal."
+                        )
+                        return signal
+            except Exception as exc:
+                logger.debug(f"Unable to verify asset tradeability for {symbol}: {exc}")
+
+        # ── Validate signal via risk manager ──────────────────
+        portfolio  = self._portfolio.snapshot(self._broker)
+        risk_result = self._risk.evaluate(
+            signal    = signal,
+            portfolio = portfolio,
+            market_data = df,
+            price     = signal.entry_price,
+        )
+
+        if not risk_result.approved:
+            logger.debug(f"Signal rejected: {risk_result.reason}")
+            return signal   # return the signal even if not traded
+
+        order = risk_result.order
+        assert order is not None
+
+        explanation = self._explainer.explain(signal, order, risk_result)
+        logger.info(f"\n{explanation}")
+
+        if not self._config.trading_enabled:
+            logger.info("Trading disabled — signal generated but order submission skipped.")
+            return signal
+
+        try:
+            submitted = self._broker.submit_order(order)
+            self._bus.publish(OrderEvent(order=submitted, action="created"))
+            self._last_signal[symbol]           = datetime.now(timezone.utc)
+            self._signal_count_today[symbol]    = self._signal_count_today.get(symbol, 0) + 1
+            self._open_signals[symbol]          = signal
+        except Exception as exc:
+            logger.error(f"Order submission failed: {exc}")
+
+        return signal
+
+    def process_market_event(self, event: MarketDataEvent) -> None:
+        """Handler for MarketDataEvent — called by the event bus."""
+        bar = event.bar
+        # Retrieve the full DataFrame from bar store
+        df = self._bars.get(bar.symbol)
+        if df is not None:
+            self.on_bar(bar.symbol, df)
+
+    def emergency_stop(self, reason: str = "manual") -> None:
+        """Halt all trading and close all positions."""
+        self._risk.emergency_stop(reason)
+        logger.critical(f"Emergency stop — closing all positions: {reason}")
+        try:
+            self._broker.close_all_positions()
+        except Exception as exc:
+            logger.error(f"Failed to close positions during emergency stop: {exc}")
+
+    # ── Position management ───────────────────────────────────
+
+    def _close_position(self, symbol: str, reason: str = "") -> None:
+        """Close an open position with a market order."""
+        try:
+            order = self._broker.close_position(symbol, notes=reason)
+            if order:
+                self._bus.publish(OrderEvent(order=order, action="created"))
+                logger.info(f"Closed {symbol} position: {reason}")
+        except Exception as exc:
+            logger.error(f"Failed to close {symbol}: {exc}")
+
+    # ── Rate limiting ─────────────────────────────────────────
+
+    def _can_signal(self, symbol: str) -> bool:
+        """Return False if we should throttle signals for this symbol."""
+        # Check cooldown (bars since last signal)
+        last = self._last_signal.get(symbol)
+        if last is not None:
+            elapsed = (datetime.now(timezone.utc) - last).total_seconds()
+            min_seconds = (self._config.min_bars_between_signals
+                           * self._config.primary_timeframe.seconds)
+            if elapsed < min_seconds:
+                return False
+
+        # Check daily signal limit
+        today_count = self._signal_count_today.get(symbol, 0)
+        if today_count >= self._config.max_signals_per_day:
+            return False
+
+        return True
+
+    # ── Event handlers ────────────────────────────────────────
+
+    def _on_fill(self, event: FillEvent) -> None:
+        """Update risk manager state when a fill arrives."""
+        fill = event.fill
+        # In a full system, look up the corresponding trade's PnL
+        # here we just log it
+        logger.debug(f"Fill received: {fill.side.value} {fill.quantity} {fill.symbol} @ {fill.price}")
+
+    # ── Status ────────────────────────────────────────────────
+
+    def status(self) -> dict[str, Any]:
+        """Return engine status dict for the dashboard / health check."""
+        portfolio = self._portfolio.snapshot(self._broker)
+        return {
+            "running":         self._running,
+            "paper_mode":      self._config.paper_mode,
+            "symbols":         list(self._generators.keys()),
+            "equity":          portfolio.equity,
+            "open_positions":  portfolio.position_count,
+            "daily_pnl":       portfolio.daily_pnl,
+            "risk_halted":     self._risk.is_halted,
+            "risk_status":     self._risk.status_report(),
+        }

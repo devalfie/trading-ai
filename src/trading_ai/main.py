@@ -1,0 +1,636 @@
+"""
+trading_ai.main
+================
+CLI entry point.
+
+Commands
+--------
+  demo      Zero-config demo — see the whole system in 20 seconds
+  setup     Interactive first-run configuration wizard
+  status    Health check — packages, connectivity, saved models
+  analyse   Instant signal analysis for any symbol
+  backtest  Full historical backtest with optional ML training
+  run       Live / paper trading engine
+  dashboard Launch the monitoring dashboard (standalone)
+
+Examples
+--------
+  trading-ai demo
+  trading-ai setup
+  trading-ai status
+  trading-ai analyse AAPL
+  trading-ai backtest --symbol AAPL --start 2022-01-01 --train-ml
+  trading-ai run --symbols AAPL,MSFT --paper --with-dashboard
+  trading-ai dashboard --port 8050
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import click
+from loguru import logger
+
+from trading_ai.cli.ui import console, error, info, print_banner, rule, section, success, tip, warn
+
+
+def _load_env_file(env_path: Path | str = ".env") -> None:
+    path = Path(env_path)
+    if not path.exists():
+        return
+
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+# ── Logging ┒─────────────────────────────────────────────────
+
+
+# ── Logging ──────────────────────────────────────────────────
+
+def _configure_logging(log_level: str = "WARNING", log_file: str | None = None) -> None:
+    logger.remove()
+    logger.add(
+        sys.stderr,
+        level=log_level,
+        format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | "
+               "<cyan>{name}</cyan> — <level>{message}</level>",
+        colorize=True,
+    )
+    if log_file:
+        logger.add(log_file, level="DEBUG", rotation="10 MB", retention="7 days", compression="gz")
+
+
+# ── Root group ────────────────────────────────────────────────
+
+@click.group(
+    help="🤖 Trading AI — Professional Autonomous Trading Platform",
+    context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 100},
+)
+@click.option("--log-level", default="WARNING",
+              type=click.Choice(["DEBUG", "INFO", "WARNING", "ERROR"]),
+              help="Log verbosity (default: WARNING — quiet)")
+@click.option("--log-file", default=None, metavar="PATH",
+              help="Write full DEBUG log to file")
+@click.pass_context
+def cli(ctx: click.Context, log_level: str, log_file: str | None) -> None:
+    ctx.ensure_object(dict)
+    ctx.obj["log_level"] = log_level
+    _load_env_file()
+    _configure_logging(log_level, log_file)
+
+
+# ══════════════════════════════════════════════════════════════
+#  DEMO
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.option("--symbol", default="AAPL", show_default=True,
+              help="Ticker to demo with")
+@click.option("--since",  default="2021-01-01", show_default=True,
+              help="Start date (YYYY-MM-DD)")
+def demo(symbol: str, since: str) -> None:
+    """
+    🎬 Zero-config live demo — the whole system in ~20 seconds.
+
+    \b
+    Downloads real market data, detects the market regime,
+    generates AI signals, runs a full backtest, shows an equity
+    curve, and prints sample trade explanations — all with no
+    configuration needed.
+
+    \b
+    Examples:
+      trading-ai demo
+      trading-ai demo --symbol MSFT --since 2022-01-01
+    """
+    from trading_ai.cli.demo import run_demo
+    run_demo(symbol=symbol.upper(), since=since)
+
+
+# ══════════════════════════════════════════════════════════════
+#  SETUP
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.option("--env-file", default=".env", show_default=True, metavar="PATH",
+              help="Path to write the .env configuration file")
+def setup(env_file: str) -> None:
+    """
+    🔧 Interactive first-run configuration wizard.
+
+    \b
+    Walks you through:
+      • Dependency check
+      • Broker selection (Alpaca, IB, Binance, paper-only)
+      • API key entry
+      • Risk parameter configuration
+      • .env file generation and test
+
+    \b
+    Example:
+      trading-ai setup
+      trading-ai setup --env-file /etc/trading/.env
+    """
+    from trading_ai.cli.setup_wizard import run_setup_wizard
+    run_setup_wizard(env_path=Path(env_file))
+
+
+# ══════════════════════════════════════════════════════════════
+#  STATUS
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.option("--env-file", default=".env", show_default=True, metavar="PATH",
+              help="Path to .env configuration file")
+def status(env_file: str) -> None:
+    """
+    🩺 System health check.
+
+    \b
+    Shows:
+      • Which Python packages are installed / missing
+      • Configured broker and API keys
+      • Live connectivity test (Yahoo Finance, Alpaca)
+      • Saved ML models
+      • Recent backtest reports
+
+    \b
+    Example:
+      trading-ai status
+    """
+    from trading_ai.cli.status import run_status
+    run_status(env_path=Path(env_file))
+
+
+# ══════════════════════════════════════════════════════════════
+#  ANALYSE
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.argument("symbol")
+@click.option("--days", default=365, show_default=True,
+              help="Lookback period in trading days")
+@click.option("--timeframe", default="1d",
+              type=click.Choice(["1m","5m","15m","1h","4h","1d"]),
+              help="Bar resolution")
+def analyse(symbol: str, days: int, timeframe: str) -> None:
+    """
+    📊 Instant signal analysis for SYMBOL — no backtesting, just signals.
+
+    \b
+    Detects market regime, runs all indicators, and shows a full
+    signal breakdown with confidence scores for each component.
+
+    \b
+    Examples:
+      trading-ai analyse AAPL
+      trading-ai analyse BTC-USD --days 90 --timeframe 1h
+      trading-ai analyse EURUSD=X
+    """
+    from trading_ai.core.models import TimeFrame
+    from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+    from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+    from trading_ai.analysis.market_regime import detect_regime
+
+    tf_map = {"1m": TimeFrame.M1, "5m": TimeFrame.M5, "15m": TimeFrame.M15,
+              "1h": TimeFrame.H1, "4h": TimeFrame.H4, "1d": TimeFrame.D1}
+    tf     = tf_map.get(timeframe, TimeFrame.D1)
+    sym    = symbol.upper()
+
+    print_banner(f"Signal Analysis — {sym}")
+    rule()
+
+    provider = YFinanceProvider(cache_ttl_seconds=60)
+    start    = datetime.utcnow() - timedelta(days=days)
+
+    with console.status(f"[accent]Downloading {sym} data …[/accent]"):
+        try:
+            df = provider.get_bars(sym, tf, start=start)
+        except Exception as exc:
+            error(f"Data download failed: {exc}")
+            tip("Check the symbol and try again. Crypto format: BTC-USD, Forex: EURUSD=X")
+            return
+
+    success(f"[accent]{len(df):,}[/accent] bars loaded  "
+            f"([muted]{df.index[0].date()} → {df.index[-1].date()}[/muted])")
+
+    # Regime
+    console.print()
+    section("Market Regime")
+    regime = detect_regime(df)
+    ICONS  = {"trending_bull": "🐂", "trending_bear": "🐻", "sideways": "➡️ ",
+               "high_volatility": "⚡", "low_volatility": "😴", "unknown": "❓"}
+    icon   = ICONS.get(regime.regime.value, "●")
+    console.print(f"  {icon}  [bold accent]{regime.regime.value.replace('_',' ').title()}[/bold accent]  "
+                  f"[muted]confidence {regime.confidence:.0%}[/muted]")
+
+    # Signal
+    console.print()
+    section("AI Signal")
+    gen    = SignalGenerator(sym, config=GeneratorConfig(min_composite_score=0.01))
+    signal = gen.generate(df_primary=df)
+
+    if signal:
+        console.print(signal.explain())
+    else:
+        warn("No directional signal at this time.")
+        info("The market may be in a neutral / ambiguous state.")
+
+    console.print()
+    rule()
+    console.print()
+
+
+# ══════════════════════════════════════════════════════════════
+#  BACKTEST
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.option("--symbol",   default="AAPL",       show_default=True, help="Ticker symbol")
+@click.option("--start",    default="2022-01-01",  show_default=True, help="Start date YYYY-MM-DD")
+@click.option("--end",      default=None,           help="End date YYYY-MM-DD (default: today)")
+@click.option("--capital",  default=100_000.0,     show_default=True, help="Starting capital ($)")
+@click.option("--output",   default="reports",     show_default=True, help="Output directory")
+@click.option("--train-ml", is_flag=True, default=False, help="Train XGBoost before backtest")
+@click.option("--walk-forward", is_flag=True, default=False, help="Walk-forward validation")
+@click.option("--monte-carlo",  is_flag=True, default=False, help="Monte Carlo simulation (1000 paths)")
+@click.option("--html/--no-html", default=True, help="Save HTML report (default: yes)")
+def backtest(
+    symbol: str, start: str, end: str | None, capital: float,
+    output: str, train_ml: bool, walk_forward: bool, monte_carlo: bool, html: bool,
+) -> None:
+    """
+    📈 Full historical backtest with performance report.
+
+    \b
+    Downloads data, trains optional ML models, runs bar-by-bar
+    simulation with realistic costs, and saves an HTML report
+    with interactive Plotly charts.
+
+    \b
+    Examples:
+      trading-ai backtest --symbol AAPL --start 2022-01-01
+      trading-ai backtest --symbol NVDA --start 2020-01-01 --train-ml --walk-forward
+      trading-ai backtest --symbol BTC-USD --start 2021-01-01 --monte-carlo
+    """
+    from trading_ai.backtesting.backtester import Backtester, BacktestConfig
+    from trading_ai.backtesting.reporter import BacktestReporter
+    from trading_ai.core.models import TimeFrame
+    from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+    from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+
+    sym = symbol.upper()
+    print_banner(f"Backtest — {sym}")
+    rule()
+
+    info(f"Period  : {start} → {end or 'today'}")
+    info(f"Capital : ${capital:,.0f}")
+    info(f"Options : {'ML ' if train_ml else ''}{'Walk-forward ' if walk_forward else ''}{'Monte-Carlo' if monte_carlo else ''}")
+    console.print()
+
+    provider = YFinanceProvider(cache_ttl_seconds=300)
+    start_dt = datetime.fromisoformat(start)
+    end_dt   = datetime.fromisoformat(end) if end else datetime.utcnow()
+
+    with console.status("[accent]Downloading data …[/accent]"):
+        try:
+            df = provider.get_bars(sym, TimeFrame.D1, start=start_dt, end=end_dt)
+        except Exception as exc:
+            error(f"Data download failed: {exc}")
+            return
+
+    success(f"[accent]{len(df):,}[/accent] bars  [muted]{df.index[0].date()} → {df.index[-1].date()}[/muted]")
+
+    if len(df) < 250:
+        error("Not enough data — need ≥ 250 bars. Try an earlier start date.")
+        return
+
+    # Optional ML
+    ensemble = None
+    if train_ml:
+        section("Training ML Ensemble")
+        from trading_ai.models.xgboost_model import XGBoostModel
+        from trading_ai.models.ensemble import ModelEnsemble, WeightingStrategy
+
+        train_size = int(len(df) * 0.7)
+        xgb        = XGBoostModel(name="xgb", lookback=min(800, train_size - 50))
+        ensemble   = ModelEnsemble([xgb], strategy=WeightingStrategy.CONFIDENCE)
+
+        with console.status("[accent]Training XGBoost (walk-forward CV) …[/accent]"):
+            try:
+                metrics = ensemble.train(df.head(train_size))
+                success(f"CV accuracy: [accent]{metrics.get('xgb_cv_accuracy', 0):.1%}[/accent]  "
+                        f"features: [accent]{int(metrics.get('xgb_n_features', 0))}[/accent]")
+            except Exception as exc:
+                warn(f"ML training failed: {exc} — continuing without ML")
+                ensemble = None
+
+    gen    = SignalGenerator(sym, ml_ensemble=ensemble,
+                             config=GeneratorConfig(min_composite_score=0.15))
+    config = BacktestConfig(initial_capital=capital, warmup_bars=200)
+    bt     = Backtester(gen, config)
+
+    import time
+    section("Running Simulation")
+    t0 = time.time()
+
+    if walk_forward:
+        with console.status("[accent]Running walk-forward validation …[/accent]"):
+            reports = bt.walk_forward(df, n_periods=3)
+        success(f"Walk-forward complete: [accent]{len(reports)}[/accent] out-of-sample periods")
+        report = reports[-1] if reports else None
+        for i, r in enumerate(reports):
+            console.print(f"  Period {i+1}: "
+                          f"return=[accent]{r.metrics.total_return:+.2%}[/accent]  "
+                          f"sharpe=[accent]{r.metrics.sharpe_ratio:.2f}[/accent]  "
+                          f"trades=[accent]{r.metrics.total_trades}[/accent]")
+    else:
+        with console.status("[accent]Running bar-by-bar simulation …[/accent]"):
+            report = bt.run(df, symbol=sym)
+
+    if report is None:
+        error("No results generated.")
+        return
+
+    elapsed = time.time() - t0
+    success(f"Done in [accent]{elapsed:.1f}s[/accent]  "
+            f"([accent]{len(df)/elapsed:.0f}[/accent] bars/sec)")
+
+    # Results table
+    console.print()
+    section("Results")
+    m = report.metrics
+    from trading_ai.cli.ui import metrics_table, ascii_equity_curve
+    console.print(metrics_table({
+        "total_return":   m.total_return,
+        "cagr":           m.cagr,
+        "max_drawdown":   m.max_drawdown,
+        "sharpe_ratio":   m.sharpe_ratio,
+        "sortino_ratio":  m.sortino_ratio,
+        "calmar_ratio":   m.calmar_ratio,
+        "total_trades":   m.total_trades,
+        "win_rate":       m.win_rate,
+        "profit_factor":  m.profit_factor,
+        "expectancy":     m.expectancy,
+        "best_trade":     m.best_trade,
+        "worst_trade":    m.worst_trade,
+    }, title=f"Backtest — {sym}  {start} → {end or 'today'}"))
+
+    # Equity curve
+    console.print()
+    console.print(ascii_equity_curve(report.equity_curve.tolist(), width=64, height=10))
+
+    # Monte Carlo
+    if monte_carlo and not report.trades.empty and len(report.trades) >= 5:
+        console.print()
+        section("Monte Carlo (1000 paths)")
+        with console.status("[accent]Resampling …[/accent]"):
+            mc = bt.monte_carlo(report.trades, n_sims=1000, initial_capital=capital)
+        if mc:
+            color = "green" if mc.get("median_final", 0) >= capital else "red"
+            success(f"Median end equity : [{color}]${mc['median_final']:>12,.0f}[/{color}]")
+            info(   f"5th  percentile   : [red]${mc['p5_final']:>12,.0f}[/red]")
+            info(   f"95th percentile   : [green]${mc['p95_final']:>12,.0f}[/green]")
+            info(   f"Prob of profit    : [accent]{mc['prob_profit']:.1%}[/accent]")
+
+    # Save report
+    reporter  = BacktestReporter()
+    out_dir   = Path(output)
+    csv_path  = reporter.save_csv(report, out_dir / f"trades_{sym}_{start}.csv")
+
+    if html:
+        html_path = reporter.save_html(report, out_dir / f"backtest_{sym}_{start}.html")
+        console.print()
+        success(f"HTML report → [highlight]{html_path}[/highlight]")
+        tip(f"Open in browser: [highlight]python -m http.server 8080 --directory {out_dir}[/highlight]")
+
+    success(f"Trade log   → [highlight]{csv_path}[/highlight]")
+    console.print()
+
+
+# ══════════════════════════════════════════════════════════════
+#  RUN
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.option("--symbols",  default="AAPL,MSFT",  show_default=True,
+              help="Comma-separated list of tickers")
+@click.option("--broker", type=click.Choice(["paper","alpaca"]), default="paper",
+              help="Broker to use for live trading")
+@click.option("--paper/--live", default=True,
+              help="Use paper trading mode (default) or live mode")
+@click.option("--trade/--no-trade", default=True,
+              help="Enable or disable live order submission")
+@click.option("--allow-short/--no-short", default=True,
+              help="Enable or disable short orders")
+@click.option("--capital",  default=100_000.0,    show_default=True, help="Starting capital ($)")
+@click.option("--timeframe", default="1h",
+              type=click.Choice(["15m","1h","4h","1d"]),
+              help="Trading timeframe")
+@click.option("--with-dashboard", is_flag=True, default=False,
+              help="Launch dashboard at http://localhost:8050")
+def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
+        capital: float, timeframe: str, with_dashboard: bool) -> None:
+    """
+    🚀 Start the live trading engine (paper or live).
+
+    \b
+    Runs a continuous loop: fetches the latest bar for each symbol,
+    generates signals, validates risk, and submits orders. Press
+    Ctrl+C to stop cleanly.
+
+    \b
+    Examples:
+      trading-ai run --symbols AAPL --paper --with-dashboard
+      trading-ai run --symbols AAPL,MSFT,NVDA --paper --timeframe 1h
+      trading-ai run --symbols BTC-USD --paper --timeframe 15m
+    """
+    import time
+
+    from trading_ai.brokers.paper import PaperBroker
+    from trading_ai.brokers.alpaca import AlpacaBroker
+    from trading_ai.core.events import EventBus
+    from trading_ai.core.models import RiskParameters, TimeFrame
+    from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+    from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
+    from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+
+    symbol_list = [s.strip().upper() for s in symbols.split(",")]
+    tf_map      = {"15m": TimeFrame.M15, "1h": TimeFrame.H1,
+                   "4h": TimeFrame.H4,   "1d": TimeFrame.D1}
+    tf          = tf_map.get(timeframe, TimeFrame.H1)
+    interval    = tf.seconds
+    paper_mode  = broker == "paper" or paper
+
+    print_banner(f"{broker.upper()} Trading Engine")
+    rule()
+    info(f"Broker   : {broker}")
+    info(f"Symbols  : {', '.join(symbol_list)}")
+    info(f"Capital  : ${capital:,.0f}")
+    info(f"Timeframe: {timeframe}  (refresh every {interval}s)")
+    info(f"Trading  : {'enabled' if trade else 'disabled'}")
+    info(f"Shorting : {'enabled' if allow_short else 'disabled'}")
+    if broker == "alpaca":
+        if paper_mode:
+            success("Mode: [green]ALPACA PAPER TRADING[/green]")
+        else:
+            warn("Mode: [red]ALPACA LIVE TRADING[/red] — real money at risk!")
+    else:
+        success("Mode: [green]PAPER BROKER[/green] — no real orders will be placed")
+    console.print()
+
+    event_bus  = EventBus()
+    provider   = YFinanceProvider(cache_ttl_seconds=60)
+    if broker == "alpaca":
+        alpaca_base_url = (
+            "https://paper-api.alpaca.markets"
+            if paper_mode
+            else "https://api.alpaca.markets"
+        )
+        try:
+            broker_instance = AlpacaBroker(base_url=alpaca_base_url)
+        except Exception as exc:
+            error(f"Alpaca broker setup failed: {exc}")
+            return
+    else:
+        broker_instance = PaperBroker(initial_capital=capital)
+
+    try:
+        broker_instance.connect()
+    except Exception as exc:
+        error(f"Broker connection failed: {exc}")
+        return
+
+    broker = broker_instance
+
+    generators = {
+        sym: SignalGenerator(sym, config=GeneratorConfig(min_composite_score=0.15))
+        for sym in symbol_list
+    }
+
+    engine = DecisionEngine(
+        broker=broker,
+        signal_generators=generators,
+        risk_params=RiskParameters(),
+        event_bus=event_bus,
+        config=EngineConfig(
+            paper_mode=paper_mode,
+            trading_enabled=trade,
+            allow_short=allow_short,
+            primary_timeframe=tf,
+        ),
+        initial_capital=capital,
+    )
+
+    if with_dashboard:
+        import threading
+        from trading_ai.dashboard.app import run_dashboard
+        threading.Thread(
+            target=run_dashboard,
+            kwargs={"engine": engine, "broker": broker, "port": 8050, "debug": False},
+            daemon=True,
+        ).start()
+        success("Dashboard → [highlight]http://localhost:8050[/highlight]")
+
+    success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
+
+    try:
+        while True:
+            section(f"Bar update  {datetime.utcnow().strftime('%H:%M:%S UTC')}")
+            for sym in symbol_list:
+                try:
+                    max_history_days = 60 if tf in (TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1) else 365
+                    end = datetime.utcnow()
+                    start = end - timedelta(days=max_history_days)
+                    df = provider.get_bars(sym, tf, start=start, end=end)
+                    if df.empty:
+                        warn(f"{sym}: no data")
+                        continue
+                    # Update price in broker when supported (paper broker only)
+                    if hasattr(broker, "set_price"):
+                        broker.set_price(sym, float(df["close"].iloc[-1]))
+                    signal = engine.on_bar(sym, df)
+                    if signal:
+                        dir_color = "green" if signal.direction.value == "long" else "red"
+                        console.print(
+                            f"  [{dir_color}]{'↑' if signal.direction.value == 'long' else '↓'}[/{dir_color}] "
+                            f"[accent]{sym}[/accent]  {signal.direction.value.upper():5s}  "
+                            f"conf=[accent]{signal.confidence:.0%}[/accent]  "
+                            f"[muted]{signal.regime.value}[/muted]"
+                        )
+                    else:
+                        console.print(f"  [muted]→ {sym}  no signal[/muted]")
+                except Exception as exc:
+                    warn(f"{sym}: {exc}")
+
+            acct = broker.get_account()
+            pnl  = acct.equity - capital
+            pnl_c = "green" if pnl >= 0 else "red"
+            positions = broker.get_positions()
+            console.print(f"\n  Equity: [accent]${acct.equity:,.2f}[/accent]  "
+                          f"P&L: [{pnl_c}]{pnl:+,.2f}[/{pnl_c}]  "
+                          f"Positions: {len(positions)}\n")
+            if positions:
+                console.print("  Holdings:")
+                for pos in positions:
+                    console.print(
+                        f"    {pos.symbol:6s}  {pos.side.value.upper():4s}  "
+                        f"qty={pos.quantity:.4f}  "
+                        f"avg={pos.avg_entry_price:.2f}  "
+                        f"last={pos.last_price or 0:.2f}  "
+                        f"unrealised={pos.unrealised_pnl:+.2f}"
+                    )
+
+            info(f"Next update in {interval}s …")
+            time.sleep(interval)
+
+    except KeyboardInterrupt:
+        console.print()
+        warn("Stopping engine …")
+        engine.emergency_stop("user interrupt")
+        broker.print_summary()
+        success("Stopped cleanly.")
+
+
+# ══════════════════════════════════════════════════════════════
+#  DASHBOARD
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.option("--port",  default=8050, show_default=True, help="Port to listen on")
+@click.option("--debug", is_flag=True, default=False,     help="Enable Dash debug mode")
+def dashboard(port: int, debug: bool) -> None:
+    """
+    🌐 Launch the monitoring dashboard (standalone — no live engine).
+
+    \b
+    Opens a Plotly Dash web dashboard at http://localhost:<port>.
+    Perfect for reviewing backtest results or monitoring a running engine.
+
+    \b
+    Examples:
+      trading-ai dashboard
+      trading-ai dashboard --port 8080
+    """
+    from trading_ai.dashboard.app import run_dashboard
+    success(f"Dashboard → [highlight]http://localhost:{port}[/highlight]  [muted](Ctrl+C to stop)[/muted]")
+    run_dashboard(port=port, debug=debug)
+
+
+# ══════════════════════════════════════════════════════════════
+#  Module entry point
+# ══════════════════════════════════════════════════════════════
+
+if __name__ == "__main__":
+    cli()

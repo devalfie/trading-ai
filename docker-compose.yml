@@ -1,0 +1,73 @@
+# ============================================================
+# Trading AI — Docker Compose
+# Services: trading engine, dashboard, redis (state cache)
+# ============================================================
+
+version: "3.9"
+
+services:
+  # ── Trading Engine ──────────────────────────────────────────
+  trading-engine:
+    build:
+      context: .
+      target: runtime
+    container_name: trading-ai-engine
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - PYTHONPATH=/app/src
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models
+      - ./data:/app/data
+    command: ["python", "-m", "trading_ai.main", "run"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import trading_ai"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - trading-net
+
+  # ── Dashboard ───────────────────────────────────────────────
+  dashboard:
+    build:
+      context: .
+      target: runtime
+    container_name: trading-ai-dashboard
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - PYTHONPATH=/app/src
+      - DASHBOARD_HOST=0.0.0.0
+      - DASHBOARD_PORT=8050
+    ports:
+      - "8050:8050"
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    command: ["python", "-m", "trading_ai.main", "dashboard"]
+    networks:
+      - trading-net
+    depends_on:
+      - trading-engine
+
+  # ── Redis — fast state cache & pub/sub ─────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: trading-ai-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    networks:
+      - trading-net
+
+volumes:
+  redis-data:
+
+networks:
+  trading-net:
+    driver: bridge

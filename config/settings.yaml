@@ -1,0 +1,102 @@
+# ============================================================
+# Trading AI — System Configuration
+# Override individual values via environment variables.
+# ============================================================
+
+system:
+  env: development          # development | production
+  log_level: INFO
+  log_file: logs/trading.log
+  timezone: UTC
+
+# ── Data ─────────────────────────────────────────────────────
+data:
+  primary_provider: yfinance
+  cache_ttl_seconds: 300
+  auto_adjust: true          # dividend/split adjusted prices
+
+# ── Default symbols ──────────────────────────────────────────
+universe:
+  stocks:
+    - AAPL
+    - MSFT
+    - NVDA
+    - GOOGL
+    - AMZN
+    - META
+    - TSLA
+  crypto:
+    - BTC-USD
+    - ETH-USD
+  etf:
+    - SPY
+    - QQQ
+    - IWM
+
+# ── Risk ─────────────────────────────────────────────────────
+risk:
+  max_daily_loss_pct: 0.02
+  max_weekly_loss_pct: 0.05
+  max_position_size_pct: 0.05
+  max_portfolio_exposure: 0.80
+  max_correlation: 0.70
+  max_leverage: 2.0
+  max_open_positions: 20
+  default_atr_multiplier: 2.0
+  kelly_fraction: 0.25
+  min_risk_reward: 1.5
+  min_confidence: 0.55
+
+# ── Signal generator ─────────────────────────────────────────
+signals:
+  weights:
+    trend: 0.20
+    momentum: 0.15
+    volume: 0.10
+    mtf: 0.20
+    ml_ensemble: 0.20
+    sentiment: 0.08
+    price_action: 0.07
+  min_composite_score: 0.15
+  regime_veto: true
+  sentiment_lookback_hours: 24
+
+# ── ML Models ────────────────────────────────────────────────
+ml:
+  enabled: true
+  model_dir: models/saved
+  retrain_frequency_days: 7
+  lookback_bars: 500
+  forward_bars: 5
+  label_threshold: 0.003       # % move to classify as directional
+
+  xgboost:
+    enabled: true
+    n_estimators: 500
+    learning_rate: 0.05
+    max_depth: 6
+
+  lstm:
+    enabled: false             # requires pip install torch
+    seq_len: 30
+    hidden_size: 128
+    epochs: 50
+
+  rl_ppo:
+    enabled: false             # requires pip install stable-baselines3
+    total_timesteps: 200000
+
+# ── Backtesting ──────────────────────────────────────────────
+backtesting:
+  commission_pct: 0.0005
+  slippage_pct: 0.0002
+  spread_pct: 0.0001
+  warmup_bars: 200
+  allow_short: true
+
+# ── Dashboard ────────────────────────────────────────────────
+dashboard:
+  host: 0.0.0.0
+  port: 8050
+  refresh_interval_ms: 5000
+  debug: false

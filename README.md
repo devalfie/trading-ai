@@ -1,0 +1,99 @@
+# Trading AI
+
+**A research platform for designing, back-testing and paper-trading algorithmic trading strategies in Python, with risk management built in from the start.**
+
+> Educational and research use only. Nothing here is financial advice. Back-test thoroughly and paper trade first; never risk money you can't afford to lose.
+
+## What's inside
+
+```text
+market data (yfinance / Alpaca)
+      │
+      ▼
+indicators ─ trend, momentum, volatility, volume, Fibonacci
+price action ─ support/resistance, breakouts, market structure
+market regime ─ trending / ranging / high or low volatility
+multi-timeframe alignment
+      │
+      ▼
+models ─ XGBoost/LightGBM ensemble, optional LSTM and PPO agent, meta-labelling
+sentiment ─ news headlines scored with VADER (optional)
+      │
+      ▼
+decision engine ─ adaptive signal weighting + plain-English explanation of each decision
+      │
+      ▼
+risk manager ─ position sizing (Kelly, ATR, fixed-fraction), daily/weekly loss limits,
+               drawdown circuit breaker, exposure and correlation caps
+      │
+      ▼
+broker ─ built-in paper broker or Alpaca paper account      ─▶  Dash dashboard
+```
+
+## Highlights
+
+- **No look-ahead back-testing.** The back-tester steps bar by bar, models commission and slippage, and fills stop-loss and take-profit orders against each bar's high and low.
+- **Robustness checks.** Walk-forward validation and Monte Carlo resampling of trade sequences show how fragile a result is, not just its best case.
+- **Performance metrics:** Sharpe, Sortino, Calmar, CAGR, max drawdown, win rate, profit factor and more, exported as an HTML report and a trade log CSV.
+- **Explainability.** Every signal comes with the factors that drove it, so a decision can be audited instead of trusted blindly.
+- **Risk first.** The risk manager can veto any trade, and an emergency stop flattens all positions.
+- **Engineering:** typed configuration with Pydantic settings, `loguru` logging, a Click CLI, a Docker image, and GitHub Actions CI.
+
+## Quick start
+
+Requires Python 3.11–3.13.
+
+```bash
+git clone https://github.com/devalfie/trading-ai.git
+cd trading-ai
+python -m pip install -e .            # core
+python -m pip install -e ".[all]"     # optional: PyTorch, RL, Alpaca, sentiment
+
+trading-ai demo                       # guided walkthrough on real market data
+trading-ai analyse AAPL --days 365    # indicators, regime and model signal for one symbol
+trading-ai backtest --symbol AAPL --start 2021-01-01 --capital 100000
+trading-ai dashboard                  # http://localhost:8050
+```
+
+No API keys are needed for analysis and back-testing. For paper trading through Alpaca, copy `.env.example` to `.env`, add paper-account keys, then:
+
+```bash
+trading-ai setup                                  # interactive configuration
+trading-ai run --symbols AAPL,MSFT --paper
+```
+
+On Windows, `START.bat` runs the setup steps for you (`start.sh` on macOS and Linux).
+
+## Docker
+
+```bash
+docker compose up --build
+```
+
+## Tests
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest
+```
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `src/trading_ai/indicators/` | Technical indicators |
+| `src/trading_ai/analysis/` | Price action, market regime, multi-timeframe and statistical analysis |
+| `src/trading_ai/models/` | ML models, ensemble, labelling and validation |
+| `src/trading_ai/rl/` | Trading environment and PPO agent |
+| `src/trading_ai/engine/` | Signal generation, adaptive weights and the decision engine |
+| `src/trading_ai/risk/` | Position sizing and the risk manager |
+| `src/trading_ai/backtesting/` | Back-tester, metrics and HTML reports |
+| `src/trading_ai/brokers/` | Paper broker and Alpaca integration |
+| `src/trading_ai/dashboard/` | Dash web dashboard |
+| `src/trading_ai/cli/` | Setup wizard, demo and status commands |
+| `config/` | Default settings (`settings.yaml`) |
+| `tests/` | pytest suite |
+
+## Limitations
+
+Back-test results depend heavily on data quality, costs and the period tested, and past performance doesn't predict future returns. Live (non-paper) trading is intentionally not the focus of this project.
