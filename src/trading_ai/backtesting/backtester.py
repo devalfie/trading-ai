@@ -5,12 +5,14 @@ Event-driven backtesting engine with realistic market simulation.
 
 Features
 --------
-  * Bar-by-bar simulation (no look-ahead bias)
-  * Commission and slippage models
-  * Stop-loss and take-profit execution
-  * Partial fills for limit orders
-  * Trading hours awareness
-  * Walk-forward validation
+  * Bar-by-bar simulation with no look-ahead: a signal computed on bar t's
+    close is filled at bar t+1's open (``fill_mode="next_open"``)
+  * Commission, spread and slippage models
+  * Gap-aware stop-loss / take-profit (a gap through the stop fills at the open)
+  * Correct long *and* short mark-to-market accounting
+  * Buy-and-hold benchmark, exposure and holding-period stats
+  * Walk-forward validation (each test window keeps its preceding history
+    as indicator warm-up, and ML is only ever trained on earlier data)
   * Monte Carlo simulation of equity paths
 
 Usage
@@ -65,6 +67,8 @@ class BacktestConfig:
     max_trades_per_day: int   = 5
     spread_pct:        float  = 0.0001     # bid-ask spread (half)
     seed:              int    = 42
+    fill_mode:         str    = "next_open"  # "next_open" (realistic) | "close" (legacy, optimistic)
+    lookback_window:   int    = 500         # bars of history handed to the generator (0 = all)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -86,10 +90,12 @@ class BacktestState:
 
     @property
     def equity(self) -> float:
-        return self.cash + sum(
-            p.quantity * (p.last_price or p.avg_entry_price)
-            for p in self.positions.values()
-        )
+        """Cash plus signed market value (shorts are a liability)."""
+        total = self.cash
+        for p in self.positions.values():
+            mv = p.quantity * (p.last_price or p.avg_entry_price)
+            total += mv if p.side == OrderSide.BUY else -mv
+        return total
 
 
 # ══════════════════════════════════════════════════════════════
@@ -114,129 +120,167 @@ class Backtester:
         self._generator = generator
         self.config     = config or BacktestConfig()
         self._rng       = random.Random(self.config.seed)
+        self._entry_bars: dict[str, int | None] = {}
 
     def run(
         self,
-        df:     pd.DataFrame,
-        symbol: str | None = None,
+        df:          pd.DataFrame,
+        symbol:      str | None = None,
+        trade_start: int | None = None,
     ) -> PerformanceReport:
         """
         Run a full backtest on df.
 
         Parameters
         ----------
-        df     : OHLCV DataFrame (sorted ascending)
-        symbol : Override symbol name (default: uses generator's symbol)
+        df          : OHLCV DataFrame (sorted ascending)
+        symbol      : Override symbol name (default: uses generator's symbol)
+        trade_start : First bar index on which trading may happen. Earlier
+                      bars are only used as indicator history. Defaults to
+                      ``config.warmup_bars``. Use it to keep ML training
+                      data out of the scored period.
 
         Returns
         -------
-        PerformanceReport with metrics, equity curve, and trade log
+        PerformanceReport with metrics, equity curve, trade log and benchmark
         """
         symbol = symbol or self._generator.symbol
         cfg    = self.config
-        rng    = self._rng
+        start  = max(cfg.warmup_bars, trade_start or 0)
+        if start >= len(df) - 1:
+            raise ValueError(
+                f"Not enough bars to backtest: have {len(df)}, trading starts at bar {start}"
+            )
+
+        opens  = df["open"].to_numpy(dtype=float)
+        highs  = df["high"].to_numpy(dtype=float)
+        lows   = df["low"].to_numpy(dtype=float)
+        closes = df["close"].to_numpy(dtype=float)
+        index  = df.index
 
         state  = BacktestState(cash=cfg.initial_capital)
-        state.equity_curve.append((df.index[0], cfg.initial_capital))
-
-        peak_equity = cfg.initial_capital
-        sizer       = PositionSizer(cfg.risk_params)
+        state.equity_curve.append((index[start - 1], cfg.initial_capital))
+        sizer  = PositionSizer(cfg.risk_params)
+        pending: Signal | None = None
+        bars_in_market = 0
 
         logger.info(
-            f"Backtest start: {symbol} | "
-            f"{len(df)} bars | "
-            f"capital={cfg.initial_capital:,.0f} | "
-            f"commission={cfg.commission_pct:.3%}"
+            f"Backtest start: {symbol} | {len(df) - start} trading bars "
+            f"(+{start} warm-up) | capital={cfg.initial_capital:,.0f} | "
+            f"commission={cfg.commission_pct:.3%} | fill={cfg.fill_mode}"
         )
 
-        for i in range(cfg.warmup_bars, len(df)):
-            bar     = df.iloc[i]
-            hist_df = df.iloc[: i + 1]
-            ts      = df.index[i]
-            price   = float(bar["close"])
+        for i in range(start, len(df)):
+            ts = index[i]
 
-            # Update last_price on open positions
-            for pos in state.positions.values():
-                pos.last_price = price
-
-            # Day boundary reset
             day_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)[:10]
             if day_str != state.current_day:
                 state.daily_trades = 0
                 state.current_day  = day_str
 
-            # Update equity curve
+            # 1. Execute yesterday's decision at today's open
+            if pending is not None:
+                self._execute_signal(state, symbol, pending, opens[i], ts, i, sizer, df.iloc[: i])
+                pending = None
+
+            # 2. Intrabar stop / target (gap-aware)
+            self._check_stops(state, opens[i], highs[i], lows[i], ts, i)
+
+            # 3. Mark to market at the close
+            for pos in state.positions.values():
+                pos.last_price = closes[i]
+            if state.positions:
+                bars_in_market += 1
             state.equity_curve.append((ts, state.equity))
-            peak_equity = max(peak_equity, state.equity)
 
-            # Check for stop-loss / take-profit hits
-            self._check_stops(state, bar, ts)
-
-            # Rate limit
-            if state.daily_trades >= cfg.max_trades_per_day:
+            if i == len(df) - 1 or state.daily_trades >= cfg.max_trades_per_day:
                 continue
 
-            # Generate signal
-            signal = self._generator.generate(df_primary=hist_df)
+            # 4. Decide on information up to and including this bar's close
+            lo = 0 if cfg.lookback_window <= 0 else max(0, i + 1 - cfg.lookback_window)
+            signal = self._generator.generate(df_primary=df.iloc[lo: i + 1])
             if signal is None:
                 continue
-
             state.signals.append(signal)
 
-            # Handle position closes on reversal
-            if symbol in state.positions:
-                current_side = state.positions[symbol].side
-                if (signal.direction == SignalDirection.LONG and current_side == OrderSide.SELL
-                 or signal.direction == SignalDirection.SHORT and current_side == OrderSide.BUY):
-                    self._close_position(state, symbol, price, ts, reason="reversal")
+            if cfg.fill_mode == "close":
+                self._execute_signal(state, symbol, signal, closes[i], ts, i, sizer, df.iloc[: i + 1])
+                state.equity_curve[-1] = (ts, state.equity)
+            else:
+                pending = signal
 
-            # Only open new positions (don't add to existing)
-            if symbol in state.positions:
-                continue
-
-            if signal.direction == SignalDirection.NEUTRAL:
-                continue
-            if not cfg.allow_short and signal.direction == SignalDirection.SHORT:
-                continue
-
-            # Position sizing
-            sizing   = sizer.calculate(
-                equity     = state.equity,
-                price      = price,
-                df         = hist_df,
-                confidence = signal.confidence,
-            )
-            quantity = sizing["quantity"]
-            if quantity <= 0:
-                continue
-
-            # Cost check
-            side     = OrderSide.BUY if signal.direction == SignalDirection.LONG else OrderSide.SELL
-            cost     = price * quantity
-            if side == OrderSide.BUY and cost > state.cash:
-                quantity = state.cash * 0.99 / price
-
-            if quantity <= 0:
-                continue
-
-            # Execute with commission + slippage
-            slippage_price = self._apply_slippage(price, side, cfg)
-            commission     = slippage_price * quantity * cfg.commission_pct
-            fill           = self._fill_order(state, symbol, side, quantity,
-                                              slippage_price, commission, ts, signal)
-            state.daily_trades += 1
-
-        # Close any remaining positions at end of data
-        last_bar   = df.iloc[-1]
-        last_price = float(last_bar["close"])
-        last_ts    = df.index[-1]
+        # Close any remaining positions at the final close
+        last_ts = index[-1]
         for sym in list(state.positions.keys()):
-            self._close_position(state, sym, last_price, last_ts, reason="backtest_end")
+            self._close_position(state, sym, closes[-1], last_ts, reason="backtest_end", bar=len(df) - 1)
+        state.equity_curve[-1] = (last_ts, state.equity)
 
-        state.equity_curve.append((last_ts, state.equity))
+        report = self._build_report(state, df.iloc[start - 1:], symbol)
+        report.exposure = bars_in_market / max(1, len(df) - start)
+        return report
 
-        # Build report
-        return self._build_report(state, df, symbol)
+    def _execute_signal(
+        self,
+        state:  BacktestState,
+        symbol: str,
+        signal: Signal,
+        price:  float,
+        ts:     Any,
+        bar:    int,
+        sizer:  PositionSizer,
+        hist:   pd.DataFrame,
+    ) -> None:
+        """Turn a signal into position changes at ``price``."""
+        cfg = self.config
+        pos = state.positions.get(symbol)
+
+        if pos is not None:
+            reverse = (
+                (signal.direction == SignalDirection.LONG and pos.side == OrderSide.SELL)
+                or (signal.direction == SignalDirection.SHORT and pos.side == OrderSide.BUY)
+                or signal.direction == SignalDirection.CLOSE
+            )
+            if not reverse:
+                return  # already positioned in this direction; don't pyramid
+            self._close_position(state, symbol, price, ts, reason="reversal", bar=bar)
+
+        if signal.direction not in (SignalDirection.LONG, SignalDirection.SHORT):
+            return
+        if not cfg.allow_short and signal.direction == SignalDirection.SHORT:
+            return
+
+        equity = state.equity
+        sizing = sizer.calculate(
+            equity     = equity,
+            price      = price,
+            df         = hist.tail(100),
+            confidence = signal.confidence,
+        )
+        quantity = sizing["quantity"]
+        side     = OrderSide.BUY if signal.direction == SignalDirection.LONG else OrderSide.SELL
+        fill_px  = self._apply_slippage(price, side, cfg)
+
+        # Never use more than available cash (long) or equity (short notional)
+        budget = state.cash if side == OrderSide.BUY else max(0.0, equity)
+        max_qty = budget * 0.99 / (fill_px * (1 + cfg.commission_pct))
+        quantity = min(quantity, max_qty)
+        if quantity <= 0:
+            return
+
+        # Signal stops were set relative to the signal bar's close — re-anchor
+        # the same distances to the actual fill price.
+        stop, target = signal.stop_loss, signal.take_profit
+        ref = signal.entry_price
+        if ref:
+            if stop is not None:
+                stop = fill_px - (ref - stop)
+            if target is not None:
+                target = fill_px + (target - ref)
+
+        commission = fill_px * quantity * cfg.commission_pct
+        self._fill_order(state, symbol, side, quantity, fill_px, commission, ts,
+                         signal, stop=stop, target=target, bar=bar)
+        state.daily_trades += 1
 
     def _apply_slippage(self, price: float, side: OrderSide, cfg: BacktestConfig) -> float:
         """Apply random slippage + half-spread to execution price."""
@@ -256,6 +300,9 @@ class Backtester:
         commission: float,
         ts:         Any,
         signal:     Signal | None = None,
+        stop:       float | None = None,
+        target:     float | None = None,
+        bar:        int | None = None,
     ) -> Fill:
         """Execute a fill: update cash, open/close position, record fill."""
         fill = Fill(
@@ -268,6 +315,11 @@ class Backtester:
             timestamp  = ts if isinstance(ts, datetime) else datetime.now(timezone.utc),
         )
         state.fills.append(fill)
+        if stop is None and signal is not None:
+            stop = signal.stop_loss
+        if target is None and signal is not None:
+            target = signal.take_profit
+        self._entry_bars[symbol] = bar
 
         if side == OrderSide.BUY:
             state.cash -= (quantity * price) + commission
@@ -278,8 +330,9 @@ class Backtester:
                 avg_entry_price = price,
                 last_price      = price,
                 opened_at       = fill.timestamp,
-                stop_loss       = signal.stop_loss if signal else None,
-                take_profit     = signal.take_profit if signal else None,
+                stop_loss       = stop,
+                take_profit     = target,
+                signal_id       = signal.signal_id if signal else None,
             )
         else:
             state.cash += (quantity * price) - commission
@@ -290,8 +343,9 @@ class Backtester:
                 avg_entry_price = price,
                 last_price      = price,
                 opened_at       = fill.timestamp,
-                stop_loss       = signal.stop_loss if signal else None,
-                take_profit     = signal.take_profit if signal else None,
+                stop_loss       = stop,
+                take_profit     = target,
+                signal_id       = signal.signal_id if signal else None,
             )
 
         return fill
@@ -303,6 +357,8 @@ class Backtester:
         price:  float,
         ts:     Any,
         reason: str = "",
+        bar:    int | None = None,
+        apply_slippage: bool = True,
     ) -> None:
         """Close a position, record the trade, update cash."""
         if symbol not in state.positions:
@@ -310,58 +366,77 @@ class Backtester:
 
         pos        = state.positions.pop(symbol)
         close_side = OrderSide.SELL if pos.side == OrderSide.BUY else OrderSide.BUY
-        commission = price * pos.quantity * self.config.commission_pct
-        slippage_p = self._apply_slippage(price, close_side, self.config)
+        exit_px    = self._apply_slippage(price, close_side, self.config) if apply_slippage else price
+        commission = exit_px * pos.quantity * self.config.commission_pct
 
         if pos.side == OrderSide.BUY:
-            pnl = (slippage_p - pos.avg_entry_price) * pos.quantity - commission
-            state.cash += pos.avg_entry_price * pos.quantity + pnl   # return cost + pnl
+            state.cash += exit_px * pos.quantity - commission
+            pnl = (exit_px - pos.avg_entry_price) * pos.quantity - commission
         else:
-            pnl = (pos.avg_entry_price - slippage_p) * pos.quantity - commission
-            state.cash -= (slippage_p * pos.quantity) + commission
+            state.cash -= exit_px * pos.quantity + commission
+            pnl = (pos.avg_entry_price - exit_px) * pos.quantity - commission
 
-        entry_ts = pos.opened_at or ts
+        entry_bar = self._entry_bars.pop(symbol, None)
         state.trades.append({
             "symbol":       symbol,
             "side":         pos.side.value,
             "quantity":     pos.quantity,
             "entry_price":  pos.avg_entry_price,
-            "exit_price":   slippage_p,
-            "entry_time":   entry_ts,
+            "exit_price":   exit_px,
+            "entry_time":   pos.opened_at or ts,
             "exit_time":    ts,
             "pnl":          pnl,
             "pnl_pct":      pnl / (pos.avg_entry_price * pos.quantity) if pos.avg_entry_price else 0,
             "commission":   commission,
             "reason":       reason,
-            "holding_bars": None,  # computed in report
+            "holding_bars": (bar - entry_bar) if (bar is not None and entry_bar is not None) else None,
         })
 
-    def _check_stops(self, state: BacktestState, bar: pd.Series, ts: Any) -> None:
-        """Check stop-loss and take-profit levels against bar's high/low."""
-        high  = float(bar["high"])
-        low   = float(bar["low"])
+    def _check_stops(
+        self,
+        state: BacktestState,
+        open_: float,
+        high:  float,
+        low:   float,
+        ts:    Any,
+        bar:   int | None = None,
+    ) -> None:
+        """
+        Check stop-loss / take-profit against the bar's range.
 
+        * If the bar *opens* beyond a level (gap), fill at the open — you
+          cannot get your stop price when the market gaps through it.
+        * If both stop and target are inside the bar's range we assume the
+          stop hit first (conservative: OHLC bars don't tell us the order).
+        """
         for symbol, pos in list(state.positions.items()):
-            triggered_price = None
-            reason          = ""
+            sl, tp = pos.stop_loss, pos.take_profit
+            px, reason = None, ""
 
             if pos.side == OrderSide.BUY:
-                if pos.stop_loss and low <= pos.stop_loss:
-                    triggered_price = pos.stop_loss
-                    reason          = "stop_loss"
-                elif pos.take_profit and high >= pos.take_profit:
-                    triggered_price = pos.take_profit
-                    reason          = "take_profit"
-            else:  # short
-                if pos.stop_loss and high >= pos.stop_loss:
-                    triggered_price = pos.stop_loss
-                    reason          = "stop_loss"
-                elif pos.take_profit and low <= pos.take_profit:
-                    triggered_price = pos.take_profit
-                    reason          = "take_profit"
+                if sl is not None and open_ <= sl:
+                    px, reason = open_, "stop_loss_gap"
+                elif tp is not None and open_ >= tp:
+                    px, reason = open_, "take_profit_gap"
+                elif sl is not None and low <= sl:
+                    px, reason = sl, "stop_loss"
+                elif tp is not None and high >= tp:
+                    px, reason = tp, "take_profit"
+            else:
+                if sl is not None and open_ >= sl:
+                    px, reason = open_, "stop_loss_gap"
+                elif tp is not None and open_ <= tp:
+                    px, reason = open_, "take_profit_gap"
+                elif sl is not None and high >= sl:
+                    px, reason = sl, "stop_loss"
+                elif tp is not None and low <= tp:
+                    px, reason = tp, "take_profit"
 
-            if triggered_price is not None:
-                self._close_position(state, symbol, triggered_price, ts, reason=reason)
+            if px is not None:
+                # Stops are market orders → slippage; limit targets fill at the level.
+                slip = reason.startswith("stop")
+                self._close_position(state, symbol, px, ts, reason=reason, bar=bar,
+                                     apply_slippage=slip)
 
     def _build_report(
         self,
@@ -383,15 +458,21 @@ class Backtester:
             initial_capital = self.config.initial_capital,
         )
 
+        # Buy-and-hold benchmark over the same period, same capital.
+        closes = df["close"].astype(float)
+        bench_curve = self.config.initial_capital * closes / float(closes.iloc[0])
+
         return PerformanceReport(
-            symbol         = symbol,
-            config         = self.config,
-            metrics        = metrics,
-            equity_curve   = equity_series,
-            trades         = trades_df,
-            signals        = state.signals,
-            start_date     = df.index[0],
-            end_date       = df.index[-1],
+            symbol           = symbol,
+            config           = self.config,
+            metrics          = metrics,
+            equity_curve     = equity_series,
+            trades           = trades_df,
+            signals          = state.signals,
+            start_date       = df.index[0],
+            end_date         = df.index[-1],
+            benchmark_curve  = bench_curve,
+            benchmark_return = float(closes.iloc[-1] / closes.iloc[0] - 1),
         )
 
     # ── Walk-Forward ─────────────────────────────────────────
@@ -406,25 +487,24 @@ class Backtester:
         """
         Walk-forward test: repeatedly train then test on out-of-sample data.
 
-        Splits df into n_periods of [train → test] windows.
-        Returns a list of PerformanceReport for each test period.
+        Splits df into ``n_periods`` consecutive windows of [train | test].
+        Any ML ensemble is re-trained on the train slice only; the test slice
+        is then traded with the train slice available as indicator history
+        (so indicators are warm, but nothing from the future leaks in).
         """
         symbol  = symbol or self._generator.symbol
         reports = []
         step    = len(df) // n_periods
 
         for i in range(n_periods):
-            start    = i * step
-            mid      = start + int(step * train_pct)
-            end      = min((i + 1) * step, len(df))
+            start = i * step
+            mid   = start + int(step * train_pct)
+            end   = len(df) if i == n_periods - 1 else (i + 1) * step
 
             train_df = df.iloc[start:mid]
-            test_df  = df.iloc[mid:end]
-
             logger.info(f"Walk-forward period {i+1}/{n_periods}: "
-                        f"train={len(train_df)} bars, test={len(test_df)} bars")
+                        f"train={len(train_df)} bars, test={end - mid} bars")
 
-            # Re-train ML ensemble if available
             ensemble = getattr(self._generator, "_ensemble", None)
             if ensemble is not None and hasattr(ensemble, "train"):
                 try:
@@ -432,9 +512,14 @@ class Backtester:
                 except Exception as exc:
                     logger.warning(f"Re-train failed: {exc}")
 
-            if len(test_df) > self.config.warmup_bars + 10:
-                report = self.run(test_df, symbol)
-                reports.append(report)
+            # Indicator history may reach back before the train slice — it's all past data.
+            history = max(self.config.warmup_bars, self.config.lookback_window)
+            window = df.iloc[max(0, mid - history):end]
+            trade_start = len(window) - (end - mid)
+            if end - mid > 10 and trade_start >= self.config.warmup_bars:
+                reports.append(self.run(window, symbol, trade_start=trade_start))
+            else:
+                logger.warning(f"Walk-forward period {i+1}: not enough warm-up history, skipped")
 
         return reports
 

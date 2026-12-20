@@ -34,27 +34,16 @@ def swing_highs(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
     Note: last `right` bars will always be NaN/False.
     """
     high = df["high"]
-    is_pivot = pd.Series(False, index=df.index)
-
-    for i in range(left, len(df) - right):
-        window = high.iloc[i - left: i + right + 1]
-        if high.iloc[i] == window.max():
-            is_pivot.iloc[i] = True
-
-    return is_pivot.rename("swing_high")
+    # Max over [i-left, i+right]: trailing window of size left+right+1 shifted back by `right`.
+    window_max = high.rolling(left + right + 1).max().shift(-right)
+    return (high == window_max).fillna(False).astype(bool).rename("swing_high")
 
 
 def swing_lows(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
     """Detect swing lows — the inverse of swing highs."""
     low = df["low"]
-    is_pivot = pd.Series(False, index=df.index)
-
-    for i in range(left, len(df) - right):
-        window = low.iloc[i - left: i + right + 1]
-        if low.iloc[i] == window.min():
-            is_pivot.iloc[i] = True
-
-    return is_pivot.rename("swing_low")
+    window_min = low.rolling(left + right + 1).min().shift(-right)
+    return (low == window_min).fillna(False).astype(bool).rename("swing_low")
 
 
 def pivot_prices(
@@ -332,37 +321,26 @@ def liquidity_sweeps(
     sh = swing_highs(df, swing_left, swing_right)
     sl = swing_lows(df, swing_left, swing_right)
 
-    swing_high_prices = df.loc[sh, "high"]
-    swing_low_prices  = df.loc[sl, "low"]
+    h = df["high"].to_numpy(dtype=float)
+    lo = df["low"].to_numpy(dtype=float)
+    c = df["close"].to_numpy(dtype=float)
+    sh_pos = np.flatnonzero(sh.to_numpy())
+    sl_pos = np.flatnonzero(sl.to_numpy())
+    n = len(df)
+    bull = np.zeros(n, dtype=bool)
+    bear = np.zeros(n, dtype=bool)
 
-    bull_sweep = pd.Series(False, index=df.index)
-    bear_sweep = pd.Series(False, index=df.index)
+    for i in range(swing_left + swing_right + 1, n):
+        # A swing at bar j is only *known* once `swing_right` later bars exist,
+        # so at bar i only swings with j <= i - swing_right may be used.
+        cutoff = i - swing_right
+        lows = lo[sl_pos[sl_pos <= cutoff][-10:]]
+        highs = h[sh_pos[sh_pos <= cutoff][-10:]]
+        bull[i] = bool(np.any((lo[i] < lows) & (c[i] > lows)))
+        bear[i] = bool(np.any((h[i] > highs) & (c[i] < highs)))
 
-    for i in range(swing_left + swing_right + 1, len(df)):
-        bar = df.iloc[i]
-        close = bar["close"]
-        low   = bar["low"]
-        high  = bar["high"]
-
-        # Prior swing lows in the last 50 bars
-        recent_lows = swing_low_prices[
-            swing_low_prices.index < df.index[i]
-        ].tail(10)
-
-        for sl_price in recent_lows:
-            if low < sl_price and close > sl_price:
-                bull_sweep.iloc[i] = True  # swept below swing low, then recovered
-                break
-
-        # Prior swing highs
-        recent_highs = swing_high_prices[
-            swing_high_prices.index < df.index[i]
-        ].tail(10)
-
-        for sh_price in recent_highs:
-            if high > sh_price and close < sh_price:
-                bear_sweep.iloc[i] = True  # swept above swing high, then fell
-                break
+    bull_sweep = pd.Series(bull, index=df.index)
+    bear_sweep = pd.Series(bear, index=df.index)
 
     return pd.DataFrame({
         "bull_sweep": bull_sweep,
