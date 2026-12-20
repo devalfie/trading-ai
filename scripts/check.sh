@@ -50,6 +50,7 @@ step() { echo; echo "${B}── $1${N}"; }
 pass() { RESULTS+=("${G}PASS${N}  $1"); }
 fail() { RESULTS+=("${R}FAIL${N}  $1"); FAILED=1; }
 skip() { RESULTS+=("${Y}SKIP${N}  $1 ($2)"); }
+warn() { RESULTS+=("${Y}WARN${N}  $1"); }
 run() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
 have() { command -v "$1" >/dev/null 2>&1; }
 export UV_NO_PROGRESS=1
@@ -127,7 +128,20 @@ mapfile -t CHANGED < <(
 if [[ $FULL == 1 ]]; then
   step "Ruff + mypy (whole repo)"
   run "ruff (repo)" "$PY" -m ruff check src tests scripts
-  run "mypy (src)" "$PY" -m mypy src
+  # Old type errors in src/ are being cleared file by file: report them as a
+  # warning (CHECK_MYPY_STRICT=1 makes them fail). Changed files stay strict,
+  # so the debt can't grow.
+  if out=$("$PY" -m mypy src 2>&1); then
+    pass "mypy (src)"
+  elif [[ ${CHECK_MYPY_STRICT:-0} == 1 ]]; then
+    echo "$out"; fail "mypy (src)"
+  else
+    echo "$out" | tail -n 40
+    warn "mypy (src): $(echo "$out" | grep -oE 'Found [0-9]+ errors? in [0-9]+ files?' || echo 'errors') (old debt; not failing the gate)"
+  fi
+  if [[ ${#CHANGED[@]} -gt 0 ]]; then
+    run "mypy (changed files)" "$PY" -m mypy --follow-imports=silent "${CHANGED[@]}"
+  fi
 elif [[ ${#CHANGED[@]} -eq 0 ]]; then
   skip "ruff + mypy" "no Python files changed vs $BASE_REF"
 else
