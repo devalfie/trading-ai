@@ -257,6 +257,7 @@ class Order:
     order_id:     str                = field(default_factory=lambda: str(uuid.uuid4()))
     client_id:    str | None         = None    # our internal reference
     signal_id:    str | None         = None    # originating signal
+    strategy_id:  str | None         = None    # strategy that produced the signal
     submitted_at: datetime | None    = None
     filled_at:    datetime | None    = None
     filled_qty:   float              = 0.0

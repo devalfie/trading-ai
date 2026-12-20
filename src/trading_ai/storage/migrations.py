@@ -33,8 +33,20 @@ def _v2_order_client_id(conn: Connection) -> None:
 
 
 # version → step that upgrades (version - 1) → version
+def _v3(conn: Connection) -> None:
+    from trading_ai.strategies.migration import _v3_strategy_id
+    _v3_strategy_id(conn)
+
+
+def _v4(conn: Connection) -> None:
+    from trading_ai.storage.chain import _v4_audit_hash_chain
+    _v4_audit_hash_chain(conn)
+
+
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     2: _v2_order_client_id,
+    3: _v3,   # orders/fills.strategy_id (strategies/migration.py)
+    4: _v4,   # audit_log hash chain (storage/chain.py)
 }
 
 

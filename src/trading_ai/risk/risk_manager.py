@@ -285,6 +285,7 @@ class RiskManager:
             quantity  = round(quantity, 4),
             order_type = OrderType.MARKET,
             signal_id  = signal.signal_id,
+            strategy_id = (signal.metadata or {}).get("strategy_id"),
             notes      = f"confidence={signal.confidence:.0%} | {signal.regime.value}",
             stop_loss  = stop_loss,
             take_profit = take_profit,
