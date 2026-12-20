@@ -44,6 +44,8 @@ from trading_ai.api.config import ApiSettings
 from trading_ai.api.devices import DeviceRegistry
 from trading_ai.api.history import HistorySource
 from trading_ai.brokers.paper import PaperBroker
+from trading_ai.controls import BoundedLimits, LimitOverrideStore
+from trading_ai.controls.bounded import apply_to_engine
 from trading_ai.core.events import EventBus
 from trading_ai.core.models import (
     MarketRegime,
@@ -230,6 +232,10 @@ class StackConfig:
     # Drive cycles through runtime.TradingService.run_cycle, as main.run does
     # since PR 55. False = the old loop body (kept for the parity test).
     use_service: bool = True
+    # Bounded phone limit controls (PR 74): ``limits`` are the .env ceilings.
+    # main.run ticks them from a 30s thread; the harness ticks once per cycle.
+    loosen_delay: timedelta = timedelta(hours=1)
+    controls_clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
 
 
 @dataclass
@@ -302,6 +308,14 @@ class Stack:
         self.engine.exits.attach_store(ExitStore(self.store.engine, self.book))
         self.engine.attach_state_store(EngineStateStore(self.store.engine, self.book))
 
+        # ── bounded limit controls (main.run: after the state store) ──
+        self.limit_store = LimitOverrideStore(self.store.engine)
+        self.limit_store.create_tables()
+        self.bounded = BoundedLimits(
+            cfg.limits, store=self.limit_store, audit=AuditLog(self.store.engine),
+            on_change=apply_to_engine(self.engine), loosen_delay=cfg.loosen_delay,
+            clock=cfg.controls_clock)
+
         # ── funding (simulated provider: named paper book) ──
         self.funding_store = FundingStore(self.store.engine, book=self.book)
         self.funding = FundingService(
@@ -326,7 +340,8 @@ class Stack:
                          self.funding, self.audit, devices=self.devices,
                          explanations=self.explanations,
                          reports=(self.store.engine, self.book),
-                         push=(self.push_store, None))
+                         push=(self.push_store, None),
+                         controls=self.bounded)
         if cfg.security:
             from trading_ai.api.security import install_security
             install_security(app, self.settings)
@@ -337,6 +352,7 @@ class Stack:
 
     def cycle(self, feed: PriceFeed, moves: dict[str, float] | None = None) -> CycleResult:
         """One pass of the run loop (``main.run``'s loop body, or TradingService)."""
+        self.bounded.tick()   # main.run: BoundedLimits.start() thread, every 30 s
         if self.cfg.use_service:
             return self._service_cycle(feed, moves)
         self.engine.heartbeat(max_age_seconds=self.cfg.heartbeat_max_age)
