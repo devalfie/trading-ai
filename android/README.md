@@ -63,6 +63,12 @@ don't appear. Add, replace or remove them later in **Settings**.
 
 Contract: [`docs/mobile-api.md`](../docs/mobile-api.md) (v1.1 + Funding).
 
+## Install and update (1.0)
+
+Signed releases are published as `android-v*` GitHub releases; the app checks for them daily
+and installs only updates signed with the same key. First-install checklist, Obtainium,
+developer verification and how to cut a signed release: [`docs/android.md`](../docs/android.md).
+
 ## Build
 
 Open the `android/` folder in Android Studio (Ladybug or newer) and run the `app`
@@ -72,7 +78,7 @@ configuration, or from a terminal with the Android SDK installed:
 cd android
 echo "sdk.dir=$ANDROID_HOME" > local.properties   # if Android Studio hasn't made it
 ./gradlew :app:assembleDebug     # APK in app/build/outputs/apk/debug/
-./gradlew :app:testDebugUnitTest
+./gradlew :app:testDebugUnitTest   # unit tests + Robolectric UI tests of every screen
 ```
 
 Requires Android 11 (API 30) or newer on the phone.
