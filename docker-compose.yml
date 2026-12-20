@@ -42,11 +42,11 @@ services:
       - DASHBOARD_HOST=0.0.0.0
       - DASHBOARD_PORT=8050
     ports:
-      - "8050:8050"
+      - "127.0.0.1:8050:8050"   # host-local only
     volumes:
       - ./logs:/app/logs
       - ./data:/app/data
-    command: ["python", "-m", "trading_ai.main", "dashboard"]
+    command: ["python", "-m", "trading_ai.main", "dashboard", "--host", "0.0.0.0"]
     networks:
       - trading-net
     depends_on:
@@ -58,7 +58,7 @@ services:
     container_name: trading-ai-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"   # host-local only (Redis has no auth here)
     volumes:
       - redis-data:/data
     command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru

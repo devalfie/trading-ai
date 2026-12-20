@@ -440,8 +440,11 @@ def backtest(
               help="Trading timeframe")
 @click.option("--with-dashboard", is_flag=True, default=False,
               help="Launch dashboard at http://localhost:8050")
+@click.option("--confirm-live", is_flag=True, default=False,
+              help="Skip the interactive prompt and confirm real-money trading "
+                   "(for unattended starts). Only used with --broker alpaca --live.")
 def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
-        capital: float, timeframe: str, with_dashboard: bool) -> None:
+        capital: float, timeframe: str, with_dashboard: bool, confirm_live: bool) -> None:
     """
     🚀 Start the live trading engine (paper or live).
 
@@ -486,6 +489,12 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             success("Mode: [green]ALPACA PAPER TRADING[/green]")
         else:
             warn("Mode: [red]ALPACA LIVE TRADING[/red] — real money at risk!")
+            from trading_ai.core.safety import confirm_live_trading
+            if not confirm_live_trading(confirm_live):
+                error("Live trading not confirmed. Nothing was started.")
+                tip("Run with --paper, or pass --confirm-live for unattended starts.")
+                sys.exit(1)
+            success("Live trading confirmed.")
     else:
         success("Mode: [green]PAPER BROKER[/green] — no real orders will be placed")
     console.print()
@@ -535,10 +544,15 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
     if with_dashboard:
         import threading
+        from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
         from trading_ai.dashboard.app import run_dashboard
+        dash_host = resolve_dashboard_host()
+        for msg in check_dashboard_bind(dash_host, debug=False):
+            warn(msg)
         threading.Thread(
             target=run_dashboard,
-            kwargs={"engine": engine, "broker": broker, "port": 8050, "debug": False},
+            kwargs={"engine": engine, "broker": broker, "host": dash_host,
+                    "port": 8050, "debug": False},
             daemon=True,
         ).start()
         success("Dashboard → [highlight]http://localhost:8050[/highlight]")
@@ -608,9 +622,11 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 # ══════════════════════════════════════════════════════════════
 
 @cli.command()
+@click.option("--host",  default=None,
+              help="Address to listen on (default: $DASHBOARD_HOST or 127.0.0.1)")
 @click.option("--port",  default=8050, show_default=True, help="Port to listen on")
 @click.option("--debug", is_flag=True, default=False,     help="Enable Dash debug mode")
-def dashboard(port: int, debug: bool) -> None:
+def dashboard(host: str | None, port: int, debug: bool) -> None:
     """
     🌐 Launch the monitoring dashboard (standalone — no live engine).
 
@@ -623,9 +639,17 @@ def dashboard(port: int, debug: bool) -> None:
       trading-ai dashboard
       trading-ai dashboard --port 8080
     """
+    from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
+    host = resolve_dashboard_host(host)
+    try:
+        for msg in check_dashboard_bind(host, debug):
+            warn(msg)
+    except ValueError as exc:
+        error(str(exc))
+        sys.exit(1)
     from trading_ai.dashboard.app import run_dashboard
     success(f"Dashboard → [highlight]http://localhost:{port}[/highlight]  [muted](Ctrl+C to stop)[/muted]")
-    run_dashboard(port=port, debug=debug)
+    run_dashboard(host=host, port=port, debug=debug)
 
 
 # ══════════════════════════════════════════════════════════════
