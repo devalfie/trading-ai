@@ -1,0 +1,112 @@
+package com.devalfie.tradingai.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun PauseDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Pause trading?") },
+    text = { Text("The engine stops placing new orders. Open positions, their stops and targets stay as they are.") },
+    confirmButton = { Button(onClick = onConfirm) { Text("Pause") } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+)
+
+/** Kill switch: the user must type KILL, then pass biometrics (asked for by the caller). */
+@Composable
+fun KillDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Kill switch") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("This pauses the engine and closes every open position at market price. Type KILL to confirm.")
+                OutlinedTextField(
+                    value = typed, onValueChange = { typed = it.take(8) }, label = { Text("Type KILL") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(typed) },
+                enabled = typed.trim() == "KILL",
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+            ) { Text("Close everything") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/**
+ * Add, replace or remove the optional tokens. Fields start empty (stored tokens are never
+ * shown again); leaving a field empty keeps the current token, the Remove buttons delete it.
+ */
+@Composable
+fun SettingsDialog(
+    demo: Boolean,
+    hasControls: Boolean,
+    hasFunding: Boolean,
+    onSave: (control: String?, funding: String?) -> Unit,
+    onSignOut: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var control by remember { mutableStateOf("") }
+    var funding by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Settings") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (demo) {
+                    Text("Demo mode: controls and transfers work on made-up data only.")
+                } else {
+                    Text("Control token: ${if (hasControls) "stored" else "not set"} · Funding token: ${if (hasFunding) "stored" else "not set"}")
+                    TokenField("Control token (pause, resume, kill)", control) { control = it }
+                    if (hasControls) TextButton(onClick = { onSave("", null) }) { Text("Remove control token") }
+                    TokenField("Funding token (deposit, withdraw)", funding) { funding = it }
+                    if (hasFunding) TextButton(onClick = { onSave(null, "") }) { Text("Remove funding token") }
+                }
+                OutlinedButton(onClick = onSignOut) { Text(if (demo) "Leave demo mode" else "Disconnect this phone") }
+            }
+        },
+        confirmButton = {
+            if (!demo) {
+                Button(
+                    onClick = { onSave(control.ifBlank { null }, funding.ifBlank { null }); onDismiss() },
+                    enabled = control.isNotBlank() || funding.isNotBlank(),
+                ) { Text("Save") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+fun TokenField(label: String, value: String, onChange: (String) -> Unit) = OutlinedTextField(
+    value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
+    visualTransformation = PasswordVisualTransformation(),
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+)

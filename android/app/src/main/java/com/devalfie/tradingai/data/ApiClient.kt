@@ -5,66 +5,209 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
-class ApiException(val code: Int, message: String) : IOException(message)
+/** An HTTP error from the server. [message] is safe to show; [code] is the server's error code, if any. */
+class ApiException(
+    val status: Int,
+    message: String,
+    val code: String? = null,
+    /** From a 429's Retry-After header: how long the server wants us to wait. */
+    val retryAfterSeconds: Long? = null,
+) : IOException(message)
 
 /**
- * Talks to the trading-ai mobile API over HTTPS with a bearer token.
- * Only GET requests exist here: the app cannot place orders or move money.
+ * Talks to the trading-ai mobile API over HTTPS. Three tokens, three powers:
+ * the read token views data, the optional control token can pause/resume/kill,
+ * the optional funding token can request and confirm transfers. Each is only
+ * sent on the calls that need it.
  */
 class ApiClient(
     baseUrl: String,
-    private val token: String,
+    private val readToken: String,
+    controlToken: String? = null,
+    fundingToken: String? = null,
     private val http: OkHttpClient = defaultClient(),
 ) : TradingRepository {
 
-    private val base: HttpUrl = baseUrl.trimEnd('/').toHttpUrl().also {
+    private val base: HttpUrl = baseUrl.trim().trimEnd('/').toHttpUrl().also {
         require(it.isHttps) { "The server address must start with https://" }
     }
 
-    private val json = Json { ignoreUnknownKeys = true }
+    override val controls: EngineControls? = controlToken?.takeIf { it.isNotBlank() }?.let { Controls(it) }
+    override val funding: FundingActions? = fundingToken?.takeIf { it.isNotBlank() }?.let { Funding(it) }
 
-    override suspend fun snapshot(): Snapshot = coroutineScope {
+    override suspend fun snapshot(equityRange: String): Snapshot = coroutineScope {
+        val warnings = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        // A side section that fails for another reason than 404 shouldn't blank the dashboard:
+        // it is left out and the reason is shown as a warning.
+        suspend fun <T> part(name: String, block: suspend () -> T): T? =
+            try {
+                optional(block)
+            } catch (e: ApiException) {
+                if (e.status == 401) throw e
+                warnings += "$name: ${e.message}"
+                null
+            } catch (e: IOException) {
+                warnings += "$name: ${e.message ?: "couldn't load"}"
+                null
+            }
+
         val account = async { get("account", AccountSummary.serializer()) }
         val positions = async { get("positions", ListSerializer(PositionDto.serializer())) }
         val trades = async { get("trades?limit=50", TradesPage.serializer()) }
-        Snapshot(account.await(), positions.await(), trades.await().items)
+        val status = async { part("Status") { status() } }
+        val risk = async { part("Risk") { get("risk", RiskStatus.serializer()) } }
+        val equity = async { part("Equity chart") { equity(equityRange) } }
+        val daily = async { part("Daily P&L") { get("pnl/daily?days=30", ListSerializer(DailyPnl.serializer())) } }
+        val perf = async { part("Performance") { get("performance?range=all", Performance.serializer()) } }
+        val fundingSummary = async { part("Funding") { get("funding", FundingSummary.serializer()) } }
+        val transfers = async {
+            part("Transfers") { get("funding/transfers?limit=50", ListSerializer(Transfer.serializer())) }
+        }
+        Snapshot(
+            account = account.await(),
+            positions = positions.await(),
+            trades = trades.await().items,
+            status = status.await(),
+            risk = risk.await(),
+            equity = equity.await(),
+            dailyPnl = daily.await(),
+            performance = perf.await(),
+            funding = fundingSummary.await(),
+            transfers = transfers.await().orEmpty(),
+            fetchedAt = Instant.now().toString(),
+            warnings = warnings.toList(),
+        )
     }
 
+    override suspend fun equity(range: String): EquityCurve? =
+        optional { get("equity?range=$range&points=300", EquityCurve.serializer()) }
+
+    override suspend fun activity(afterId: Long?, limit: Int): List<ActivityEntry> {
+        val query = "activity?limit=$limit" + (afterId?.let { "&after_id=$it" } ?: "")
+        return get(query, ListSerializer(ActivityEntry.serializer()))
+    }
+
+    override suspend fun status(): StatusDto = get("status", StatusDto.serializer())
+
+    private inner class Controls(private val token: String) : EngineControls {
+        override suspend fun pause(reason: String) =
+            post("control/pause", token, PauseBody.serializer(), PauseBody(reason), StatusDto.serializer())
+
+        override suspend fun resume() =
+            post("control/resume", token, null, null, StatusDto.serializer())
+
+        override suspend fun kill(confirm: String, reason: String) =
+            post("control/kill", token, KillBody.serializer(), KillBody(confirm, reason), StatusDto.serializer())
+    }
+
+    private inner class Funding(private val token: String) : FundingActions {
+        override suspend fun requestTransfer(direction: String, amount: String, bankAccountId: String, idempotencyKey: String) =
+            post(
+                "funding/transfers", token, TransferRequestBody.serializer(),
+                TransferRequestBody(direction, amount, bankAccountId, idempotencyKey), TransferCreated.serializer(),
+            )
+
+        override suspend fun confirmTransfer(transferId: String, challenge: String, amount: String) =
+            post(
+                "funding/transfers/${encode(transferId)}/confirm", token, TransferConfirmBody.serializer(),
+                TransferConfirmBody(challenge, amount), Transfer.serializer(),
+            )
+
+        override suspend fun cancelTransfer(transferId: String) =
+            post("funding/transfers/${encode(transferId)}/cancel", token, null, null, Transfer.serializer())
+    }
+
+    /** Runs [block]; a 404 (feature not on this server) becomes null, other errors propagate. */
+    private suspend fun <T> optional(block: suspend () -> T): T? =
+        try {
+            block()
+        } catch (e: ApiException) {
+            if (e.status == 404) null else throw e
+        }
+
     private suspend fun <T> get(path: String, strategy: DeserializationStrategy<T>): T =
+        execute(request(path, readToken).get().build(), strategy)
+
+    private suspend fun <B, T> post(
+        path: String,
+        token: String,
+        bodySerializer: SerializationStrategy<B>?,
+        body: B?,
+        strategy: DeserializationStrategy<T>,
+    ): T {
+        val payload = if (bodySerializer != null && body != null) json.encodeToString(bodySerializer, body) else "{}"
+        val requestBody: RequestBody = payload.toRequestBody(JSON_MEDIA)
+        return execute(request(path, token).post(requestBody).build(), strategy)
+    }
+
+    private fun request(path: String, token: String) = Request.Builder()
+        .url("$base/api/v1/$path")
+        .header("Authorization", "Bearer $token")
+        .header("Accept", "application/json")
+
+    private suspend fun <T> execute(request: Request, strategy: DeserializationStrategy<T>): T =
         withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url("$base/api/v1/$path")
-                .header("Authorization", "Bearer $token")
-                .header("Accept", "application/json")
-                .get()
-                .build()
             http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val reason = when (response.code) {
-                        401, 403 -> "The server refused the API token."
-                        404 -> "The server has no mobile API at this address."
-                        else -> "Server error ${response.code}."
-                    }
-                    throw ApiException(response.code, reason)
-                }
-                val body = response.body?.string() ?: throw IOException("Empty response")
-                json.decodeFromString(strategy, body)
+                val text = response.body?.string()
+                if (!response.isSuccessful) throw errorFor(response.code, text, response.header("Retry-After"))
+                json.decodeFromString(strategy, text ?: throw IOException("Empty response"))
             }
         }
 
     companion object {
+        private val JSON_MEDIA = "application/json".toMediaType()
+        internal val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
+
+        private fun encode(segment: String): String = java.net.URLEncoder.encode(segment, "UTF-8")
+
+        /**
+         * Turns an error response into a message for people. Funding and control errors carry
+         * {"detail": "...", "code": "..."}; FastAPI's own errors carry {"detail": "..."}.
+         */
+        internal fun errorFor(status: Int, body: String?, retryAfter: String? = null): ApiException {
+            val wait = retryAfter?.trim()?.toLongOrNull()?.coerceIn(1, 3600)
+            val obj = body?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+            val detail = (obj?.get("detail") as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val code = (obj?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val fallback = when (status) {
+                401 -> "The server refused the API token."
+                403 -> "This token isn't allowed to do that."
+                404 -> "The server has no mobile API at this address."
+                409 -> "That changed on the server meanwhile. Refresh and try again."
+                413 -> "That request was too large for the server."
+                429 -> if (wait != null) "Too many attempts. Try again in ${wait}s." else "Too many attempts. Wait a minute and try again."
+                503 -> "The server can't reach the broker or database right now."
+                else -> "Server error $status."
+            }
+            val message = when {
+                status == 429 -> fallback // always say how long to wait
+                detail.isNullOrBlank() -> fallback
+                status == 401 -> "The server refused the API token ($detail)."
+                else -> detail.replaceFirstChar { it.uppercase() }
+            }
+            return ApiException(status, message, code, wait)
+        }
     }
 }

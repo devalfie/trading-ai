@@ -1,20 +1,53 @@
-# Trading AI — Android viewer (read-only)
+# Trading AI — private Android app
 
-A private Android app (Kotlin, Jetpack Compose) for looking at the trading-ai account:
-balance and P&L, open positions, and closed trades. It **cannot** trade or move money.
+A private Android app (Kotlin, Jetpack Compose) for the trading-ai server: see the account,
+charts, performance, risk and live activity, pause or stop the engine, and deposit or
+withdraw money. It talks only to your own server over HTTPS (ideally over Tailscale).
 
-## What's in v0.1
+## Three tokens, three powers
 
-- **Unlock with fingerprint, face or the phone's PIN** every time the app is opened or comes
-  back from the background. Data is cleared from memory when the app leaves the screen.
-- **Screenshots and the recent-apps preview are blocked** (`FLAG_SECURE`).
-- **Setup screen** for the server's HTTPS address and a read-only API token. The token is
-  encrypted with a key held in the Android Keystore and excluded from backups.
-- **Three tabs:** Overview (equity, today's P&L, cash, buying power, drawdown), Positions,
-  Trades. Pull down to refresh.
-- **Demo mode** with made-up numbers, because the server's API (see
-  [`docs/mobile-api.md`](../docs/mobile-api.md)) doesn't exist yet.
-- HTTPS only; plain HTTP is refused by the network security config.
+| Token | Server variable | What the app can do with it |
+|---|---|---|
+| Read (required) | `TRADING_API_TOKEN` | View everything. Nothing can be changed. |
+| Control (optional) | `TRADING_API_CONTROL_TOKEN` | Pause, resume, kill switch. |
+| Funding (optional) | `TRADING_API_FUNDING_TOKEN` | Request and confirm deposits and withdrawals. |
+
+Each token is encrypted under its **own** Android Keystore key and is only sent on the calls
+that need it. Leave the optional ones out and the controls / Deposit and Withdraw buttons
+don't appear. Add, replace or remove them later in **Settings**.
+
+## What's in v0.2
+
+- **Overview:** equity, today's and this week's P&L, cash, drawdown; **equity chart** with
+  1D / 1W / 1M / 3M / 1Y / All ranges; **performance** card (return excluding deposits, win
+  rate, profit factor, Sharpe, Sortino, best/worst trade, exposure); **risk** card (circuit
+  breaker, daily loss and drawdown against their limits, order counts, recently blocked orders).
+- **Banner** at the top when the engine is paused, halted by risk limits, the circuit breaker
+  has tripped, or broker and app records disagree (reconciliation).
+- **Positions** show the stop loss and take profit the engine actually enforces.
+- **History:** closed trades, and **daily P&L** (deposits and withdrawals excluded).
+- **Activity:** live feed of signals, orders, blocked orders, pauses, breaker trips. Polls every
+  15 seconds while the app is open, fetching only new entries (`after_id`).
+- **Engine controls** (control token): Pause (one tap + confirm, so it's fast in an emergency),
+  Resume (biometric), **Kill switch** (type `KILL`, then biometric).
+- **Money** (funding token): available to withdraw, pending transfers, limits, saved bank
+  accounts, transfer history with cancel. **Deposit / withdraw flow:** enter amount and
+  account → server request with a fresh idempotency key → fingerprint/face/PIN → type the
+  amount again → confirm with the server's challenge. Cancelling at any step cancels the
+  request on the server. With the `manual` provider the app then opens the broker's page
+  (only `https://` links). New bank accounts can't receive withdrawals until their
+  cooling-off time has passed.
+- **Hidden when unavailable:** charts/performance/daily P&L disappear when the server runs
+  without a database (404); the Money tab disappears when funding isn't set up.
+- **Offline:** the last good data is cached, encrypted with its own Keystore key, and shown
+  with its timestamp when the server can't be reached. Pull down to refresh.
+- **Kept from v0.1:** unlock with fingerprint, face or PIN on every open; data wiped from
+  memory when the app leaves the screen; screenshots and recent-apps preview blocked
+  (`FLAG_SECURE`); HTTPS only; no backups of tokens or cache.
+- **Demo mode** covers every screen, including pause/kill and a practice transfer flow, on
+  made-up data.
+
+Contract: [`docs/mobile-api.md`](../docs/mobile-api.md) (v1.1 + Funding).
 
 ## Build
 
@@ -30,10 +63,10 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties   # if Android Studio hasn't mad
 
 Requires Android 11 (API 30) or newer on the phone.
 
-## Known gaps / guesses
+## Known gaps
 
-- Builds with AGP 8.13 / Kotlin 2.2 / Gradle 8.14 (debug APK and unit tests pass). Newer
-  versions exist; AGP 9 changes how the Kotlin plugin is applied, so upgrade deliberately.
-- The API contract is a proposal; the server side is being written separately.
+- Builds with AGP 8.13 / Kotlin 2.2 / Gradle 8.14. AGP 9 changes how the Kotlin plugin is
+  applied, so upgrade deliberately.
 - No release signing config yet: install debug builds or sign locally. Never commit keystores.
-- No charts yet (equity curve is a likely next step once the server keeps history).
+- No push notifications yet (the server-side ntfy alerts cover this for now).
+- No certificate pinning; rely on Tailscale's HTTPS certificate.

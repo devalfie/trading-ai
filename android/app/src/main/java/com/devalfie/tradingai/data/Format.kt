@@ -1,5 +1,10 @@
 package com.devalfie.tradingai.data
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -21,6 +26,50 @@ object Format {
     }
 
     fun percent(fraction: Double): String = String.format(Locale.ROOT, "%+.2f%%", fraction * 100)
+
+    /** Unsigned percentage for rates and shares: 0.57 → "57.0%". */
+    fun plainPercent(fraction: Double): String = String.format(Locale.ROOT, "%.1f%%", fraction * 100)
+
+    /** Ratios such as Sharpe or profit factor: two decimals. */
+    fun ratio(value: Double): String = String.format(Locale.ROOT, "%.2f", value)
+
+    /**
+     * A server limit value, formatted by its key's naming convention: "_pct" keys are fractions,
+     * counts stay whole, anything else is a plain number. Non-numbers are shown as text.
+     */
+    fun limitValue(key: String, value: JsonElement): String {
+        val p = value as? JsonPrimitive ?: return value.toString()
+        if (p is JsonNull) return "off"
+        val number = p.doubleOrNull
+        val bool = p.booleanOrNull
+        return when {
+            number == null && bool != null -> if (bool) "on" else "off"
+            number == null -> p.content
+            key.endsWith("_pct") -> plainPercent(number)
+            number % 1.0 == 0.0 -> String.format(Locale.ROOT, "%,d", number.toLong())
+            else -> String.format(Locale.ROOT, "%,.2f", number)
+        }
+    }
+
+    /** "2026-12-19" → "Sat 19 Dec" style, localised; raw text if it isn't a date. */
+    fun date(iso: String, locale: Locale = Locale.getDefault()): String = runCatching {
+        java.time.LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("EEE d MMM", locale))
+    }.getOrDefault(iso)
+
+    fun activityKind(kind: String): String = when (kind) {
+        "signal" -> "Signal"
+        "order" -> "Order"
+        "blocked" -> "Blocked by risk check"
+        "pause" -> "Paused"
+        "resume" -> "Resumed"
+        "kill" -> "Kill switch"
+        "breaker" -> "Circuit breaker"
+        "reconciliation" -> "Reconciliation"
+        "exit" -> "Stop / target hit"
+        "funding" -> "Money"
+        "error" -> "Error"
+        else -> kind.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
 
     fun quantity(value: Double): String =
         if (value % 1.0 == 0.0) value.toLong().toString() else String.format(Locale.ROOT, "%.4f", value).trimEnd('0')

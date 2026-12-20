@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -27,11 +29,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun TradingApp(state: UiState, viewModel: AppViewModel, onUnlockRequest: () -> Unit) {
+fun TradingApp(state: UiState, viewModel: AppViewModel, onUnlockRequest: () -> Unit, authenticate: Authenticate) {
     when {
         state.locked -> LockScreen(state.lockMessage, onUnlockRequest)
         !state.configured -> SetupScreen(state.error, viewModel::saveServer, viewModel::useDemo)
-        else -> DashboardScreen(state, onRefresh = viewModel::refresh, onSignOut = viewModel::signOut)
+        else -> DashboardScreen(state, viewModel, authenticate)
     }
 }
 
@@ -55,19 +57,22 @@ private fun LockScreen(message: String?, onUnlock: () -> Unit) {
 }
 
 @Composable
-private fun SetupScreen(error: String?, onSave: (String, String) -> Unit, onDemo: () -> Unit) {
+private fun SetupScreen(error: String?, onSave: (String, String, String, String) -> Unit, onDemo: () -> Unit) {
     var url by rememberSaveable { mutableStateOf("https://") }
     // Not saved across process death on purpose: the token should only live in the encrypted store.
     var token by androidx.compose.runtime.remember { mutableStateOf("") }
+    var controlToken by androidx.compose.runtime.remember { mutableStateOf("") }
+    var fundingToken by androidx.compose.runtime.remember { mutableStateOf("") }
     Scaffold { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(24.dp),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Connect to your server", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Enter the HTTPS address of your trading-ai server and the read-only API token it gave you. " +
-                    "The app can only view your account; it can't trade or move money.",
+                "Enter the HTTPS address of your trading-ai server and its read-only API token. " +
+                    "With only that token the app can view your account but can't change anything. " +
+                    "The other two tokens are optional and can be added later in Settings.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             OutlinedTextField(
@@ -76,14 +81,16 @@ private fun SetupScreen(error: String?, onSave: (String, String) -> Unit, onDemo
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
             OutlinedTextField(
-                value = token, onValueChange = { token = it }, label = { Text("API token") },
+                value = token, onValueChange = { token = it }, label = { Text("Read token") },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             )
+            TokenField("Control token (optional: pause, resume, kill)", controlToken) { controlToken = it }
+            TokenField("Funding token (optional: deposit, withdraw)", fundingToken) { fundingToken = it }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
-                onClick = { onSave(url, token) },
+                onClick = { onSave(url, token, controlToken, fundingToken) },
                 enabled = url.length > "https://".length && token.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Connect") }
@@ -92,9 +99,4 @@ private fun SetupScreen(error: String?, onSave: (String, String) -> Unit, onDemo
             }
         }
     }
-}
-
-@Composable
-internal fun SignOutButton(onSignOut: () -> Unit) {
-    TextButton(onClick = onSignOut) { Text("Disconnect") }
 }
