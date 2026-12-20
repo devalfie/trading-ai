@@ -11,20 +11,21 @@ Usage:
 
 from __future__ import annotations
 
-import sys
 import argparse
+import sys
 from datetime import datetime
 from pathlib import Path
 
 # Make sure the package is importable from the repo root
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from trading_ai.backtesting.backtester import Backtester, BacktestConfig
+from loguru import logger
+
+from trading_ai.backtesting.backtester import BacktestConfig, Backtester
 from trading_ai.backtesting.reporter import BacktestReporter
 from trading_ai.core.models import TimeFrame
 from trading_ai.data import default_provider
-from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
-from loguru import logger
+from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
 
 def run_single(
@@ -51,8 +52,8 @@ def run_single(
     # Optional ML training
     ensemble = None
     if train_ml:
-        from trading_ai.models.xgboost_model import XGBoostModel
         from trading_ai.models.ensemble import ModelEnsemble, WeightingStrategy
+        from trading_ai.models.xgboost_model import XGBoostModel
         logger.info("Training XGBoost ensemble …")
         xgb = XGBoostModel(name="xgb", lookback=min(800, len(df) - 50))
         ensemble = ModelEnsemble([xgb], strategy=WeightingStrategy.CONFIDENCE)

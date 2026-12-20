@@ -71,6 +71,15 @@ class BacktestConfig:
     seed:              int    = 42
     fill_mode:         str    = "next_open"  # "next_open" (realistic) | "close" (legacy, optimistic)
     lookback_window:   int    = 500         # bars of history handed to the generator (0 = all)
+    # Position sizing: "risk" = PositionSizer (ATR risk, capped by
+    # RiskParameters.max_position_size_pct); "vol_target" = size each position
+    # so its expected annualised volatility ≈ target_vol × confidence.
+    sizing_mode:       str    = "risk"
+    target_vol:        float  = 0.15        # annualised, for sizing_mode="vol_target"
+    max_gross_leverage: float = 1.0         # cap on position notional / equity
+    confidence_floor:  float  = 0.5         # vol_target: size multiplier at zero confidence
+    vol_lookback:      int    = 20          # bars of returns used to estimate volatility
+    periods_per_year:  int    = 252
 
 
 # ══════════════════════════════════════════════════════════════
@@ -252,13 +261,16 @@ class Backtester:
             return
 
         equity = state.equity
-        sizing = sizer.calculate(
-            equity     = equity,
-            price      = price,
-            df         = hist.tail(100),
-            confidence = signal.confidence,
-        )
-        quantity = sizing["quantity"]
+        if cfg.sizing_mode == "vol_target":
+            quantity = self._vol_target_quantity(equity, price, hist, signal.confidence)
+        else:
+            sizing = sizer.calculate(
+                equity     = equity,
+                price      = price,
+                df         = hist.tail(100),
+                confidence = signal.confidence,
+            )
+            quantity = sizing["quantity"]
         side     = OrderSide.BUY if signal.direction == SignalDirection.LONG else OrderSide.SELL
         fill_px  = self._apply_slippage(price, side, cfg)
 
@@ -283,6 +295,28 @@ class Backtester:
         self._fill_order(state, symbol, side, quantity, fill_px, commission, ts,
                          signal, stop=stop, target=target, bar=bar)
         state.daily_trades += 1
+
+    def _vol_target_quantity(
+        self, equity: float, price: float, hist: pd.DataFrame, confidence: float
+    ) -> float:
+        """
+        Volatility targeting: notional = equity × target_vol / realised_vol,
+        scaled by signal confidence and capped by ``max_gross_leverage``.
+        Calm markets get bigger positions, turbulent ones smaller, so every
+        trade carries roughly the same risk.
+        """
+        cfg = self.config
+        rets = hist["close"].pct_change().dropna().tail(cfg.vol_lookback)
+        if len(rets) < max(5, cfg.vol_lookback // 2) or price <= 0:
+            return 0.0
+        realised = float(rets.std()) * np.sqrt(cfg.periods_per_year)
+        if not np.isfinite(realised) or realised <= 0:
+            return 0.0
+        conf = max(0.0, min(1.0, confidence))
+        # A signal that cleared the threshold always gets at least half size.
+        scale = cfg.confidence_floor + (1 - cfg.confidence_floor) * conf
+        weight = min(cfg.max_gross_leverage, cfg.target_vol / realised * scale)
+        return equity * weight / price
 
     def _apply_slippage(self, price: float, side: OrderSide, cfg: BacktestConfig) -> float:
         """Apply random slippage + half-spread to execution price."""
