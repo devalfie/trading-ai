@@ -15,6 +15,8 @@ after all risk limits are validated.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 from loguru import logger
@@ -168,7 +170,7 @@ class PositionSizer:
         avg_win:       float | None = None,
         avg_loss:      float | None = None,
         confidence:    float = 0.5,                  # signal confidence
-    ) -> dict[str, float]:
+    ) -> dict[str, Any]:
         """
         Calculate position size using the best available method.
 

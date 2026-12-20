@@ -354,6 +354,7 @@ class PaperBroker(AbstractBroker):
         if abs(after) <= 1e-8:
             self._positions.pop(fill.symbol, None)
             return
+        opened: datetime | None
         if pos is None or current * after < 0:           # new position, or flipped through zero
             avg, opened = fill.price, fill.timestamp
         elif abs(after) > abs(current):                   # adding to the same side
