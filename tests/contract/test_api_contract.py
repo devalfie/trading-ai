@@ -43,9 +43,7 @@ from tests.contract.stack import (
 
 # Server routes the doc doesn't describe yet. Shrink this list, never grow it
 # without telling the conductor (who owns docs/mobile-api.md).
-KNOWN_UNDOCUMENTED: set[tuple[str, str]] = {
-    ("POST", "/api/v1/control/pause"),
-}
+KNOWN_UNDOCUMENTED: set[tuple[str, str]] = set()
 
 DOC = MOBILE_DOC.read_text()
 
@@ -147,9 +145,15 @@ def test_documented_example_fields_exist(schema: dict[str, Any], route: tuple[st
 
 # ── auth matrix ──────────────────────────────────────────────
 
+# Redeems a one-time pairing code, so it takes no bearer token (rate limited instead).
+PUBLIC = {("POST", "/api/v1/pair")}
+
+
 def _power(method: str, path: str) -> str:
     if path.startswith("/api/v1/control/"):
         return "control"
+    if method == "DELETE" and path.startswith("/api/v1/devices/"):
+        return "control"  # revoking another device; a device may still revoke itself
     if method == "POST" and path.startswith("/api/v1/funding/"):
         return "funding"
     return "read"
@@ -164,7 +168,12 @@ def _call(stack: Stack, method: str, path: str, token: str | None) -> int:
 
 
 def _phone_routes() -> list[tuple[str, str]]:
-    return sorted(documented_routes(DOC) | KNOWN_UNDOCUMENTED)
+    return sorted((documented_routes(DOC) | KNOWN_UNDOCUMENTED) - PUBLIC)
+
+
+def test_pair_needs_no_token_but_a_valid_code(stack: Stack) -> None:
+    r = stack.client.post("/api/v1/pair", json={"code": "WRONG-CODE-123"})
+    assert r.status_code in (400, 401, 404), r.text
 
 
 @pytest.mark.parametrize("route", _phone_routes(), ids=lambda r: f"{r[0]} {r[1]}")

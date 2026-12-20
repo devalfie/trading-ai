@@ -121,6 +121,8 @@ Limits, `orders_last_minute`, `orders_today`, `gross_exposure`, `circuit_breaker
 `reconciliation_ok` (`true|false|null`) and `reconciliation_issues` (list of strings).
 
 ### Controls (control token)
+`POST /api/v1/control/pause` with optional `{"reason": "…"}`: stop placing new orders; open
+positions and their stops stay in place. Returns `/status`. Survives a server restart.
 `POST /api/v1/control/kill` with `{"confirm": "KILL", "reason": "…"}`: pause and close
 every position. `POST /api/v1/control/resume` also clears a breaker trip or kill.
 
@@ -135,7 +137,10 @@ Errors from funding calls return `{"detail": "...", "code": "..."}`; show `detai
   `withdrawn_today`, `limits`, `accounts: [{account_id, label, last4, withdrawals_allowed_from}]`.
   `404` = funding not set up.
 * `GET /api/v1/funding/transfers?limit=50` (read): `[{transfer_id, direction, amount, currency,
-  bank_account_id, status, created_at, updated_at, confirm_by, provider, failure_reason}]`.
+  bank_account_id, status, created_at, updated_at, confirm_by, provider, failure_reason,
+  settled_by, matched_activity_id}]`. `settled_by` is `manual|auto|null`; `auto` means the
+  server matched it to the broker's cash activity (`matched_activity_id`). Cash the broker
+  shows that nobody requested appears with `provider` and `bank_account_id` = `"external"`.
   `status`: `awaiting_confirmation|submitted|settled|failed|cancelled|expired`.
 * `POST /api/v1/funding/transfers` (**funding token**): body
   `{"direction": "withdrawal", "amount": "250.00", "bank_account_id": "ba_…",
@@ -145,6 +150,27 @@ Errors from funding calls return `{"detail": "...", "code": "..."}`; show `detai
   user typing the amount again: `{"challenge": "…", "amount": "250.00"}` → transfer.
   `403 confirmation_mismatch` on a wrong amount; 5 wrong tries cancel it.
 * `POST /api/v1/funding/transfers/{id}/cancel` (**funding token**).
+
+## Device pairing (v1.2)
+
+Pair each phone once instead of copying shared tokens. On the server run
+`trading-ai pair --name "Pixel 9" --scopes read,control` (scopes: `read`, `control`,
+`funding`); it prints a QR code holding
+`tradingai://pair?url=<TRADING_API_PUBLIC_URL>&code=<one-time code>&pins=<sha256 pins>`.
+The code expires in minutes and works once. `pins` (default: ISRG Root X1 + X2, override
+with `TRADING_API_PIN_SET`) are the certificate pins the app must enforce for that URL.
+
+* `POST /api/v1/pair` (**no bearer token**; rate limited): `{"code": "…"}` → `201`
+  `{"device_id", "name", "scopes": [...], "token"}`. Store `token` in the Keystore; it is
+  shown once. Use it as the bearer token for every call; one device token replaces the
+  read, control and funding tokens, limited to its scopes. `401` bad or expired code.
+* `GET /api/v1/devices` (read): `[{device_id, name, scopes, created_at, last_seen_at,
+  current}]`; `current` is true for the calling device.
+* `DELETE /api/v1/devices/{device_id}` → `204`. A device may revoke itself; revoking
+  another device needs the `control` scope. A revoked token gets `401` at once.
+
+Legacy env tokens keep working (the server logs a deprecation warning) until removed.
+`/status.controls_enabled` is true when any legacy token or paired device has `control`.
 
 ## Open questions
 

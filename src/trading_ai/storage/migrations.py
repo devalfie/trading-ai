@@ -43,10 +43,16 @@ def _v4(conn: Connection) -> None:
     _v4_audit_hash_chain(conn)
 
 
+def _v5(conn: Connection) -> None:
+    from trading_ai.funding.matcher import _v5_transfer_match
+    _v5_transfer_match(conn)
+
+
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     2: _v2_order_client_id,
     3: _v3,   # orders/fills.strategy_id (strategies/migration.py)
     4: _v4,   # audit_log hash chain (storage/chain.py)
+    5: _v5,   # transfers.settled_by / matched_activity_id (funding/matcher.py)
 }
 
 

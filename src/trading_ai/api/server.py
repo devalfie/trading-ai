@@ -7,6 +7,7 @@ Run the API with uvicorn in a background thread next to the engine loop.
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
@@ -25,10 +26,13 @@ def start_api_thread(
     history: HistorySource | None = None,
     funding: FundingService | None = None,
     audit: AuditLog | None = None,
+    devices: Any | None = None,
+    notifier: Any | None = None,
 ) -> threading.Thread:
     import uvicorn
 
-    app = create_app(engine, settings, trade_source, history, funding, audit)
+    app = create_app(engine, settings, trade_source, history, funding, audit,
+                     devices=devices, notifier=notifier)
     # Brute-force lockout, write rate limits and body size cap (TRADING_API_* env).
     install_security(app, settings)
     config = uvicorn.Config(
