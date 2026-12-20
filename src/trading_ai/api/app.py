@@ -156,7 +156,7 @@ def create_app(
         return JSONResponse({"detail": exc.message, "code": exc.code},
                             status_code=exc.http_status)
 
-    def _audit(request: Request, action: str, result: str = "ok", **detail: object) -> None:
+    def _audit(request: Request, action: str, result: str = "ok", **detail: Any) -> None:
         if audit is not None:
             client = request.client.host if request.client else None
             audit.record("phone-control", action, result, client=client, **detail)
