@@ -41,7 +41,7 @@ def _frame(rows: list[tuple[float, float, float, float]]) -> pd.DataFrame:
 
 
 def _cfg(**kw) -> BacktestConfig:
-    base: dict[str, Any] = dict(initial_capital=10_000, commission_pct=0.0, slippage_pct=0.0, spread_pct=0.0,
+    base: dict[str, Any] = dict(engine="legacy", initial_capital=10_000, commission_pct=0.0, slippage_pct=0.0, spread_pct=0.0,
                 warmup_bars=2, lookback_window=0)
     base.update(kw)
     return BacktestConfig(**base)

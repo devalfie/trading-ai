@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from trading_ai.core.models import Order, TimeFrame
+from trading_ai.core.models import Order, Signal, TimeFrame
 from trading_ai.runtime.service import ServiceConfig, TradingService
 from trading_ai.sim.broker import SimBroker
 from trading_ai.sim.clock import SimClock
@@ -29,6 +29,7 @@ class OrderRecord:
     status:   str
     price:    float | None
     notes:    str
+    commission: float = 0.0
 
     @classmethod
     def from_order(cls, order: Order, time: datetime) -> OrderRecord:
@@ -37,6 +38,7 @@ class OrderRecord:
             quantity=round(float(order.quantity), 8), status=order.status.value,
             price=None if order.filled_price is None else round(float(order.filled_price), 8),
             notes=order.notes or "",
+            commission=round(float(order.commission or 0.0), 8),
         )
 
     def key(self) -> tuple[Any, ...]:
@@ -50,6 +52,7 @@ class SimResult:
     equity: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     signals: int = 0
     errors: list[str] = field(default_factory=list)
+    signal_log: list[Signal] = field(default_factory=list)
 
     @property
     def total_return(self) -> float:
@@ -143,6 +146,7 @@ class SimRunner:
                         sym, float(df["open"].iloc[nxt]) if nxt < len(df) else None)
             report = service.run_cycle(due, now=clock.now())
             result.signals += len(report.signals)
+            result.signal_log += report.signals
             result.errors += [f"{ts} {r.symbol}: {r.status} {r.detail or ''}".strip()
                               for r in report.results if r.status in ("error", "timeout")]
             broker.record_equity()

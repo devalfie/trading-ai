@@ -3,7 +3,8 @@
 Multi-symbol walk-forward research run.
 
     python scripts/research.py --symbols AAPL,MSFT,SPY,QQQ,BTC-USD --start 2015-01-01
-    python scripts/research.py --sizing vol_target --trend-filter --trials 4
+    python scripts/research.py --trend-filter --trials 4          # live engine
+    python scripts/research.py --sizing vol_target ...            # legacy simulator
 
 Prints a per-window table, pooled out-of-sample statistics (Sharpe with a
 bootstrap confidence interval, Probabilistic and Deflated Sharpe) and a plain
@@ -35,7 +36,8 @@ from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator 
 @click.option("--start", default="2015-01-01", show_default=True)
 @click.option("--end", default=None)
 @click.option("--periods", default=4, show_default=True, help="Walk-forward windows per symbol")
-@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="vol_target", show_default=True)
+@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="risk", show_default=True,
+              help="risk = the live engine's sizing (live-engine replay); vol_target = legacy simulator only")
 @click.option("--target-vol", default=0.15, show_default=True)
 @click.option("--threshold", default=0.15, show_default=True, help="min composite score")
 @click.option("--trend-filter/--no-trend-filter", default=False, show_default=True)
@@ -45,7 +47,7 @@ from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator 
 def main(symbols: str, start: str, end: str | None, periods: int, sizing: str, target_vol: float,
          threshold: float, trend_filter: bool, no_short: bool, trials: int, out: str) -> None:
     syms = [s.strip().upper() for s in symbols.split(",") if s.strip()]
-    cfg = BacktestConfig(sizing_mode=sizing, target_vol=target_vol, allow_short=not no_short)
+    cfg = BacktestConfig(engine="legacy" if sizing == "vol_target" else "live", sizing_mode=sizing, target_vol=target_vol, allow_short=not no_short)
     gen_cfg = GeneratorConfig(min_composite_score=threshold, trend_filter=trend_filter)
 
     result = run_research(

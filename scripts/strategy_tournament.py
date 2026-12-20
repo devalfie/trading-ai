@@ -41,7 +41,8 @@ CONTENDERS: dict[str, dict] = {
 @click.option("--start", default="2012-01-01", show_default=True)
 @click.option("--end", default=None)
 @click.option("--periods", default=4, show_default=True)
-@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="vol_target", show_default=True)
+@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="risk", show_default=True,
+              help="risk = the live engine's sizing (live-engine replay); vol_target = legacy simulator only")
 @click.option("--only", default="", help="Comma-separated contender names")
 @click.option("--prior-trials", default=1, show_default=True,
               help="Configurations tried before this tournament, per strategy")
@@ -51,7 +52,7 @@ def main(symbols: str, start: str, end: str | None, periods: int, sizing: str,
     chosen = {k: v for k, v in CONTENDERS.items() if not only or k in only.split(",")}
     reg = default_registry()
     provider = default_provider(cache_ttl_seconds=3600, disk_cache=True)
-    cfg = BacktestConfig(sizing_mode=sizing)
+    cfg = BacktestConfig(engine="legacy" if sizing == "vol_target" else "live", sizing_mode=sizing)
     n_trials = len(chosen) * max(1, prior_trials)
 
     rows = []
