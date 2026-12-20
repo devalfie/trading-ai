@@ -1,4 +1,12 @@
-"""Database access for funding. Shares the trading database engine."""
+"""
+Database access for funding. Shares the trading database engine.
+
+A store opened with ``book=`` (the normal case, see ``main.run``) reads and
+writes only that book's transfers and ledger postings (schema v6,
+funding/books.py). ``book=None`` is the unscoped admin view used by the
+funding CLI: it sees every book, and postings it writes inherit the book of
+their transfer.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +18,7 @@ from typing import Any
 from sqlalchemy import desc, func, insert, select, update
 from sqlalchemy.engine import Connection, Engine
 
+from trading_ai.funding import books
 from trading_ai.funding import schema as s
 from trading_ai.funding.models import BankAccount, Direction, Transfer, TransferStatus
 from trading_ai.storage import chain
@@ -26,12 +35,20 @@ def _now() -> datetime:
 
 
 class FundingStore:
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, book: str | None = None) -> None:
         self.engine = engine
+        self.book = book
         s.metadata.create_all(engine)
         chain.ensure_audit_chain_columns(engine)   # v4 on databases made before the chain
         from trading_ai.funding.matcher import ensure_match_columns  # lazy: import cycle
         ensure_match_columns(engine)               # v5 on databases made before the matcher
+        books.ensure_book_columns(engine)          # v6 on tables made before books
+        if book is not None:
+            books.adopt_unassigned(engine, book)
+
+    def _scoped(self, stmt: Any, table: Any) -> Any:
+        """Limit ``stmt`` to this store's book (no-op for the unscoped admin view)."""
+        return stmt if self.book is None else stmt.where(table.c.book == self.book)
 
     # ── bank accounts ───────────────────────────────────────
 
@@ -73,10 +90,11 @@ class FundingStore:
     # ── transfers ───────────────────────────────────────────
 
     def insert_transfer(self, conn: Connection, values: dict[str, Any]) -> None:
-        conn.execute(insert(s.transfers).values(**values))
+        conn.execute(insert(s.transfers).values(**{"book": self.book, **values}))
 
     def transfer_row(self, transfer_id: str, conn: Connection | None = None) -> dict[str, Any] | None:
-        stmt = select(s.transfers).where(s.transfers.c.transfer_id == transfer_id)
+        stmt = self._scoped(select(s.transfers).where(s.transfers.c.transfer_id == transfer_id),
+                            s.transfers)
         if conn is not None:
             row = conn.execute(stmt).mappings().first()
         else:
@@ -85,6 +103,7 @@ class FundingStore:
         return dict(row) if row else None
 
     def transfer_by_key(self, key: str, conn: Connection) -> dict[str, Any] | None:
+        """Not scoped: keys are unique across books, so the caller must see a clash."""
         row = conn.execute(select(s.transfers).where(
             s.transfers.c.idempotency_key == key)).mappings().first()
         return dict(row) if row else None
@@ -97,7 +116,7 @@ class FundingStore:
                         **values: Any) -> bool:
         """Compare-and-set on status, so two racing confirms can't both submit."""
         values["updated_at"] = _now()
-        res = conn.execute(update(s.transfers)
+        res = conn.execute(self._scoped(update(s.transfers), s.transfers)
                            .where(s.transfers.c.transfer_id == transfer_id)
                            .where(s.transfers.c.status == expect.value)
                            .values(**values))
@@ -106,7 +125,8 @@ class FundingStore:
     def list_transfers(self, limit: int = 50,
                        statuses: Iterable[TransferStatus] | None = None,
                        conn: Connection | None = None) -> list[Transfer]:
-        stmt = select(s.transfers).order_by(desc(s.transfers.c.created_at)).limit(limit)
+        stmt = self._scoped(select(s.transfers), s.transfers).order_by(
+            desc(s.transfers.c.created_at)).limit(limit)
         if statuses is not None:
             stmt = stmt.where(s.transfers.c.status.in_([x.value for x in statuses]))
         if conn is not None:
@@ -122,7 +142,7 @@ class FundingStore:
             t.c.status.in_([TransferStatus.SUBMITTED.value, TransferStatus.SETTLED.value,
                             TransferStatus.AWAITING_CONFIRMATION.value]),
             t.c.created_at >= since)
-        return int(conn.execute(stmt).scalar_one())
+        return int(conn.execute(self._scoped(stmt, t)).scalar_one())
 
     @staticmethod
     def to_transfer(r: dict[str, Any]) -> Transfer:
@@ -135,7 +155,8 @@ class FundingStore:
             challenge_expires_at=_utc(r["challenge_expires_at"]),
             provider=r["provider"], provider_ref=r["provider_ref"],
             failure_reason=r["failure_reason"], requested_via=r["requested_via"],
-            settled_by=r.get("settled_by"), matched_activity_id=r.get("matched_activity_id"))
+            settled_by=r.get("settled_by"), matched_activity_id=r.get("matched_activity_id"),
+            book=r.get("book"))
 
     # ── ledger ──────────────────────────────────────────────
 
@@ -144,29 +165,36 @@ class FundingStore:
         """Write one balanced transaction. Refuses anything that doesn't sum to zero."""
         if sum(a for _, a in entries) != 0:
             raise ValueError(f"unbalanced ledger transaction {txn_id}: {entries}")
+        book = self.book
+        if book is None and transfer_id is not None:   # unscoped CLI: follow the transfer
+            book = conn.execute(select(s.transfers.c.book).where(
+                s.transfers.c.transfer_id == transfer_id)).scalar()
         now = _now()
         conn.execute(insert(s.ledger), [
             {"txn_id": txn_id, "account": acc, "amount_cents": amt,
-             "transfer_id": transfer_id, "memo": memo, "created_at": now}
+             "transfer_id": transfer_id, "memo": memo, "book": book, "created_at": now}
             for acc, amt in entries])
 
     def balances(self) -> dict[str, int]:
         l_ = s.ledger
         with self.engine.connect() as conn:
-            rows = conn.execute(select(l_.c.account, func.sum(l_.c.amount_cents))
-                                .group_by(l_.c.account)).all()
+            stmt = self._scoped(select(l_.c.account, func.sum(l_.c.amount_cents)), l_)
+            rows = conn.execute(stmt.group_by(l_.c.account)).all()
         return {acc: int(total) for acc, total in rows}
 
     def ledger_entries(self, transfer_id: str) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
             return [dict(r) for r in conn.execute(
-                select(s.ledger).where(s.ledger.c.transfer_id == transfer_id)
+                self._scoped(select(s.ledger), s.ledger)
+                .where(s.ledger.c.transfer_id == transfer_id)
                 .order_by(s.ledger.c.entry_id)).mappings()]
 
     # ── audit ───────────────────────────────────────────────
 
     def audit(self, actor: str, action: str, result: str, target: str | None = None,
               conn: Connection | None = None, **detail: Any) -> None:
+        if self.book is not None:
+            detail.setdefault("book", self.book)
         values = {"at": _now(), "actor": actor, "action": action, "target": target,
                   "result": result, "detail": json.dumps(detail, default=str, sort_keys=True)}
         if conn is not None:

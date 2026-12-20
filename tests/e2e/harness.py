@@ -299,7 +299,7 @@ class Stack:
         self.engine.attach_state_store(EngineStateStore(self.store.engine, self.book))
 
         # ── funding (simulated provider: named paper book) ──
-        self.funding_store = FundingStore(self.store.engine)
+        self.funding_store = FundingStore(self.store.engine, book=self.book)
         self.funding = FundingService(
             self.funding_store, SimulatedProvider(self.broker),
             available_cash=lambda: self.broker.get_account().cash,
