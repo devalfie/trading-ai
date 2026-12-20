@@ -21,6 +21,9 @@ interface TradingRepository {
     /** Adjustable hard limits, or null when the server doesn't offer them (404). */
     suspend fun limits(): com.devalfie.tradingai.controls.LimitsDto? = null
 
+    /** Strategy stages and step-up approvals (reads with the read token, writes need control). */
+    val promotion: com.devalfie.tradingai.promotion.PromotionApi? get() = null
+
     /** Engine controls, or null when no control token is stored on this phone. */
     val controls: EngineControls?
 

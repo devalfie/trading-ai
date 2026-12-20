@@ -39,7 +39,7 @@ class ApiException(
 class ApiClient(
     baseUrl: String,
     private val readToken: String,
-    controlToken: String? = null,
+    private val controlToken: String? = null,
     fundingToken: String? = null,
     private val http: OkHttpClient = defaultClient(),
 ) : TradingRepository {
@@ -148,6 +148,40 @@ class ApiClient(
             else -> return null
         }
         return optional { get(path, com.devalfie.tradingai.explain.Explanation.serializer()) }
+    }
+
+    override val promotion: com.devalfie.tradingai.promotion.PromotionApi = Promotion()
+
+    /** Planned stream G routes; reads use the read token, writes the control token. */
+    private inner class Promotion : com.devalfie.tradingai.promotion.PromotionApi {
+        private fun writeToken(): String = controlToken?.takeIf { it.isNotBlank() }
+            ?: throw ApiException(403, "This phone isn't allowed to approve strategies (needs the control permission).")
+
+        override suspend fun strategies() =
+            optional { get("strategies", com.devalfie.tradingai.promotion.StrategiesDto.serializer()) }?.strategies
+
+        override suspend fun gates(strategyId: String) =
+            optional { get("strategies/${encode(strategyId)}/gates", com.devalfie.tradingai.promotion.GatesDto.serializer()) }
+
+        override suspend fun requestPromotion(strategyId: String) =
+            post("strategies/${encode(strategyId)}/promotion/request", writeToken(), null, null as Unit?,
+                com.devalfie.tradingai.promotion.PromotionRequestDto.serializer())
+
+        override suspend fun approve(strategyId: String, request: com.devalfie.tradingai.promotion.PromotionRequestDto) =
+            post(
+                "strategies/${encode(strategyId)}/promotion/approve", writeToken(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody.serializer(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody(request.requestId, request.toStage),
+                com.devalfie.tradingai.promotion.StrategyDto.serializer(),
+            )
+
+        override suspend fun reject(strategyId: String, request: com.devalfie.tradingai.promotion.PromotionRequestDto, reason: String) =
+            post(
+                "strategies/${encode(strategyId)}/promotion/reject", writeToken(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody.serializer(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody(request.requestId, request.toStage, reason),
+                com.devalfie.tradingai.promotion.StrategyDto.serializer(),
+            )
     }
 
     private inner class Controls(private val token: String) : EngineControls {
