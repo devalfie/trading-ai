@@ -310,7 +310,7 @@ def _build_env(broker: dict, env_vars: dict[str, str]) -> str:
         "MAX_LEVERAGE=2.0",
         "",
         "# ── Dashboard ───────────────────────────────",
-        "DASHBOARD_HOST=0.0.0.0",
+        "DASHBOARD_HOST=127.0.0.1",
         "DASHBOARD_PORT=8050",
         "DASHBOARD_DEBUG=false",
     ]

@@ -65,7 +65,7 @@ _DARK_TEMPLATE = dict(
 def create_dashboard(
     engine:     Any | None = None,
     broker:     Any | None = None,
-    host:       str   = "0.0.0.0",
+    host:       str   = "127.0.0.1",
     port:       int   = 8050,
     debug:      bool  = False,
     title:      str   = "Trading AI — Live Monitor",
@@ -521,7 +521,7 @@ def create_dashboard(
 def run_dashboard(
     engine: Any | None = None,
     broker: Any | None = None,
-    host:   str  = "0.0.0.0",
+    host:   str  = "127.0.0.1",
     port:   int  = 8050,
     debug:  bool = False,
 ) -> None:

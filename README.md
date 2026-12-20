@@ -102,4 +102,10 @@ python -m pytest
 
 ## Limitations
 
+## Safety defaults
+
+- The dashboard listens on `127.0.0.1` only. To expose it on your network, pass `--host 0.0.0.0` or set `DASHBOARD_HOST`; it has no login, so only do this behind a VPN or reverse proxy with auth. Debug mode is refused on non-local addresses.
+- `trading-ai run --broker alpaca --live` asks you to type `LIVE` before any real-money session starts. For unattended starts, pass `--confirm-live` or set `TRADING_AI_CONFIRM_LIVE=I_UNDERSTAND_REAL_MONEY`. With no terminal and no confirmation, it exits without trading.
+- Docker Compose publishes the dashboard and Redis on `127.0.0.1` only.
+
 Back-test results depend heavily on data quality, costs and the period tested, and past performance doesn't predict future returns. Live (non-paper) trading is intentionally not the focus of this project.
