@@ -268,6 +268,7 @@ class Order:
     # the engine's ExitManager every cycle (brokers don't receive them).
     stop_loss:    float | None       = None
     take_profit:  float | None       = None
+    broker_exits: bool               = False   # broker holds the stop/target (bracket order)
 
     @property
     def is_complete(self) -> bool:

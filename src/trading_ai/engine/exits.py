@@ -47,6 +47,7 @@ class ExitLevels:
     take_profit: float | None = None
     trail_pct: float | None = None
     best_price: float | None = None
+    broker_managed: bool = False      # bracket legs at the broker enforce them
 
     def effective_stop(self) -> float | None:
         stops = [s for s in (self.stop_loss, self._trail_stop()) if s is not None]
@@ -109,14 +110,17 @@ class ExitManager:
                 self._levels[row["symbol"]] = ExitLevels(
                     side=row["side"], stop_loss=row["stop_loss"],
                     take_profit=row["take_profit"], trail_pct=row["trail_pct"],
-                    best_price=row["best_price"])
+                    best_price=row["best_price"],
+                    broker_managed=bool(row.get("broker_managed")))
 
     # ── registration ────────────────────────────────────────
 
     def set_levels(self, symbol: str, side: OrderSide, entry_price: float | None,
-                   stop_loss: float | None, take_profit: float | None) -> None:
+                   stop_loss: float | None, take_profit: float | None,
+                   broker_managed: bool = False) -> None:
         lv = ExitLevels(side=side.value, stop_loss=stop_loss, take_profit=take_profit,
-                        trail_pct=self.config.trailing_pct, best_price=entry_price)
+                        trail_pct=None if broker_managed else self.config.trailing_pct,
+                        best_price=entry_price, broker_managed=broker_managed)
         if lv.stop_loss is None and lv.take_profit is None and lv.trail_pct is None:
             return
         with self._lock:
@@ -156,6 +160,8 @@ class ExitManager:
                     self._levels.pop(sym, None)
                 self._unpersist(sym)
                 continue
+            if lv.broker_managed:
+                continue  # Alpaca's bracket legs will close it; don't race them
             self._ratchet(sym, lv, price)
             reason = self._crossed(lv, price)
             if reason:

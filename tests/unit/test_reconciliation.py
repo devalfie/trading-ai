@@ -204,3 +204,86 @@ def test_engine_tags_orders_with_client_id() -> None:
     assert order.client_id and order.client_id.startswith(CLIENT_ID_PREFIX)
     eng.kill("t")
     assert all(o.client_id for o in broker._orders.values())
+
+
+# ── bracket orders and broker-side fills ────────────────────
+
+def test_alpaca_bracket_order_when_enabled() -> None:
+    api = _FakeAlpacaApi(fail_after_accept=False)
+    sent: dict = {}
+    orig = api.submit_order
+
+    def capture(**kw):  # noqa: ANN003, ANN202
+        sent.update(kw)
+        return orig(**kw)
+    api.submit_order = capture  # type: ignore[method-assign]
+    b = AlpacaBroker(api_key="k", secret_key="s", bracket_orders=True)
+    b._api, b._connected = api, True
+    o = b.submit_order(Order("AAPL", OrderSide.BUY, 10, client_id="tai-b",
+                             stop_loss=95.123, take_profit=110.0))
+    assert sent["order_class"] == "bracket" and sent["time_in_force"] == "gtc"
+    assert sent["stop_loss"] == {"stop_price": "95.12"}
+    assert sent["take_profit"] == {"limit_price": "110.00"}
+    assert o.broker_exits is True
+
+    sent.clear()                                             # fractional → plain order
+    o2 = b.submit_order(Order("AAPL", OrderSide.BUY, 2.5, stop_loss=95, take_profit=110))
+    assert "order_class" not in sent and o2.broker_exits is False
+
+
+def test_alpaca_bracket_off_by_default(monkeypatch) -> None:
+    monkeypatch.delenv("TRADING_ALPACA_BRACKET_ORDERS", raising=False)
+    api = _FakeAlpacaApi(fail_after_accept=False)
+    b = _alpaca(api)
+    o = b.submit_order(Order("AAPL", OrderSide.BUY, 10, stop_loss=95, take_profit=110))
+    assert o.broker_exits is False
+
+
+def test_broker_managed_levels_are_not_raced() -> None:
+    from trading_ai.engine.exits import ExitManager
+    m = ExitManager()
+    m.set_levels("AAPL", OrderSide.BUY, 100, 95, 110, broker_managed=True)
+    closed: list[str] = []
+    m.check([Position("AAPL", OrderSide.BUY, 10, 100.0, last_price=90.0)],
+            lambda s: 90.0, lambda s, r: closed.append(s))
+    assert closed == []
+
+
+def test_recorder_adopts_broker_side_fills(store) -> None:
+    broker = _paper()
+    rec = TradeRecorder(store, broker_name="alpaca", mode="paper", book="alpaca:1")
+    entry = Order("AAPL", OrderSide.BUY, 10, status=OrderStatus.FILLED, filled_qty=10,
+                  filled_price=100.0)
+    rec.record_order(entry)
+    stop_leg = Order("AAPL", OrderSide.SELL, 10, status=OrderStatus.FILLED, filled_qty=10,
+                     filled_price=95.0)                     # filled by Alpaca, not by us
+    pending_leg = Order("AAPL", OrderSide.SELL, 10, status=OrderStatus.CANCELLED)
+    broker.get_recent_orders = lambda since: [entry, stop_leg, pending_leg]  # type: ignore[method-assign]
+    rec.sync(broker)
+    assert rec.expected_positions() == {}
+    (trade,) = store.recent_trades(book="alpaca:1")
+    assert trade["gross_pnl"] == pytest.approx(-50.0)
+    rec.sync(broker)                                         # idempotent
+    assert len(store.recent_trades(book="alpaca:1")) == 1
+
+
+def test_alpaca_close_cancels_open_legs_first() -> None:
+    class Api(_FakeAlpacaApi):
+        def __init__(self) -> None:
+            super().__init__(False)
+            self.cancelled: list[str] = []
+
+        def list_orders(self, status=None, **kw):  # noqa: ANN001, ANN003, ANN201
+            return [SimpleNamespace(id="leg-1", symbol="AAPL", side="sell", qty="10",
+                                    status="new", filled_qty="0", filled_avg_price=None)]
+
+        def cancel_order(self, oid):  # noqa: ANN001, ANN201
+            self.cancelled.append(oid)
+
+        def get_position(self, symbol):  # noqa: ANN001, ANN201
+            return SimpleNamespace(symbol=symbol, side="long", qty="10", avg_entry_price="100",
+                                   current_price="101", unrealized_pl="10", asset_class="us_equity")
+    api = Api()
+    b = _alpaca(api)
+    b.close_position("AAPL")
+    assert api.cancelled == ["leg-1"] and api.calls == 1

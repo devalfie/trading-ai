@@ -143,3 +143,16 @@ Pause stops new entries but **not** protective exits. Optional settings:
 | `TRADING_EXIT_DEFAULT_STOP_PCT` | off | Stop for positions with no levels (e.g. opened by hand); off so your own holdings are never sold unless you ask |
 
 Prices are checked once per cycle, so a gap can fill beyond the stop.
+
+### Broker-side brackets (Alpaca, opt-in)
+
+`TRADING_ALPACA_BRACKET_ORDERS=1` sends whole-share entries as Alpaca bracket
+orders (`gtc`), so Alpaca itself holds the stop-loss and take-profit even while
+the engine is down or between cycles. The engine then doesn't race those legs;
+when one fills, the fill is picked up from Alpaca's order history and recorded.
+Closing a position (exit, kill switch) cancels its open legs first.
+Fractional entries fall back to engine-side exits.
+
+Fills the engine didn't place (bracket legs, trades you make by hand on
+Alpaca's site) are recorded automatically each cycle, so trade history and
+reconciliation stay in step with the broker.

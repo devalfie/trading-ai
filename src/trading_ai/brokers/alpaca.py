@@ -103,6 +103,7 @@ class AlpacaBroker(AbstractBroker):
         api_key:    str | None = None,
         secret_key: str | None = None,
         base_url:   str | None = None,
+        bracket_orders: bool | None = None,
     ) -> None:
         self._api_key    = api_key    or os.environ.get("ALPACA_API_KEY", "")
         self._secret_key = secret_key or os.environ.get("ALPACA_SECRET_KEY", "")
@@ -113,6 +114,13 @@ class AlpacaBroker(AbstractBroker):
         self._base_url = normalized
         self._api: Any = None
         self._connected = False
+        # Opt-in: send entries as bracket orders so Alpaca itself holds the
+        # stop-loss and take-profit (survives engine downtime and gaps between
+        # cycles). Whole-share entries only (Alpaca rule).
+        if bracket_orders is None:
+            bracket_orders = os.environ.get("TRADING_ALPACA_BRACKET_ORDERS", "").strip().lower() \
+                in ("1", "true", "yes")
+        self._bracket = bracket_orders
 
         if not self._api_key or not self._secret_key:
             raise AuthenticationError(
@@ -212,6 +220,11 @@ class AlpacaBroker(AbstractBroker):
         # response to our submit was lost.
         if order.client_id:
             kwargs["client_order_id"] = order.client_id
+        if self._use_bracket(order):
+            kwargs["order_class"] = "bracket"
+            kwargs["time_in_force"] = "gtc"   # legs must outlive the trading day
+            kwargs["take_profit"] = {"limit_price": f"{order.take_profit:.2f}"}
+            kwargs["stop_loss"] = {"stop_price": f"{order.stop_loss:.2f}"}
 
         try:
             # If this is a new short order, verify the asset supports shorting/margin.
@@ -240,6 +253,7 @@ class AlpacaBroker(AbstractBroker):
                         )
 
             raw = self._api.submit_order(**kwargs)
+            order.broker_exits = kwargs.get("order_class") == "bracket"
             order.order_id    = raw.id
             order.status      = OrderStatus.SUBMITTED
             order.submitted_at = datetime.now(UTC)
@@ -260,6 +274,30 @@ class AlpacaBroker(AbstractBroker):
                 f"Alpaca submit_order failed for {order.symbol} {order.side.value}: {type(exc).__name__}: {exc}"
             )
             raise OrderRejectedError(order.order_id, str(exc)) from exc
+
+    def _use_bracket(self, order: Order) -> bool:
+        return (self._bracket and order.order_type == OrderType.MARKET
+                and order.stop_loss is not None and order.take_profit is not None
+                and float(order.quantity).is_integer() and order.quantity >= 1)
+
+    def close_position(self, symbol: str, notes: str = "") -> Order | None:
+        """Cancel the symbol's open orders (e.g. bracket legs holding the shares) first."""
+        try:
+            for o in self.get_open_orders(symbol):
+                self.cancel_order(o.order_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Could not cancel open orders for {symbol} before closing: {exc}")
+        return super().close_position(symbol, notes=notes)
+
+    def get_recent_orders(self, since: datetime) -> list[Order]:
+        self._require_connection()
+        raws = self._api.list_orders(status="all", after=since.isoformat(), nested=True,
+                                     limit=500, direction="asc")
+        out: list[Order] = []
+        for raw in raws:
+            out.append(self._convert_order(raw))
+            out.extend(self._convert_order(leg) for leg in (getattr(raw, "legs", None) or []))
+        return out
 
     def _find_by_client_id(self, order: Order) -> Order | None:
         """After an ambiguous submit error, check whether the order reached Alpaca."""

@@ -307,7 +307,8 @@ class DecisionEngine:
             self._gate.record_submission()
             self._exits.set_levels(symbol, order.side,
                                    submitted.filled_price or signal.entry_price,
-                                   order.stop_loss, order.take_profit)
+                                   order.stop_loss, order.take_profit,
+                                   broker_managed=submitted.broker_exits)
             self._bus.publish(OrderEvent(order=submitted, action="created"))
             self._last_signal[symbol]           = datetime.now(UTC)
             self._signal_count_today[symbol]    = self._signal_count_today.get(symbol, 0) + 1
