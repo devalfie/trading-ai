@@ -65,6 +65,9 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_FUNDING_BACKFILL_BOOK", "database", "",
        "Only for the schema v6 upgrade: the book that existing deposits/withdrawals belong "
        "to when the database has several."),
+    _V("TRADING_AI_V7_BACKUP_DONE", "database", "",
+       "Postgres only: set 1 after taking a backup, to allow the schema v7 exact-money "
+       "upgrade. SQLite files are backed up automatically."),
     # broker
     _V("ALPACA_API_KEY", "broker", "", "Alpaca key id.", secret=True),
     _V("ALPACA_SECRET_KEY", "broker", "", "Alpaca secret key.", secret=True),

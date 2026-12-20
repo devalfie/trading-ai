@@ -39,6 +39,7 @@ masked as `***` in every log line.
 | `TRADING_AI_DATABASE_URL` | `sqlite:///data/trading.db` | yes | SQLAlchemy URL. Postgres: postgresql+psycopg://user:pass@host/db. The password part is masked in logs. |
 | `POSTGRES_PASSWORD` |  | yes | Password for the compose postgres profile. |
 | `TRADING_FUNDING_BACKFILL_BOOK` |  |  | Only for the schema v6 upgrade: the book that existing deposits/withdrawals belong to when the database has several. |
+| `TRADING_AI_V7_BACKUP_DONE` |  |  | Postgres only: set 1 after taking a backup, to allow the schema v7 exact-money upgrade. SQLite files are backed up automatically. |
 
 ## Broker and market data
 

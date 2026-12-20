@@ -53,12 +53,18 @@ def _v6(conn: Connection) -> None:
     _v6_funding_book(conn)
 
 
+def _v7(conn: Connection) -> None:
+    from trading_ai.storage.money import _v7_numeric_money
+    _v7_numeric_money(conn)
+
+
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     2: _v2_order_client_id,
     3: _v3,   # orders/fills.strategy_id (strategies/migration.py)
     4: _v4,   # audit_log hash chain (storage/chain.py)
     5: _v5,   # transfers.settled_by / matched_activity_id (funding/matcher.py)
     6: _v6,   # funding_transfers/funding_ledger.book + backfill (funding/books.py)
+    7: _v7,   # exact money columns, backup first (storage/money.py)
 }
 
 

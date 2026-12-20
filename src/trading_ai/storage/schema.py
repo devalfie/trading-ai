@@ -19,9 +19,9 @@ P&L. For the built-in paper broker, which starts from fresh capital every run,
 the book is the run id. For a real broker account, the book is the account id,
 so trades opened in one run and closed in the next still pair up.
 
-Money columns use double precision floats because the rest of the codebase
-(orders, fills, positions) is float based. If exact decimal accounting is
-needed later, switch them to ``Numeric(20, 8)`` with a migration.
+Money columns use ``storage.money.Money`` (schema v7): exact NUMERIC(20, 8) on
+Postgres, REAL rounded to 8 decimal places on SQLite. Values read back as
+floats; total them with ``money.money_sum``.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from __future__ import annotations
 from sqlalchemy import (
     Column,
     DateTime,
-    Float,
     Index,
     Integer,
     MetaData,
@@ -38,11 +37,13 @@ from sqlalchemy import (
     Text,
 )
 
-SCHEMA_VERSION = 6  # bump together with a step in storage/migrations.py
+from trading_ai.storage.money import Money
+
+SCHEMA_VERSION = 7  # bump together with a step in storage/migrations.py
 
 metadata = MetaData()
 
-_Money = Float(precision=53)  # DOUBLE PRECISION on Postgres, REAL on SQLite
+_Money = Money()  # NUMERIC(20, 8) on Postgres, rounded REAL on SQLite (storage/money.py)
 
 
 def _ts(name: str, nullable: bool = True, index: bool = False) -> Column:  # type: ignore[type-arg]
