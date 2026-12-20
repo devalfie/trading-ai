@@ -37,3 +37,10 @@ cost bps · return vs buy-and-hold / SPY · paper-vs-backtest tracking error.
   without ML: +1.1%, Sharpe −0.37; hold −45.3%.
 - Verdict: the gate correctly **refused to promote** a model that loses to the
   no-ML baseline. ML stays out of live trading until a real-data run beats the baseline.
+
+## 2026-12-20 · R4-00 · Infrastructure: Alpaca market data
+
+- `TRADING_AI_DATA_PROVIDER=alpaca` serves stock bars (IEX free / SIP paid) and crypto bars
+  (`BTC-USD` → `BTC/USD`) from Alpaca, so live signals use the same data the broker trades on.
+- No performance claim. Enables the first real-data research run from the deployment box:
+  `TRADING_AI_DATA_PROVIDER=alpaca python scripts/research.py --symbols SPY,QQQ,AAPL,MSFT,GLD,TLT,BTC-USD --start 2016-01-01`.
