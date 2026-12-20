@@ -5,6 +5,8 @@ so every fill price and P&L can be checked by hand.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pandas as pd
 import pytest
 
@@ -39,7 +41,7 @@ def _frame(rows: list[tuple[float, float, float, float]]) -> pd.DataFrame:
 
 
 def _cfg(**kw) -> BacktestConfig:
-    base = dict(initial_capital=10_000, commission_pct=0.0, slippage_pct=0.0, spread_pct=0.0,
+    base: dict[str, Any] = dict(initial_capital=10_000, commission_pct=0.0, slippage_pct=0.0, spread_pct=0.0,
                 warmup_bars=2, lookback_window=0)
     base.update(kw)
     return BacktestConfig(**base)
@@ -116,3 +118,30 @@ def test_benchmark_and_exposure_reported():
     assert rep.benchmark_return == pytest.approx(129 / 101 - 1)
     assert rep.exposure == 0
     assert rep.excess_return == pytest.approx(-rep.benchmark_return)
+
+
+def test_trailing_stop_follows_best_price_and_never_loosens():
+    # Enter at 100, rally to 120 (trail 10% → 108), then fall through 108
+    rows = _flat(4) + [(100, 100, 100, 100), (110, 120, 110, 118), (117, 118, 112, 113),
+                       (112, 112, 105, 106), (106, 106, 106, 106)]
+    gen = ScriptedGenerator({4: (SignalDirection.LONG, None, None)})
+    trade = Backtester(gen, _cfg(trailing_stop_pct=0.10)).run(_frame(rows)).trades.iloc[0]
+    assert trade["reason"] == "stop_loss"
+    assert trade["exit_price"] == pytest.approx(108)
+
+
+def test_trailing_stop_for_shorts():
+    rows = _flat(4) + [(100, 100, 100, 100), (90, 90, 80, 82), (83, 86, 82, 85),
+                       (86, 95, 86, 94), (94, 94, 94, 94)]
+    gen = ScriptedGenerator({4: (SignalDirection.SHORT, None, None)})
+    trade = Backtester(gen, _cfg(trailing_stop_pct=0.10)).run(_frame(rows)).trades.iloc[0]
+    assert trade["reason"] == "stop_loss" and trade["exit_price"] == pytest.approx(88)
+
+
+def test_time_stop_exits_at_open_after_n_bars():
+    rows = _flat(4) + [(100, 100, 100, 100)] + [(100 + k, 100 + k, 100 + k, 100 + k) for k in range(1, 8)]
+    gen = ScriptedGenerator({4: (SignalDirection.LONG, None, None)})
+    trade = Backtester(gen, _cfg(max_holding_bars=3)).run(_frame(rows)).trades.iloc[0]
+    assert trade["reason"] == "time_stop"
+    assert trade["holding_bars"] == 3
+    assert trade["exit_price"] == pytest.approx(103)

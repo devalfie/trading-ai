@@ -80,6 +80,9 @@ class BacktestConfig:
     confidence_floor:  float  = 0.5         # vol_target: size multiplier at zero confidence
     vol_lookback:      int    = 20          # bars of returns used to estimate volatility
     periods_per_year:  int    = 252
+    # Exits (mirror engine/exits.py so backtests match live behaviour)
+    trailing_stop_pct: float | None = None  # stop follows best price since entry, never loosens
+    max_holding_bars:  int | None   = None  # time stop: exit at the open after N bars
 
 
 # ══════════════════════════════════════════════════════════════
@@ -132,6 +135,7 @@ class Backtester:
         self.config     = config or BacktestConfig()
         self._rng       = random.Random(self.config.seed)
         self._entry_bars: dict[str, int | None] = {}
+        self._best_price: dict[str, float] = {}
 
     def run(
         self,
@@ -413,6 +417,7 @@ class Backtester:
             pnl = (pos.avg_entry_price - exit_px) * pos.quantity - commission
 
         entry_bar = self._entry_bars.pop(symbol, None)
+        self._best_price.pop(symbol, None)
         state.trades.append({
             "symbol":       symbol,
             "side":         pos.side.value,
@@ -445,9 +450,25 @@ class Backtester:
         * If both stop and target are inside the bar's range we assume the
           stop hit first (conservative: OHLC bars don't tell us the order).
         """
+        cfg = self.config
         for symbol, pos in list(state.positions.items()):
             sl, tp = pos.stop_loss, pos.take_profit
             px, reason = None, ""
+            is_long = pos.side == OrderSide.BUY
+
+            # Time stop: leave at the open once the holding period is used up
+            entry_bar = self._entry_bars.get(symbol)
+            if (cfg.max_holding_bars and bar is not None and entry_bar is not None
+                    and bar - entry_bar >= cfg.max_holding_bars):
+                self._close_position(state, symbol, open_, ts, reason="time_stop", bar=bar)
+                continue
+
+            # Trailing stop from the best price seen on *previous* bars
+            if cfg.trailing_stop_pct:
+                best = self._best_price.get(symbol, pos.avg_entry_price)
+                trail = best * (1 - cfg.trailing_stop_pct) if is_long else best * (1 + cfg.trailing_stop_pct)
+                if sl is None or (is_long and trail > sl) or (not is_long and trail < sl):
+                    sl = trail
 
             if pos.side == OrderSide.BUY:
                 if sl is not None and open_ <= sl:
@@ -473,6 +494,9 @@ class Backtester:
                 slip = reason.startswith("stop")
                 self._close_position(state, symbol, px, ts, reason=reason, bar=bar,
                                      apply_slippage=slip)
+            elif cfg.trailing_stop_pct:
+                prev = self._best_price.get(symbol, pos.avg_entry_price)
+                self._best_price[symbol] = max(prev, high) if is_long else min(prev, low)
 
     def _build_report(
         self,

@@ -65,3 +65,14 @@ cost bps · return vs buy-and-hold / SPY · paper-vs-backtest tracking error.
   minimum holding period via `walk_forward_optimize`, then confirm on real data.
 - None of these numbers justify a live change; the composite stays as is until a
   real-data tournament says otherwise.
+
+## 2026-12-20 · R6-00 · Anti-churn and exit tooling (no performance claim yet)
+
+- Change: `GeneratorConfig.flip_cooldown_bars` (suppress opposite-direction signals for N bars;
+  same logic live and in backtests), backtester `trailing_stop_pct` (mirrors engine/exits.py)
+  and `max_holding_bars` time stop, `scripts/fit_composite.py` (walk-forward fit of
+  threshold × cooldown vs the live baseline).
+- Study status: the synthetic walk-forward fit (6 configs × 3 folds × 2 symbols) was cut off
+  by a sandbox restart before finishing; it should be run on real data on the deployment box:
+  `TRADING_AI_DATA_PROVIDER=alpaca python scripts/fit_composite.py --symbols SPY,QQQ,AAPL,MSFT,GLD`.
+- Defaults unchanged (cooldown 0, no trailing/time stop), so live behaviour is identical.
