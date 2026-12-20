@@ -656,6 +656,21 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         except Exception as exc:
             warn(f"Funding disabled: {exc}")
 
+    # Push alerts to the phone via ntfy (TRADING_NOTIFY_NTFY_TOPIC enables it).
+    from trading_ai.notify.subscriber import (
+        attach_funding_notifier, attach_notifier, notifier_from_env,
+    )
+    try:
+        notifier = notifier_from_env()
+    except Exception as exc:
+        warn(f"Phone alerts disabled: {exc}")
+        notifier = None
+    if notifier is not None:
+        attach_notifier(engine, notifier)
+        if funding_service is not None:
+            attach_funding_notifier(funding_service, notifier)
+        info("Alerts   : ntfy push notifications on")
+
     if with_dashboard:
         import threading
 
@@ -934,6 +949,23 @@ from trading_ai.cli.funding import funding as _funding_group  # noqa: E402
 
 cli.add_command(_funding_group)
 
+
+
+@cli.command("rotate-token")
+@click.argument("var", type=click.Choice(["TRADING_API_TOKEN", "TRADING_API_CONTROL_TOKEN",
+                                          "TRADING_API_FUNDING_TOKEN"]))
+@click.option("--env-file", default=".env", show_default=True, type=click.Path(dir_okay=False))
+def rotate_token_cmd(var: str, env_file: str) -> None:
+    """
+    🔄 Replace a phone API token in .env with a new random one (printed once).
+
+    Restart the engine, then enter the new token in the phone app. The old
+    token stops working at the restart.
+    """
+    from trading_ai.api.security import rotate_token
+    token = rotate_token(env_file, var)
+    console.print(f"{var}={token}")
+    warn("Shown once. Restart the engine and update the phone app.")
 
 if __name__ == "__main__":
     cli()
