@@ -142,3 +142,23 @@ in-sample (2018-01 → 2020-06) and every contender is scored out-of-sample (202
 
 **Next.** Run this on real data (alpaca/yfinance on the deployment box). Calibrate strategy
 conviction so baselines can clear the confidence floor. Walk-forward the PR 48 portfolio defaults.
+
+## R7-02 — Per-trade cap 5% vs 10% vs 20% through the live engine, 2026-12-20
+
+Same setup as R7-01 (synthetic, 4 symbols, OOS 2020-07 → 2022-12, next-open fills, 5+2 bps),
+composite at the live 0.15. Only `RiskParameters.max_position_size_pct` changes; the hard
+pre-trade limits ($25k/order, $50k/position) and the 10% drawdown breaker stay.
+
+| strategy | 5%: return / max DD | 10%: return / max DD | 20%: return / max DD | Sharpe (all caps) |
+|---|---|---|---|---|
+| ma_cross_20_50 | +1.5% / −0.4% | +3.1% / −0.8% | +6.3% / −1.7% | 1.19 |
+| tsmom_12_1 | +2.9% / −3.2% | +5.7% / −6.1% | +11.4% / −11.4% | 0.61–0.63 |
+| composite 0.15 | +1.4% / −1.0% | +2.7% / −2.0% | +5.4% / −4.0% | 0.49–0.50 |
+| buy & hold | +42.4% | | | |
+
+**Read.** Return and drawdown scale almost linearly with the cap, and Sharpe doesn't move.
+A bigger cap buys more of the same edge at proportionally more risk; it does not make a
+strategy better. At 20%, TSMOM's drawdown tripped the 10% circuit breaker in one run, so
+20% collides with the existing safety limits. The cap is the owner's decision; the
+evidence says to settle it on real-data Sharpe first (synthetic numbers are not evidence),
+because if the edge is ~0 a larger cap only scales the losses.
