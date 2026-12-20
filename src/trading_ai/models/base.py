@@ -25,12 +25,10 @@ from loguru import logger
 from sklearn.preprocessing import StandardScaler
 
 from trading_ai.core.exceptions import ModelNotTrainedError
-from trading_ai.indicators.fibonacci import auto_levels
 from trading_ai.indicators.momentum import momentum_score, rsi
 from trading_ai.indicators.trend import adx, ema, macd, supertrend, trend_score
 from trading_ai.indicators.volatility import atr, bollinger_bands, historical_volatility
 from trading_ai.indicators.volume import cmf, obv, volume_score
-
 
 # ══════════════════════════════════════════════════════════════
 #  Prediction result
@@ -330,7 +328,7 @@ class AbstractMLModel(abc.ABC):
         return path
 
     @classmethod
-    def load(cls, path: Path | str) -> "AbstractMLModel":
+    def load(cls, path: Path | str) -> AbstractMLModel:
         """Load a previously saved model from disk."""
         with open(path, "rb") as f:
             model = pickle.load(f)

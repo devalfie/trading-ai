@@ -30,9 +30,9 @@ from loguru import logger
 from trading_ai.core.models import MarketRegime
 from trading_ai.indicators.trend import adx, ema
 from trading_ai.indicators.volatility import (
-    bollinger_bands, historical_volatility, squeeze_momentum,
+    historical_volatility,
+    squeeze_momentum,
 )
-
 
 # ══════════════════════════════════════════════════════════════
 #  Base Detector

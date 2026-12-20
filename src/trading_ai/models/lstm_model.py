@@ -15,15 +15,13 @@ Architecture choices:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from loguru import logger
 
-from trading_ai.models.base import AbstractMLModel, FeatureEngineer, Prediction
-
+from trading_ai.models.base import AbstractMLModel, Prediction
 
 # ══════════════════════════════════════════════════════════════
 #  PyTorch availability guard
@@ -119,7 +117,7 @@ class LSTMModel(AbstractMLModel):
 
     def _build_model(self, n_features: int) -> Any:
         """Construct the PyTorch LSTM module."""
-        torch = _import_torch()
+        _import_torch()  # raises a helpful error if torch is missing
         import torch.nn as nn
 
         class _LSTMNet(nn.Module):
@@ -211,8 +209,6 @@ class LSTMModel(AbstractMLModel):
                               model_name=self.name)
 
         seq    = torch.FloatTensor(X_raw[-self.seq_len:]).unsqueeze(0).to(self._get_device())
-        device = self._get_device()
-
         self._model.eval()
         with torch.no_grad():
             logits = self._model(seq)
@@ -276,8 +272,9 @@ class TransformerModel(AbstractMLModel):
 
     def _build_model(self, n_features: int) -> Any:
         torch = _import_torch()
-        import torch.nn as nn
         import math
+
+        import torch.nn as nn
 
         class _PositionalEncoding(nn.Module):
             def __init__(self, d_model: int, max_len: int = 200, dropout: float = 0.1) -> None:

@@ -3,16 +3,59 @@ package com.devalfie.tradingai.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.devalfie.tradingai.data.ActivityEntry
 import com.devalfie.tradingai.data.ApiClient
+import com.devalfie.tradingai.data.ApiException
 import com.devalfie.tradingai.data.DemoRepository
+import com.devalfie.tradingai.data.Insights
+import com.devalfie.tradingai.data.Money
 import com.devalfie.tradingai.data.Snapshot
+import com.devalfie.tradingai.data.StatusDto
 import com.devalfie.tradingai.data.TradingRepository
+import com.devalfie.tradingai.data.Transfer
+import com.devalfie.tradingai.data.TransferCreated
+import com.devalfie.tradingai.security.OfflineCache
 import com.devalfie.tradingai.security.ServerSettings
 import com.devalfie.tradingai.security.SettingsStore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.UUID
+
+/** The deposit/withdraw flow: amount → request → biometric → type amount again → confirm. */
+sealed interface TransferFlow {
+    val direction: String
+
+    data class Entering(
+        override val direction: String,
+        val accountId: String? = null,
+        val amount: String = "",
+        val error: String? = null,
+        val busy: Boolean = false,
+        // One key per user action; reused if the same request is retried after a network error.
+        val pendingKey: PendingKey? = null,
+    ) : TransferFlow
+
+    data class PendingKey(val key: String, val amountWire: String, val accountId: String)
+
+    /** Request accepted by the server; the UI now asks for biometrics. */
+    data class AwaitingBiometric(override val direction: String, val created: TransferCreated, val amountWire: String) : TransferFlow
+
+    data class ConfirmAmount(
+        override val direction: String,
+        val created: TransferCreated,
+        val amountWire: String,
+        val typed: String = "",
+        val error: String? = null,
+        val busy: Boolean = false,
+    ) : TransferFlow
+
+    data class Done(override val direction: String, val transfer: Transfer, val manualUrl: String?) : TransferFlow
+}
 
 data class UiState(
     val locked: Boolean = true,
@@ -20,75 +63,336 @@ data class UiState(
     val demo: Boolean = false,
     val loading: Boolean = false,
     val snapshot: Snapshot? = null,
+    /** True while [snapshot] comes from the offline cache rather than the server. */
+    val offline: Boolean = false,
+    val activity: List<ActivityEntry> = emptyList(),
+    val equityRange: String = "1m",
+    val hasControls: Boolean = false,
+    val hasFunding: Boolean = false,
     val error: String? = null,
     val lockMessage: String? = null,
+    /** A short message about the last action (shown in a snackbar), then cleared. */
+    val notice: String? = null,
+    /** Name of a control action in flight ("Pausing…"), to disable buttons. */
+    val busyAction: String? = null,
+    val transfer: TransferFlow? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
+    private val cache = OfflineCache(app)
     private val _state = MutableStateFlow(UiState(configured = store.isConfigured(), demo = store.isDemo()))
     val state: StateFlow<UiState> = _state
 
     private var repository: TradingRepository? = null
+    private var pollJob: Job? = null
+
+    // ── lock / setup ────────────────────────────────────────
 
     fun onUnlocked() {
         _state.update { it.copy(locked = false, lockMessage = null) }
-        if (_state.value.configured) refresh()
+        if (!_state.value.configured) return
+        if (_state.value.snapshot == null && !_state.value.demo) {
+            cache.load()?.let { cached -> _state.update { it.copy(snapshot = cached, offline = true) } }
+        }
+        refresh()
+        startPolling()
     }
 
     fun onUnlockFailed(message: String) = _state.update { it.copy(lockMessage = message) }
 
     /** Called when the app leaves the screen: hide data and require unlocking again. */
-    fun lock() = _state.update { it.copy(locked = true, snapshot = null) }
+    fun lock() {
+        pollJob?.cancel()
+        // A transfer requested but not yet confirmed is cancelled, not left to expire.
+        when (val flow = _state.value.transfer) {
+            is TransferFlow.AwaitingBiometric -> cancelOnServer(flow.created.transfer.transferId)
+            is TransferFlow.ConfirmAmount -> cancelOnServer(flow.created.transfer.transferId)
+            else -> Unit
+        }
+        _state.update { it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null) }
+    }
 
-    fun saveServer(url: String, token: String) {
+    fun saveServer(url: String, token: String, controlToken: String, fundingToken: String) {
         try {
             ApiClient(url, token) // validates the address before saving
         } catch (e: IllegalArgumentException) {
             _state.update { it.copy(error = e.message ?: "Invalid server address") }
             return
         }
-        store.save(ServerSettings(url, token))
-        repository = null
-        _state.update { it.copy(configured = true, demo = false, error = null) }
+        store.save(ServerSettings(url, token, controlToken.ifBlank { null }, fundingToken.ifBlank { null }))
+        cache.clear()
+        resetRepository()
+        _state.update { it.copy(configured = true, demo = false, error = null, snapshot = null, activity = emptyList()) }
         refresh()
+        startPolling()
+    }
+
+    /** Adds, replaces or (with blank) removes the optional tokens without signing out. */
+    fun updateTokens(controlToken: String?, fundingToken: String?) {
+        controlToken?.let { store.setControlToken(it) }
+        fundingToken?.let { store.setFundingToken(it) }
+        resetRepository()
+        _state.update { it.copy(notice = "Tokens updated") }
     }
 
     fun useDemo() {
         store.useDemo()
-        repository = null
-        _state.update { it.copy(configured = true, demo = true, error = null) }
+        cache.clear()
+        resetRepository()
+        _state.update { it.copy(configured = true, demo = true, error = null, snapshot = null, activity = emptyList()) }
         refresh()
+        startPolling()
     }
 
     fun signOut() {
+        pollJob?.cancel()
         store.clear()
+        cache.clear()
         repository = null
         _state.update { UiState(locked = false) }
     }
+
+    fun clearNotice() = _state.update { it.copy(notice = null) }
+
+    // ── data ────────────────────────────────────────────────
 
     fun refresh() {
         val repo = repository() ?: return
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            val result = runCatching { repo.snapshot() }
+            val result = runCatching { repo.snapshot(_state.value.equityRange) }
+            val feed = runCatching { repo.activity(null, 100) }.getOrNull()
+            result.getOrNull()?.let { if (!_state.value.demo) cache.save(it) }
             _state.update {
                 it.copy(
                     loading = false,
                     snapshot = result.getOrNull() ?: it.snapshot,
+                    offline = if (result.isSuccess) false else it.offline,
+                    activity = feed?.let { f -> Insights.mergeActivity(it.activity, f) } ?: it.activity,
                     error = result.exceptionOrNull()?.let { e -> e.message ?: "Couldn't reach the server" },
                 )
             }
         }
     }
 
+    fun setEquityRange(range: String) {
+        if (range == _state.value.equityRange) return
+        _state.update { it.copy(equityRange = range) }
+        val repo = repository() ?: return
+        viewModelScope.launch {
+            runCatching { repo.equity(range) }.onSuccess { curve ->
+                _state.update { s -> s.copy(snapshot = s.snapshot?.copy(equity = curve)) }
+            }.onFailure { e -> _state.update { it.copy(notice = e.message ?: "Couldn't load the chart") } }
+        }
+    }
+
+    /** Polls the activity feed (only new entries, via after_id) and the engine status while unlocked. */
+    private fun startPolling() {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
+            var wait = POLL_MS
+            while (isActive) {
+                delay(wait)
+                wait = POLL_MS
+                val repo = repository() ?: continue
+                if (_state.value.locked) continue
+                val after = Insights.newestActivityId(_state.value.activity)
+                val result = runCatching {
+                    val new = repo.activity(after, 50)
+                    if (new.isNotEmpty()) _state.update { it.copy(activity = Insights.mergeActivity(it.activity, new)) }
+                    applyStatus(repo.status())
+                }
+                // Rate limited: wait as long as the server asks (at least the normal interval).
+                (result.exceptionOrNull() as? ApiException)?.takeIf { it.status == 429 }?.let { e ->
+                    wait = maxOf(POLL_MS, (e.retryAfterSeconds ?: 60) * 1000)
+                }
+            }
+        }
+    }
+
+    private fun applyStatus(status: StatusDto) =
+        _state.update { s -> s.copy(snapshot = s.snapshot?.copy(status = status)) }
+
+    // ── engine controls (control token) ─────────────────────
+
+    fun pause() = control("Pausing…", "Paused. No new orders will be placed.") { it.pause("paused from phone") }
+
+    /** Call only after biometric confirmation. */
+    fun resume() = control("Resuming…", "Resumed. Trading continues.") { it.resume() }
+
+    /** Call only after the user typed KILL and passed biometric confirmation. */
+    fun kill(typed: String) {
+        if (typed.trim() != "KILL") {
+            _state.update { it.copy(notice = "Type KILL in capitals to confirm.") }
+            return
+        }
+        control("Stopping everything…", "Kill switch fired: paused and closing all positions.") {
+            it.kill("KILL", "kill switch from phone")
+        }
+    }
+
+    private fun control(busy: String, done: String, action: suspend (com.devalfie.tradingai.data.EngineControls) -> StatusDto) {
+        val controls = repository()?.controls ?: return
+        if (_state.value.busyAction != null) return
+        _state.update { it.copy(busyAction = busy) }
+        viewModelScope.launch {
+            runCatching { action(controls) }
+                .onSuccess { status ->
+                    applyStatus(status)
+                    _state.update { it.copy(busyAction = null, notice = done) }
+                    refresh()
+                }
+                .onFailure { e -> _state.update { it.copy(busyAction = null, notice = e.message ?: "The server didn't respond") } }
+        }
+    }
+
+    // ── funding (funding token) ─────────────────────────────
+
+    fun startTransfer(direction: String) {
+        val accounts = _state.value.snapshot?.funding?.accounts.orEmpty()
+        val first = accounts.firstOrNull { direction == "deposit" || Insights.withdrawalsAllowed(it) }
+        _state.update { it.copy(transfer = TransferFlow.Entering(direction, accountId = first?.accountId)) }
+    }
+
+    fun editTransfer(amount: String? = null, accountId: String? = null) = _state.update { s ->
+        val flow = s.transfer as? TransferFlow.Entering ?: return@update s
+        s.copy(transfer = flow.copy(amount = amount ?: flow.amount, accountId = accountId ?: flow.accountId, error = null))
+    }
+
+    fun editConfirmation(typed: String) = _state.update { s ->
+        val flow = s.transfer as? TransferFlow.ConfirmAmount ?: return@update s
+        s.copy(transfer = flow.copy(typed = typed, error = null))
+    }
+
+    /** Step 1: validate and POST the request (with a fresh idempotency key). */
+    fun submitTransferRequest() {
+        val flow = _state.value.transfer as? TransferFlow.Entering ?: return
+        if (flow.busy) return
+        val funding = repository()?.funding ?: return
+        val accountId = flow.accountId ?: return setEnteringError("Choose a bank account.")
+        val max = _state.value.snapshot?.funding?.availableToWithdraw
+            ?.takeIf { flow.direction == "withdrawal" }?.let(Money::fromServer)
+        val parsed = when (val p = Money.parse(flow.amount, max)) {
+            is Money.Parsed.Invalid -> return setEnteringError(p.reason)
+            is Money.Parsed.Ok -> p
+        }
+        val key = flow.pendingKey?.takeIf { it.amountWire == parsed.wire && it.accountId == accountId }
+            ?: TransferFlow.PendingKey(UUID.randomUUID().toString(), parsed.wire, accountId)
+        _state.update { it.copy(transfer = flow.copy(busy = true, error = null, pendingKey = key)) }
+        viewModelScope.launch {
+            runCatching { funding.requestTransfer(flow.direction, parsed.wire, accountId, key.key) }
+                .onSuccess { created ->
+                    _state.update { it.copy(transfer = TransferFlow.AwaitingBiometric(flow.direction, created, parsed.wire)) }
+                }
+                .onFailure { e ->
+                    _state.update { s ->
+                        val current = s.transfer as? TransferFlow.Entering ?: return@update s
+                        s.copy(transfer = current.copy(busy = false, error = e.message ?: "The server didn't respond"))
+                    }
+                }
+        }
+    }
+
+    private fun setEnteringError(message: String) = _state.update { s ->
+        val flow = s.transfer as? TransferFlow.Entering ?: return@update s
+        s.copy(transfer = flow.copy(error = message))
+    }
+
+    /** Step 2: biometric passed → ask the user to type the amount again. */
+    fun onTransferBiometricPassed() = _state.update { s ->
+        val flow = s.transfer as? TransferFlow.AwaitingBiometric ?: return@update s
+        s.copy(transfer = TransferFlow.ConfirmAmount(flow.direction, flow.created, flow.amountWire))
+    }
+
+    /** Biometric refused or cancelled: cancel the request on the server so it can't be confirmed later. */
+    fun onTransferBiometricFailed(message: String) {
+        val flow = _state.value.transfer as? TransferFlow.AwaitingBiometric ?: return
+        cancelOnServer(flow.created.transfer.transferId)
+        _state.update { it.copy(transfer = null, notice = "Transfer cancelled: $message") }
+    }
+
+    /** Step 3: POST confirm with the challenge and the re-typed amount. */
+    fun confirmTransfer() {
+        val flow = _state.value.transfer as? TransferFlow.ConfirmAmount ?: return
+        if (flow.busy) return
+        val funding = repository()?.funding ?: return
+        if (!Money.sameAmount(flow.amountWire, flow.typed)) {
+            _state.update { it.copy(transfer = flow.copy(error = "That isn't the amount you entered. Type it again exactly.")) }
+            return
+        }
+        val typed = (Money.parse(flow.typed) as Money.Parsed.Ok).wire
+        _state.update { it.copy(transfer = flow.copy(busy = true, error = null)) }
+        viewModelScope.launch {
+            runCatching { funding.confirmTransfer(flow.created.transfer.transferId, flow.created.challenge, typed) }
+                .onSuccess { transfer ->
+                    val funding = _state.value.snapshot?.funding
+                    val manual = if (transfer.provider == "manual" || funding?.provider == "manual") {
+                        Insights.safeManualUrl(funding?.manualUrl)
+                    } else {
+                        null
+                    }
+                    _state.update { it.copy(transfer = TransferFlow.Done(flow.direction, transfer, manual)) }
+                    refresh()
+                }
+                .onFailure { e ->
+                    val ended = e is ApiException && e.code in setOf("not_awaiting_confirmation", "unknown_transfer")
+                    _state.update { s ->
+                        if (ended) {
+                            s.copy(transfer = null, notice = e.message)
+                        } else {
+                            val current = s.transfer as? TransferFlow.ConfirmAmount ?: return@update s
+                            s.copy(transfer = current.copy(busy = false, typed = "", error = e.message ?: "The server didn't respond"))
+                        }
+                    }
+                    if (ended) refresh()
+                }
+        }
+    }
+
+    /** Closes the flow; a request that was made but not confirmed is cancelled on the server. */
+    fun dismissTransfer() {
+        when (val flow = _state.value.transfer) {
+            is TransferFlow.AwaitingBiometric -> cancelOnServer(flow.created.transfer.transferId)
+            is TransferFlow.ConfirmAmount -> cancelOnServer(flow.created.transfer.transferId)
+            else -> Unit
+        }
+        _state.update { it.copy(transfer = null) }
+    }
+
+    fun cancelTransfer(transferId: String) {
+        val funding = repository()?.funding ?: return
+        viewModelScope.launch {
+            runCatching { funding.cancelTransfer(transferId) }
+                .onSuccess { _state.update { it.copy(notice = "Transfer cancelled") }; refresh() }
+                .onFailure { e -> _state.update { it.copy(notice = e.message ?: "Couldn't cancel") } }
+        }
+    }
+
+    private fun cancelOnServer(transferId: String) {
+        val funding = repository()?.funding ?: return
+        viewModelScope.launch { runCatching { funding.cancelTransfer(transferId) }; refresh() }
+    }
+
+    // ── plumbing ────────────────────────────────────────────
+
+    private fun resetRepository() {
+        repository = null
+        repository()
+    }
+
     private fun repository(): TradingRepository? {
         repository?.let { return it }
         val repo = when {
             store.isDemo() -> DemoRepository()
-            else -> store.load()?.let { ApiClient(it.baseUrl, it.token) }
+            else -> store.load()?.let { ApiClient(it.baseUrl, it.token, it.controlToken, it.fundingToken) }
         }
         repository = repo
+        _state.update { it.copy(hasControls = repo?.controls != null, hasFunding = repo?.funding != null) }
         return repo
+    }
+
+    private companion object {
+        const val POLL_MS = 15_000L
     }
 }

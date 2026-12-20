@@ -12,12 +12,10 @@ Formats:
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
 from loguru import logger
 
 from trading_ai.backtesting.metrics import MetricsCalculator, PerformanceReport
@@ -79,9 +77,9 @@ class BacktestReporter:
         print(f"{'━'*65}\n")
 
     def _print_rich(self, report: PerformanceReport) -> None:
+        from rich import box
         from rich.console import Console
         from rich.table import Table
-        from rich import box
 
         console = Console()
         m = report.metrics

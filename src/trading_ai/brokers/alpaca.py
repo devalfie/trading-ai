@@ -22,20 +22,27 @@ Environment variables required:
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
 from loguru import logger
 from tenacity import retry, stop_after_attempt, wait_exponential
 
-from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo, MarketHours
+from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo
 from trading_ai.core.exceptions import (
-    AuthenticationError, BrokerConnectionError, OrderRejectedError,
+    AuthenticationError,
+    BrokerConnectionError,
+    OrderRejectedError,
 )
 from trading_ai.core.models import (
-    AssetClass, Fill, Order, OrderSide, OrderStatus, OrderType,
-    Position, TimeFrame,
+    AssetClass,
+    Order,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+    Position,
+    TimeFrame,
 )
 
 
@@ -44,12 +51,12 @@ def _as_dt(value: Any) -> datetime | None:
     if value is None:
         return None
     if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def _import_alpaca() -> Any:
@@ -249,7 +256,7 @@ class AlpacaBroker(AbstractBroker):
             order.broker_exits = kwargs.get("order_class") == "bracket"
             order.order_id    = raw.id
             order.status      = OrderStatus.SUBMITTED
-            order.submitted_at = datetime.now(timezone.utc)
+            order.submitted_at = datetime.now(UTC)
             return order
         except OrderRejectedError:
             order.status = OrderStatus.REJECTED
@@ -305,7 +312,7 @@ class AlpacaBroker(AbstractBroker):
         order.status = found.status
         order.filled_qty = found.filled_qty
         order.filled_price = found.filled_price
-        order.submitted_at = found.submitted_at or datetime.now(timezone.utc)
+        order.submitted_at = found.submitted_at or datetime.now(UTC)
         return order
 
     def cancel_order(self, order_id: str) -> bool:
@@ -367,7 +374,7 @@ class AlpacaBroker(AbstractBroker):
     ) -> pd.DataFrame:
         self._require_connection()
         tf_str = self._TF_MAP.get(timeframe, "1Day")
-        end = end or datetime.now(timezone.utc)
+        end = end or datetime.now(UTC)
 
         bars = self._api.get_bars(
             symbol,

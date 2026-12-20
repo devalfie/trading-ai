@@ -21,7 +21,6 @@ from loguru import logger
 
 from trading_ai.core.models import RiskParameters
 
-
 # ══════════════════════════════════════════════════════════════
 #  Sizing algorithms
 # ══════════════════════════════════════════════════════════════

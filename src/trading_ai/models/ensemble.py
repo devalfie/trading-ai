@@ -200,7 +200,7 @@ class ModelEnsemble(AbstractMLModel):
         long_score  = 0.0
         total_w     = sum(weights)
 
-        for (mw, pred), w in zip(predictions, weights):
+        for (_mw, pred), w in zip(predictions, weights):
             short_score += pred.raw_scores.get("short", 0.33) * w
             flat_score  += pred.raw_scores.get("flat",  0.33) * w
             long_score  += pred.raw_scores.get("long",  0.33) * w
@@ -234,7 +234,7 @@ class ModelEnsemble(AbstractMLModel):
     def _stack_predict(self, predictions: list[tuple[ModelWeight, Prediction]]) -> Prediction:
         """Use meta-learner for final prediction."""
         row: list[float] = []
-        for mw, pred in predictions:
+        for _mw, pred in predictions:
             row.extend([pred.raw_scores.get("short", 0.33),
                         pred.raw_scores.get("flat",  0.33),
                         pred.raw_scores.get("long",  0.33)])
@@ -278,7 +278,6 @@ class ModelEnsemble(AbstractMLModel):
         for mw in self._model_weights:
             if mw.history:
                 predicted, _ = mw.history[-bars_back] if len(mw.history) >= bars_back else (0, 0)
-                correct = 1 if predicted == actual_direction else 0
                 mw.history.append((predicted, actual_direction))
                 if len(mw.history) > window:
                     mw.history.pop(0)

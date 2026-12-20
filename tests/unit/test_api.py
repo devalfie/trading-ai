@@ -6,7 +6,7 @@ Private phone API: auth, network allow-list, contract shape, pause/resume.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +20,7 @@ from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
 
 READ = "r" * 40
 CONTROL = "c" * 40
-T0 = datetime(2026, 12, 1, 14, 30, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 1, 14, 30, tzinfo=UTC)
 
 
 def _fill(side: OrderSide, qty: float, price: float, minutes: int, sym: str = "AAPL",

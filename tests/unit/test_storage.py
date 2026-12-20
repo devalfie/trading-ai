@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -11,7 +11,7 @@ from trading_ai.core.events import EventBus, OrderEvent
 from trading_ai.core.models import Order, OrderSide, OrderStatus
 from trading_ai.storage import StoredTradeSource, TradeLedger, TradeRecorder, TradingStore
 
-T0 = datetime(2026, 1, 5, 14, 30, tzinfo=timezone.utc)
+T0 = datetime(2026, 1, 5, 14, 30, tzinfo=UTC)
 
 
 @pytest.fixture

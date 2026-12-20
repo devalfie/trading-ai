@@ -15,7 +15,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 from loguru import logger
 
@@ -25,9 +24,9 @@ from trading_ai.rl.environment import EnvConfig, TradingEnvironment
 
 def _import_sb3() -> Any:
     try:
-        from stable_baselines3 import PPO            # type: ignore[import]
+        from stable_baselines3 import PPO  # type: ignore[import]
         from stable_baselines3.common.callbacks import EvalCallback  # type: ignore[import]
-        from stable_baselines3.common.monitor import Monitor         # type: ignore[import]
+        from stable_baselines3.common.monitor import Monitor  # type: ignore[import]
         return PPO, EvalCallback, Monitor
     except ImportError as exc:
         raise ImportError(
@@ -160,7 +159,7 @@ class PPOTradingAgent(AbstractMLModel):
         return path
 
     @classmethod
-    def load(cls, path: Path | str) -> "PPOTradingAgent":  # type: ignore[override]
+    def load(cls, path: Path | str) -> PPOTradingAgent:  # type: ignore[override]
         """Load a previously saved PPO model."""
         PPO, _, _ = _import_sb3()
         agent = cls()

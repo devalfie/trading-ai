@@ -37,14 +37,14 @@ def check_python_version() -> None:
     if (major, minor) >= (3, 14):
         print(f"\n[WARNING] Python {version_str} DETECTED - INCOMPATIBILITY WARNING")
         print("")
-        print("   The required dependency 'numba' (used by pandas-ta) does not support Python 3.14+")
+        print("   Some dependencies (e.g. xgboost, lightgbm wheels) may not support Python 3.14+ yet")
         print("   ")
         print("   SOLUTIONS:")
         print("   1. Switch to Python 3.13 (RECOMMENDED)")
         print("      Download from: https://www.python.org/downloads/release/python-3131/")
         print("      ")
         print("   2. Continue anyway (may have issues)")
-        print("      Many features will fail when pandas-ta tries to import numba")
+        print("      Some ML features may fail to install or import")
         print("")
         
         if sys.version_info.major == 3 and sys.version_info.minor >= 14:
