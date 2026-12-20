@@ -604,6 +604,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         generators = dict(build_routers(reg, reg.load(strategies_path), symbol_list,
                                         account_mode="paper" if paper_mode else "live"))
         info(f"Strategy : {strategies_path}")
+        _load_champion_models(generators)
     except Exception as exc:
         warn(f"Strategies file unusable ({exc}); using the built-in composite signal.")
         generators = {
@@ -709,6 +710,23 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             attach_funding_notifier(funding_service, notifier)
         info("Alerts   : ntfy push notifications on")
 
+    # Manual transfers on a real Alpaca account settle themselves once the
+    # broker shows the cash (checked about every 10 minutes).
+    matcher = None
+    if funding_service is not None and broker_name == "alpaca":
+        from trading_ai.funding.matcher import (
+            ActivityMatcher,
+            AlpacaCashActivities,
+            MatcherSettings,
+        )
+        try:
+            matcher = ActivityMatcher(funding_service, AlpacaCashActivities.from_env(),
+                                      settings=MatcherSettings.from_env(), notifier=notifier)
+            info("Funding  : auto-settling manual transfers from Alpaca cash activity")
+        except Exception as exc:
+            warn(f"Transfer auto-settle disabled: {exc}")
+    next_match_at = 0.0
+
     if with_dashboard:
         import threading
 
@@ -732,6 +750,8 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             api_settings = ApiSettings.from_env(host=api_host, port=api_port)
         except ApiConfigError as exc:
             error(f"Phone API not started: {exc}")
+            if lease is not None:
+                lease.release()
             return
         trade_source = None
         history = None
@@ -750,7 +770,14 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         if recorder is not None:
             from trading_ai.storage.audit import AuditLog
             audit_log = AuditLog(recorder.store.engine)
-        start_api_thread(engine, api_settings, trade_source, history, funding_service, audit_log)
+        devices = None
+        if recorder is not None:
+            from trading_ai.api.devices import DeviceRegistry
+            devices = DeviceRegistry(recorder.store.engine)   # phones paired by QR
+        from trading_ai.api.devices import warn_legacy_tokens
+        warn_legacy_tokens(api_settings)
+        start_api_thread(engine, api_settings, trade_source, history, funding_service, audit_log,
+                         devices=devices, notifier=notifier)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
@@ -805,6 +832,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
                 recorder.sync(broker)
                 if funding_service is not None:
                     funding_service.refresh()
+                if matcher is not None and time.monotonic() >= next_match_at:
+                    matcher.run_once()   # never raises
+                    next_match_at = time.monotonic() + 600
                 engine.reconcile()
             tripped = engine.check_risk()
             if tripped:
@@ -848,6 +878,25 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             lease.release()
         broker.print_summary()
         success("Stopped cleanly.")
+
+
+def _load_champion_models(routers: dict[str, Any]) -> None:
+    """Give each symbol's composite strategy its registered champion model, if any."""
+    from trading_ai.models.registry import load_champion_ensemble
+    from trading_ai.strategies.composite import CompositeSignalStrategy
+    for sym, router in routers.items():
+        try:
+            ens = load_champion_ensemble(sym)
+        except Exception as exc:
+            warn(f"Model    : could not load champion for {sym} ({exc}); running without ML")
+            continue
+        if ens is None:
+            continue
+        for sid in router.strategy_ids:
+            strat = router.strategy(sid)
+            if isinstance(strat, CompositeSignalStrategy):
+                strat.generator.set_ensemble(ens)
+                info(f"Model    : {sym} uses its champion model ({sid})")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -1000,6 +1049,12 @@ cli.add_command(_funding_group)
 from trading_ai.cli.audit import audit as _audit_group  # noqa: E402
 
 cli.add_command(_audit_group)
+
+from trading_ai.cli.pairing import devices as _devices_cmd  # noqa: E402
+from trading_ai.cli.pairing import pair as _pair_cmd  # noqa: E402
+
+cli.add_command(_pair_cmd)
+cli.add_command(_devices_cmd)
 
 
 

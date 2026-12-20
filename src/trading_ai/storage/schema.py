@@ -38,7 +38,7 @@ from sqlalchemy import (
     Text,
 )
 
-SCHEMA_VERSION = 4  # bump together with a step in storage/migrations.py
+SCHEMA_VERSION = 5  # bump together with a step in storage/migrations.py
 
 metadata = MetaData()
 

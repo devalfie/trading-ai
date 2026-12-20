@@ -31,9 +31,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-import secrets
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -41,6 +40,7 @@ from loguru import logger
 
 from trading_ai.analytics import performance as perf
 from trading_ai.api.config import ApiSettings
+from trading_ai.api.devices import Authorizer, DeviceRegistry, devices_router
 from trading_ai.api.history import HistorySource
 from trading_ai.api.schemas import (
     AccountOut,
@@ -112,6 +112,8 @@ def create_app(
     history: HistorySource | None = None,
     funding: FundingService | None = None,
     audit: AuditLog | None = None,
+    devices: DeviceRegistry | None = None,
+    notifier: Any | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -130,46 +132,18 @@ def create_app(
             return JSONResponse({"detail": "forbidden"}, status_code=403)
         return await call_next(request)
 
-    def _bearer(request: Request) -> str:
-        header = request.headers.get("authorization", "")
-        scheme, _, token = header.partition(" ")
-        if scheme.lower() != "bearer" or not token:
-            raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED, "missing bearer token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return token.strip()
-
-    def require_read(request: Request) -> None:
-        token = _bearer(request)
-        ok = any(secrets.compare_digest(token, t) for t in
-                 (settings.token, settings.control_token, settings.funding_token) if t)
-        if not ok:
-            client = request.client.host if request.client else "?"
-            logger.warning(f"API: bad token from {client}")
-            raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED, "invalid token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-    def require_control(request: Request) -> None:
-        if settings.control_token is None:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "controls are disabled on this server")
-        token = _bearer(request)
-        if not secrets.compare_digest(token, settings.control_token):
-            client = request.client.host if request.client else "?"
-            logger.warning(f"API: control attempt with wrong token from {client}")
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "this token cannot use controls")
-
-    def require_funding(request: Request) -> None:
-        if settings.funding_token is None or funding is None:
-            raise HTTPException(status.HTTP_403_FORBIDDEN,
-                                "deposits and withdrawals are disabled on this server")
-        token = _bearer(request)
-        if not secrets.compare_digest(token, settings.funding_token):
-            client = request.client.host if request.client else "?"
-            logger.warning(f"API: funding attempt with wrong token from {client}")
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "this token cannot move money")
+    # Who may call what: paired devices (scoped, revocable; `trading-ai pair`)
+    # first, then the legacy shared env tokens.
+    authz = Authorizer.from_settings(settings, devices)
+    require_read = authz.require_scope("read")
+    require_control = authz.require_scope(
+        "control", available=lambda: authz.scope_enabled("control"),
+        unavailable_detail="controls are disabled on this server")
+    require_funding = authz.require_scope(
+        "funding", available=lambda: funding is not None and authz.scope_enabled("funding"),
+        unavailable_detail="deposits and withdrawals are disabled on this server")
+    if devices is not None:
+        app.include_router(devices_router(devices, authz, notifier=notifier, audit=audit))
 
     @app.exception_handler(FundingError)
     async def funding_error(request: Request, exc: FundingError) -> JSONResponse:
@@ -204,7 +178,7 @@ def create_app(
             risk_halted=engine.risk_halted,
             mode="paper" if engine.paper_mode else "live",
             symbols=engine.symbols,
-            controls_enabled=settings.control_token is not None,
+            controls_enabled=authz.scope_enabled("control"),
             as_of=datetime.now(UTC),
         )
 

@@ -283,6 +283,8 @@ class TransferOut(_UtcModel):
     confirm_by: datetime | None
     provider: str
     failure_reason: str | None
+    settled_by: str | None = None            # manual | auto
+    matched_activity_id: str | None = None   # broker cash activity that settled it
 
     @classmethod
     def build(cls, t: Any) -> TransferOut:
@@ -292,7 +294,9 @@ class TransferOut(_UtcModel):
                    created_at=t.created_at, updated_at=t.updated_at,
                    confirm_by=t.challenge_expires_at if t.status.value == "awaiting_confirmation"
                    else None,
-                   provider=t.provider, failure_reason=t.failure_reason)
+                   provider=t.provider, failure_reason=t.failure_reason,
+                   settled_by=getattr(t, "settled_by", None),
+                   matched_activity_id=getattr(t, "matched_activity_id", None))
 
 
 class TransferRequestIn(BaseModel):

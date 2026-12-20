@@ -105,8 +105,9 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
             )
             bank = funding.add_bank_account("Main", "1234")
             settings = ApiSettings(token=READ, control_token=CONTROL, funding_token=FUNDING)
+            from trading_ai.api.devices import DeviceRegistry
             app = create_app(engine, settings, history=HistorySource(store, book=BOOK),
-                             funding=funding)
+                             funding=funding, devices=DeviceRegistry(store.engine))
             client = TestClient(app, client=("127.0.0.1", 50000))
             yield Stack(app, client, engine, broker, funding, bank.account_id)
         finally:
