@@ -66,6 +66,7 @@ from trading_ai.risk.limits import TradingLimits
 from trading_ai.storage import StoredTradeSource, TradeRecorder, TradingStore, restore_paper_account
 from trading_ai.storage import schema as storage_schema
 from trading_ai.storage.audit import AuditLog
+from trading_ai.storage.engine_state import EngineStateStore
 from trading_ai.storage.exits import ExitStore
 
 # Test-only tokens (>= 32 chars, all different). Never real secrets.
@@ -204,6 +205,8 @@ class StackConfig:
     min_bars_between_signals: int = 0
     max_signals_per_day: int = 1_000_000
     security: bool = True
+    # main.run uses interval * 3 + 300 seconds.
+    heartbeat_max_age: float = 3 * 3600 + 300
 
 
 @dataclass
@@ -261,6 +264,7 @@ class Stack:
         self.startup_report = self.reconciler.startup()
         self.engine.attach_reconciler(self.reconciler)
         self.engine.exits.attach_store(ExitStore(self.store.engine, self.book))
+        self.engine.attach_state_store(EngineStateStore(self.store.engine, self.book))
 
         # ── funding (simulated provider: named paper book) ──
         self.funding_store = FundingStore(self.store.engine)
@@ -289,6 +293,7 @@ class Stack:
 
     def cycle(self, feed: PriceFeed, moves: dict[str, float] | None = None) -> CycleResult:
         """Mirror of the body of ``while True`` in ``main.run``."""
+        self.engine.heartbeat(max_age_seconds=self.cfg.heartbeat_max_age)
         feed.step(moves)
         signals: list[Signal] = []
         for sym in self.symbols:
