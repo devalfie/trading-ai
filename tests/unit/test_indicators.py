@@ -13,11 +13,9 @@ Tests verify:
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from tests.conftest import make_ohlcv, make_trending_ohlcv
-
 
 # ══════════════════════════════════════════════════════════════
 #  Trend Indicators
@@ -44,7 +42,7 @@ class TestTrendIndicators:
 
     def test_ema_greater_weight_recent(self, sample_df):
         """EMA should respond faster to price changes than SMA."""
-        from trading_ai.indicators.trend import sma, ema
+        from trading_ai.indicators.trend import ema, sma
         df  = make_trending_ohlcv(200, "up")
         e20 = ema(df, 20).dropna()
         s20 = sma(df, 20).dropna()
@@ -53,7 +51,6 @@ class TestTrendIndicators:
         assert s20.iloc[-1] > 0
         # EMA alpha decays faster: std of EMA differences should be lower than SMA
         e_diff = e20.diff().dropna().std()
-        s_diff = s20.diff().dropna().std()
         assert e_diff >= 0  # both should be defined
 
     def test_macd_columns(self, sample_df):
@@ -101,8 +98,8 @@ class TestTrendIndicators:
         assert (result <= 1.0).all()
 
     def test_insufficient_data_raises(self):
-        from trading_ai.indicators.trend import sma
         from trading_ai.core.exceptions import InsufficientDataError
+        from trading_ai.indicators.trend import sma
         tiny = make_ohlcv(5)
         with pytest.raises(InsufficientDataError):
             sma(tiny, 20)

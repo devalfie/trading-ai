@@ -20,7 +20,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-
 # ══════════════════════════════════════════════════════════════
 #  Swing High / Low Detection
 # ══════════════════════════════════════════════════════════════
@@ -196,8 +195,6 @@ def order_blocks(
 
     for i in range(1, len(recent) - 1):
         row = recent.iloc[i]
-        prev_close = closes[i - 1]
-
         if row["body_pct"] < min_body_pct:
             continue
 
@@ -371,13 +368,10 @@ def market_structure(df: pd.DataFrame, swing_left: int = 3, swing_right: int = 3
     choch_bull = pd.Series(False, index=df.index)
     choch_bear = pd.Series(False, index=df.index)
 
-    swing_high_vals = df.loc[sh_mask, "high"].to_dict()
-    swing_low_vals  = df.loc[sl_mask, "low"].to_dict()
-
     prev_highs: list[float] = []
     prev_lows:  list[float] = []
 
-    for i, (idx, row) in enumerate(df.iterrows()):
+    for idx, row in df.iterrows():
         close = row["close"]
 
         # Check swing registry at this bar

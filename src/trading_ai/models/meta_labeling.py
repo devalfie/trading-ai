@@ -36,7 +36,7 @@ import pandas as pd
 from loguru import logger
 from sklearn.ensemble import RandomForestClassifier
 
-from trading_ai.models.base import AbstractMLModel, FeatureEngineer, Prediction
+from trading_ai.models.base import AbstractMLModel
 from trading_ai.models.labeling import TripleBarrierConfig, triple_barrier_labels
 
 

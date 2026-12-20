@@ -6,7 +6,7 @@ Unit tests for the decision engine behavior.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pandas as pd
 
@@ -16,7 +16,6 @@ from trading_ai.core.models import (
     Order,
     OrderSide,
     OrderStatus,
-    OrderType,
     RiskParameters,
     Signal,
     SignalDirection,
@@ -100,7 +99,7 @@ def _make_signal(direction: SignalDirection) -> Signal:
         confidence=0.8,
         components=(),
         regime=MarketRegime.TRENDING_BULL,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         entry_price=150.0,
     )
 

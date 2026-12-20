@@ -17,7 +17,6 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-
 # ══════════════════════════════════════════════════════════════
 #  Z-Score
 # ══════════════════════════════════════════════════════════════
@@ -313,4 +312,4 @@ def statistical_edge(df: pd.DataFrame) -> pd.Series:
     mom = momentum_zscore(df, lookback=60).clip(-3, 3) / 3  # -1 to +1
 
     # Weight: 50% mean reversion, 50% momentum
-    return ((mr * 0.5 + mom * 0.5)).clip(-1, 1).rename("stat_edge")
+    return (mr * 0.5 + mom * 0.5).clip(-1, 1).rename("stat_edge")

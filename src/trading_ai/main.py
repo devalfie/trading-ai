@@ -206,10 +206,10 @@ def analyse(symbol: str, days: int, timeframe: str) -> None:
       trading-ai analyse BTC-USD --days 90 --timeframe 1h
       trading-ai analyse EURUSD=X
     """
+    from trading_ai.analysis.market_regime import detect_regime
     from trading_ai.core.models import TimeFrame
     from trading_ai.data import default_provider
     from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
-    from trading_ai.analysis.market_regime import detect_regime
 
     tf_map = {"1m": TimeFrame.M1, "5m": TimeFrame.M5, "15m": TimeFrame.M15,
               "1h": TimeFrame.H1, "4h": TimeFrame.H4, "1d": TimeFrame.D1}
@@ -292,7 +292,7 @@ def backtest(
       trading-ai backtest --symbol NVDA --start 2020-01-01 --train-ml --walk-forward
       trading-ai backtest --symbol BTC-USD --start 2021-01-01 --monte-carlo
     """
-    from trading_ai.backtesting.backtester import Backtester, BacktestConfig
+    from trading_ai.backtesting.backtester import BacktestConfig, Backtester
     from trading_ai.backtesting.reporter import BacktestReporter
     from trading_ai.core.models import TimeFrame
     from trading_ai.data import default_provider
@@ -328,8 +328,8 @@ def backtest(
     ensemble = None
     if train_ml:
         section("Training ML Ensemble")
-        from trading_ai.models.xgboost_model import XGBoostModel
         from trading_ai.models.ensemble import ModelEnsemble, WeightingStrategy
+        from trading_ai.models.xgboost_model import XGBoostModel
 
         train_size = int(len(df) * 0.7)
         xgb        = XGBoostModel(name="xgb", lookback=min(800, train_size - 50))
@@ -384,7 +384,7 @@ def backtest(
     console.print()
     section("Results")
     m = report.metrics
-    from trading_ai.cli.ui import metrics_table, ascii_equity_curve
+    from trading_ai.cli.ui import ascii_equity_curve, metrics_table
     console.print(metrics_table({
         "total_return":   m.total_return,
         "cagr":           m.cagr,
@@ -500,14 +500,14 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     """
     import time
 
-    from trading_ai.brokers.paper import PaperBroker
     from trading_ai.brokers.alpaca import AlpacaBroker
+    from trading_ai.brokers.paper import PaperBroker
     from trading_ai.core.events import EventBus
     from trading_ai.core.models import RiskParameters, TimeFrame
     from trading_ai.data import default_provider
     from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
-    from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
     from trading_ai.engine.exits import ExitConfig, ExitManager
+    from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
     from trading_ai.risk.limits import TradingLimits
 
     symbol_list = [s.strip().upper() for s in symbols.split(",")]
@@ -636,7 +636,11 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     funding_service = None
     if recorder is not None and (broker_name != "paper" or paper_book):
         from trading_ai.funding import (
-            FundingLimits, FundingService, FundingStore, ManualProvider, SimulatedProvider,
+            FundingLimits,
+            FundingService,
+            FundingStore,
+            ManualProvider,
+            SimulatedProvider,
         )
         # NB: not `provider` — that name is the market-data provider used below.
         funding_provider = (SimulatedProvider(broker) if broker_name == "paper"
@@ -654,7 +658,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
     # Push alerts to the phone via ntfy (TRADING_NOTIFY_NTFY_TOPIC enables it).
     from trading_ai.notify.subscriber import (
-        attach_funding_notifier, attach_notifier, notifier_from_env,
+        attach_funding_notifier,
+        attach_notifier,
+        notifier_from_env,
     )
     try:
         notifier = notifier_from_env()
@@ -722,10 +728,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     def _graceful(signum: int, _frame: object) -> None:
         raise KeyboardInterrupt  # same clean path as Ctrl+C
 
-    try:
+    import contextlib
+    with contextlib.suppress(ValueError):  # not in the main thread (e.g. tests)
         _signal.signal(_signal.SIGTERM, _graceful)
-    except ValueError:  # not in the main thread (e.g. tests)
-        pass
 
     try:
         while True:
@@ -925,7 +930,10 @@ def mobile_token(control: bool, funding: bool) -> None:
       trading-ai mobile-token --funding  # separate token for deposits/withdrawals
     """
     from trading_ai.api.config import (
-        CONTROL_TOKEN_ENV_VAR, FUNDING_TOKEN_ENV_VAR, TOKEN_ENV_VAR, generate_token,
+        CONTROL_TOKEN_ENV_VAR,
+        FUNDING_TOKEN_ENV_VAR,
+        TOKEN_ENV_VAR,
+        generate_token,
     )
     if control and funding:
         error("Pick one of --control or --funding.")

@@ -349,10 +349,10 @@ class SignalGenerator:
             agreement = agree_w / total_weight
 
         # Regime veto: in HIGH_VOLATILITY, require stronger signal
-        if self.config.regime_veto and regime == MarketRegime.HIGH_VOLATILITY:
-            if abs(composite) < 0.3:
-                logger.debug(f"Signal vetoed by HIGH_VOLATILITY regime (composite={composite:.2f})")
-                return None
+        if (self.config.regime_veto and regime == MarketRegime.HIGH_VOLATILITY
+                and abs(composite) < 0.3):
+            logger.debug(f"Signal vetoed by HIGH_VOLATILITY regime (composite={composite:.2f})")
+            return None
 
         # Threshold check
         if abs(composite) < self.config.min_composite_score:

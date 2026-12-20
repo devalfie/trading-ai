@@ -63,7 +63,7 @@ class RiskError(TradingAIError):
     """Base for all risk-management violations."""
 
 
-class RiskLimitBreached(RiskError):
+class RiskLimitBreached(RiskError):  # noqa: N818 (public name, kept for compatibility)
     """
     Raised (and caught) when a hard risk limit is breached.
     The trading engine must stop new orders on receipt.
