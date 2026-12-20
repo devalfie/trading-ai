@@ -221,7 +221,7 @@ class DecisionEngine:
         self._open_signals:  dict[str, Signal | None]       = {s: None for s in signal_generators}
 
         # Subscribe to fill events to update risk state
-        self._bus.register(FillEvent, self._on_fill)
+        self._bus.register(FillEvent, self._on_fill)  # type: ignore[arg-type]  # bus dispatches by type
 
         logger.info(
             f"DecisionEngine ready | mode={'PAPER' if config and config.paper_mode else 'LIVE'} "
