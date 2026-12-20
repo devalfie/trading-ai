@@ -33,7 +33,10 @@ android {
 }
 
 kotlin {
-    jvmToolchain(17)
+    // Target Java 17 bytecode without requiring a JDK 17 install (builds fine on JDK 17 or 21).
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 dependencies {
