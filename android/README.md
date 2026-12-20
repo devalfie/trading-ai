@@ -23,6 +23,7 @@ configuration, or from a terminal with the Android SDK installed:
 
 ```sh
 cd android
+echo "sdk.dir=$ANDROID_HOME" > local.properties   # if Android Studio hasn't made it
 ./gradlew :app:assembleDebug     # APK in app/build/outputs/apk/debug/
 ./gradlew :app:testDebugUnitTest
 ```
@@ -31,8 +32,8 @@ Requires Android 11 (API 30) or newer on the phone.
 
 ## Known gaps / guesses
 
-- Dependency versions in `gradle/libs.versions.toml` are a known-compatible set but the full
-  Android build has not been run yet. The JVM-only data layer was compiled and its tests pass.
-- The API contract is a proposal; the server side still has to be written.
+- Builds with AGP 8.13 / Kotlin 2.2 / Gradle 8.14 (debug APK and unit tests pass). Newer
+  versions exist; AGP 9 changes how the Kotlin plugin is applied, so upgrade deliberately.
+- The API contract is a proposal; the server side is being written separately.
 - No release signing config yet: install debug builds or sign locally. Never commit keystores.
 - No charts yet (equity curve is a likely next step once the server keeps history).

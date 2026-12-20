@@ -1,5 +1,5 @@
 # Versions chosen as a known-compatible set for Gradle 8.14.3.
-# Not yet build-verified (Google's Maven repo was unreachable when scaffolded).
+# Verified: assembleDebug and testDebugUnitTest pass (2026-12-20).
 # Android Studio's upgrade assistant can move these forward (AGP 9 changes the Kotlin plugin setup).
 [versions]
 agp = "8.13.0"
