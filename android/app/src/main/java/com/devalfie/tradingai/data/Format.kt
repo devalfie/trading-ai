@@ -31,6 +31,13 @@ object Format {
     fun plainPercent(fraction: Double): String = String.format(Locale.ROOT, "%.1f%%", fraction * 100)
 
     /** Ratios such as Sharpe or profit factor: two decimals. */
+    /** "12.4 MB" (decimal units, as Android's own storage screens show). */
+    fun bytes(n: Long): String = when {
+        n >= 1_000_000 -> String.format(Locale.ROOT, "%.1f MB", n / 1_000_000.0)
+        n >= 1_000 -> String.format(Locale.ROOT, "%d kB", n / 1_000)
+        else -> "$n B"
+    }
+
     fun ratio(value: Double): String = String.format(Locale.ROOT, "%.2f", value)
 
     /**

@@ -31,6 +31,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.devalfie.tradingai.update.UpdateCheck
+import com.devalfie.tradingai.update.UpdatePrefs
+import com.devalfie.tradingai.update.UpdateUi
+import com.devalfie.tradingai.update.Updater
 import java.util.UUID
 
 /** The deposit/withdraw flow: amount → request → biometric → type amount again → confirm. */
@@ -94,6 +98,11 @@ data class UiState(
     val requestedTab: String? = null,
     /** The "Why?" sheet, when open. */
     val why: com.devalfie.tradingai.explain.WhyState? = null,
+    /** The app-update dialog, when open. */
+    val update: UpdateUi? = null,
+    /** A newer signed release was found by the daily check (shown as a small banner). */
+    val updateAvailable: String? = null,
+    val autoUpdateCheck: Boolean = true,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -102,10 +111,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val pairingStore = PairingStore(app)
     private val alertPrefs = AlertPrefs(app)
     private val widgetPrefs = WidgetPrefs(app)
+    private val updatePrefs = UpdatePrefs(app)
+    private val updater by lazy { Updater(app) }
     private val _state = MutableStateFlow(
         UiState(
             configured = store.isConfigured(), demo = store.isDemo(), pairedAs = pairingStore.deviceName,
-            alertsEnabled = alertPrefs.enabled,
+            alertsEnabled = alertPrefs.enabled, autoUpdateCheck = updatePrefs.autoCheck,
         ),
     )
     val state: StateFlow<UiState> = _state
@@ -159,6 +170,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         refresh()
         startPolling()
+        // Daily, quiet check (real servers only, so demo mode never touches the network).
+        if (!_state.value.demo && updatePrefs.dueForCheck(System.currentTimeMillis())) checkForUpdates(quiet = true)
     }
 
     fun onUnlockFailed(message: String) = _state.update { it.copy(lockMessage = message) }
@@ -275,6 +288,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeWhy() {
         whyRequest = null
         _state.update { it.copy(why = null) }
+    }
+
+    // ── app updates ─────────────────────────────────────────
+
+    /** Look for a newer signed release. [quiet] = the daily check: only a banner, no dialog. */
+    fun checkForUpdates(quiet: Boolean = false) {
+        if (!quiet) _state.update { it.copy(update = UpdateUi.Checking) }
+        viewModelScope.launch {
+            val result = runCatching { updater.check() }
+            updatePrefs.lastCheckMillis = System.currentTimeMillis()
+            val found = result.getOrNull()
+            if (found is UpdateCheck.Available) _state.update { it.copy(updateAvailable = found.manifest.versionName) }
+            if (quiet) return@launch
+            _state.update {
+                it.copy(
+                    update = when (found) {
+                        is UpdateCheck.Available -> UpdateUi.Available(found.manifest)
+                        is UpdateCheck.Blocked -> UpdateUi.Blocked(found.reason)
+                        UpdateCheck.UpToDate -> UpdateUi.UpToDate
+                        null -> UpdateUi.Failed(result.exceptionOrNull()?.message ?: "Couldn't check for updates")
+                    },
+                )
+            }
+        }
+    }
+
+    /** Download, verify and hand the release to Android's installer. */
+    fun installUpdate() {
+        val manifest = when (val u = _state.value.update) {
+            is UpdateUi.Available -> u.manifest
+            is UpdateUi.NeedsPermission -> u.manifest
+            else -> return
+        }
+        if (!updater.canInstall()) {
+            _state.update { it.copy(update = UpdateUi.NeedsPermission(manifest)) }
+            return
+        }
+        _state.update { it.copy(update = UpdateUi.Downloading(manifest, 0f)) }
+        viewModelScope.launch {
+            val result = runCatching {
+                val file = updater.download(manifest) { p ->
+                    _state.update { s -> if (s.update is UpdateUi.Downloading) s.copy(update = UpdateUi.Downloading(manifest, p)) else s }
+                }
+                updater.install(file)
+            }
+            _state.update {
+                it.copy(update = result.fold({ UpdateUi.Installing }, { e -> UpdateUi.Failed(e.message ?: "The update failed") }))
+            }
+        }
+    }
+
+    fun updatePermissionIntent() = updater.installPermissionIntent()
+
+    fun closeUpdate() = _state.update { it.copy(update = null) }
+
+    fun setAutoUpdateCheck(on: Boolean) {
+        updatePrefs.autoCheck = on
+        _state.update { it.copy(autoUpdateCheck = on) }
     }
 
     fun openTab(tab: String) = _state.update { it.copy(requestedTab = tab) }
