@@ -37,6 +37,11 @@ def start_api_thread(
     app = create_app(engine, settings, trade_source, history, funding, audit,
                      devices=devices, notifier=notifier, explanations=explanations,
                      reports=reports, push=push)
+    # GET /metrics (loopback, or Bearer TRADING_METRICS_TOKEN), engine counters,
+    # and an X-Request-ID on every response for log correlation.
+    from trading_ai.observability import install_metrics, install_request_ids
+    install_metrics(app, engine)
+    install_request_ids(app)
     # Brute-force lockout, write rate limits and body size cap (TRADING_API_* env).
     install_security(app, settings)
     config = uvicorn.Config(

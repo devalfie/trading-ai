@@ -238,6 +238,11 @@ class TradingService:
         One pass of the old loop body. ``symbols`` defaults to every symbol
         whose market is open at ``now``.
         """
+        from trading_ai.observability import default_metrics, log_context, new_cycle_id
+        with log_context(cycle_id=new_cycle_id()), default_metrics().time_cycle():
+            return self._run_cycle(symbols, now)
+
+    def _run_cycle(self, symbols: Sequence[str] | None, now: datetime | None) -> CycleReport:
         now = now or self._now()
         self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
         if symbols is None:

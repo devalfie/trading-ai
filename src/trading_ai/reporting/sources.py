@@ -113,13 +113,16 @@ def activity_months(engine: Engine, book: str) -> tuple[datetime | None, datetim
     return (min(lo) if lo else None, max(hi) if hi else None)
 
 
-def transfers(engine: Engine) -> list[dict[str, Any]]:
-    """Funding transfers (empty if funding was never used)."""
+def transfers(engine: Engine, book: str | None = None) -> list[dict[str, Any]]:
+    """Funding transfers (empty if funding was never used), for ``book`` if given."""
     with engine.connect() as conn:
         if not inspect(conn).has_table("funding_transfers"):
             return []
     from trading_ai.funding.schema import transfers as t
-    return _rows(engine, select(t).order_by(t.c.created_at))
+    stmt = select(t).order_by(t.c.created_at)
+    if book is not None:
+        stmt = stmt.where(t.c.book == book)
+    return _rows(engine, stmt)
 
 
 def flow_time(row: dict[str, Any]) -> datetime | None:
