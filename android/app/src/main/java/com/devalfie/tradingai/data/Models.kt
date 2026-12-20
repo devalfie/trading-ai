@@ -218,7 +218,14 @@ data class Transfer(
     @SerialName("confirm_by") val confirmBy: String? = null,
     val provider: String? = null,
     @SerialName("failure_reason") val failureReason: String? = null,
-)
+    // v1.2: who settled it. "auto" = matched to the broker's cash activity [matchedActivityId];
+    // "manual" = the server operator marked it; null = not settled (yet).
+    @SerialName("settled_by") val settledBy: String? = null,
+    @SerialName("matched_activity_id") val matchedActivityId: String? = null,
+) {
+    /** Cash the broker shows that nobody requested in the app (provider/account "external"). */
+    val external: Boolean get() = provider == "external" || bankAccountId == "external"
+}
 
 @Serializable
 data class TransferCreated(val transfer: Transfer, val challenge: String)

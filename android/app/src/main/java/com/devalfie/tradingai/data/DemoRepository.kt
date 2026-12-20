@@ -38,6 +38,12 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
         transfers += Transfer(
             "tr_demo1", "deposit", 5_000.0, "USD", "ba_demo_main", "settled",
             now.minus(9, ChronoUnit.DAYS).toString(), now.minus(8, ChronoUnit.DAYS).toString(), provider = "simulated",
+            settledBy = "auto", matchedActivityId = "act_demo_7731",
+        )
+        transfers += Transfer(
+            "tr_demo0", "deposit", 1_000.0, "USD", "external", "settled",
+            now.minus(20, ChronoUnit.DAYS).toString(), now.minus(20, ChronoUnit.DAYS).toString(), provider = "external",
+            settledBy = "auto", matchedActivityId = "act_demo_5120",
         )
     }
 
@@ -111,7 +117,7 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
                 val cents = (t.amount * 100).toLong()
                 availableCents += if (t.direction == "deposit") cents else -cents
                 log(clock(), "order", "info", "${t.direction.replaceFirstChar { it.uppercase() }} of ${t.amount} settled (demo)")
-                t.copy(status = "settled", confirmBy = null)
+                t.copy(status = "settled", confirmBy = null, settledBy = "auto", matchedActivityId = "act_demo_" + t.transferId.takeLast(4))
             }
         }
 

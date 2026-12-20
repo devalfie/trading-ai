@@ -67,6 +67,9 @@ fun KillDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
 @Composable
 fun SettingsDialog(
     demo: Boolean,
+    pairedAs: String?,
+    onDevices: () -> Unit,
+    onRePair: () -> Unit,
     hasControls: Boolean,
     hasFunding: Boolean,
     onSave: (control: String?, funding: String?) -> Unit,
@@ -82,18 +85,24 @@ fun SettingsDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (demo) {
                     Text("Demo mode: controls and transfers work on made-up data only.")
+                } else if (pairedAs != null) {
+                    // One device token carries this phone's scopes; shared-token fields don't apply.
+                    Text("Paired as $pairedAs. Controls: ${if (hasControls) "yes" else "no"} · Transfers: ${if (hasFunding) "yes" else "no"}")
+                    OutlinedButton(onClick = onDevices) { Text("Paired devices") }
+                    TextButton(onClick = onRePair) { Text("Pair again (new code)") }
                 } else {
                     Text("Control token: ${if (hasControls) "stored" else "not set"} · Funding token: ${if (hasFunding) "stored" else "not set"}")
                     TokenField("Control token (pause, resume, kill)", control) { control = it }
                     if (hasControls) TextButton(onClick = { onSave("", null) }) { Text("Remove control token") }
                     TokenField("Funding token (deposit, withdraw)", funding) { funding = it }
                     if (hasFunding) TextButton(onClick = { onSave(null, "") }) { Text("Remove funding token") }
+                    TextButton(onClick = onRePair) { Text("Switch to QR pairing") }
                 }
                 OutlinedButton(onClick = onSignOut) { Text(if (demo) "Leave demo mode" else "Disconnect this phone") }
             }
         },
         confirmButton = {
-            if (!demo) {
+            if (!demo && pairedAs == null) {
                 Button(
                     onClick = { onSave(control.ifBlank { null }, funding.ifBlank { null }); onDismiss() },
                     enabled = control.isNotBlank() || funding.isNotBlank(),

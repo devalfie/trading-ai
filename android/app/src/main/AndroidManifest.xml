@@ -13,10 +13,19 @@
         android:theme="@style/Theme.TradingAi">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- QR pairing: the phone's camera app opens tradingai://pair?... links. The app
+                 always shows the server's host and asks before the one-time code is used. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tradingai" android:host="pair" />
             </intent-filter>
         </activity>
     </application>

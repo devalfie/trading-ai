@@ -1,6 +1,7 @@
 package com.devalfie.tradingai.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,6 +30,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.devalfie.tradingai.pairing.ThisDeviceScreen
 import com.devalfie.tradingai.data.Format
 import com.devalfie.tradingai.data.Insights
 
@@ -162,12 +167,25 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
         )
         "settings" -> SettingsDialog(
             demo = state.demo,
+            pairedAs = state.pairedAs,
+            onDevices = { dialog = "devices" },
+            onRePair = { dialog = null; viewModel.startPairing() },
             hasControls = state.hasControls,
             hasFunding = state.hasFunding,
             onSave = viewModel::updateTokens,
             onSignOut = { dialog = null; viewModel.signOut() },
             onDismiss = { dialog = null },
         )
+        "devices" -> viewModel.pairedConnection()?.let { (url, token, pins) ->
+            Dialog(onDismissRequest = { dialog = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column {
+                        TextButton(onClick = { dialog = null }) { Text("Close") }
+                        ThisDeviceScreen(url, token, pins, onRemoved = { dialog = null; viewModel.signOut() })
+                    }
+                }
+            }
+        } ?: LaunchedEffect(Unit) { dialog = null }
     }
 
     state.transfer?.let { flow ->

@@ -156,8 +156,8 @@ Errors from funding calls return `{"detail": "...", "code": "..."}`; show `detai
 Pair each phone once instead of copying shared tokens. On the server run
 `trading-ai pair --name "Pixel 9" --scopes read,control` (scopes: `read`, `control`,
 `funding`); it prints a QR code holding
-`tradingai://pair?url=<TRADING_API_PUBLIC_URL>&code=<one-time code>&pins=<sha256 pins>`.
-The code expires in minutes and works once. `pins` (default: ISRG Root X1 + X2, override
+`tradingai://pair?u=<TRADING_API_PUBLIC_URL>&c=<one-time code>&p=<sha256 pins>`.
+The code expires in minutes and works once. `p` (default: ISRG Root X1 + X2, override
 with `TRADING_API_PIN_SET`) are the certificate pins the app must enforce for that URL.
 
 * `POST /api/v1/pair` (**no bearer token**; rate limited): `{"code": "…"}` → `201`
