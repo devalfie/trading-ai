@@ -148,10 +148,6 @@ def test_kill_then_restart_stays_flat(system: Checked, feed: PriceFeed) -> None:
     assert s.startup_report.ok
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG reported to conductor: PaperBroker has no short positions. A SELL with no "
-    "position adds the proceeds to cash and creates no position, so a paper short is "
-    "free money and the recorded ledger (short lot) never matches the broker."))
 def test_paper_short_is_a_real_position(make_system, feed: PriceFeed) -> None:  # type: ignore[no-untyped-def]
     system = make_system(StackConfig(allow_short=True))
     s = system.stack
