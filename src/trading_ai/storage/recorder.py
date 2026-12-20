@@ -29,7 +29,7 @@ from loguru import logger
 
 from trading_ai.brokers.base import AbstractBroker
 from trading_ai.core.events import AnyEvent, EventBus, OrderEvent
-from trading_ai.core.models import Order, OrderSide
+from trading_ai.core.models import Order, OrderSide, Position
 from trading_ai.storage.store import TradingStore, utc
 
 _EPS = 1e-9
@@ -186,8 +186,9 @@ class TradeRecorder:
                 "filled_price": order.filled_price,
                 "commission": order.commission or 0.0,
                 "slippage": order.slippage or 0.0,
-                "signal_id": order.signal_id,
-                "notes": order.notes,
+                # Orders re-read from the broker don't carry our metadata.
+                "signal_id": order.signal_id or (prev["signal_id"] if prev else None),
+                "notes": order.notes or (prev["notes"] if prev else ""),
                 "submitted_at": utc(order.submitted_at),
                 "filled_at": utc(order.filled_at),
                 "created_at": prev["created_at"] if prev else now,
@@ -233,6 +234,20 @@ class TradeRecorder:
                 })
                 logger.info(f"Trade closed: {t['symbol']} {t['quantity']:g} "
                             f"net P&L {t['net_pnl']:+.2f}")
+
+    # ── Reconciliation helpers ──────────────────────────────
+
+    def expected_positions(self) -> dict[str, float]:
+        """Signed positions implied by this book's recorded fills."""
+        with self._lock:
+            return {sym: (lot.quantity if lot.side == OrderSide.BUY.value else -lot.quantity)
+                    for sym, lot in self.ledger.lots.items()}
+
+    def knows_order(self, order_id: str) -> bool:
+        try:
+            return self.store.get_order(order_id) is not None
+        except Exception:  # noqa: BLE001
+            return True  # can't tell — don't re-insert
 
     # ── Periodic sync ───────────────────────────────────────
 
@@ -283,3 +298,27 @@ class TradeRecorder:
             fn(*args)
         except Exception as exc:  # noqa: BLE001
             logger.error(f"Trade history write failed ({getattr(fn, '__name__', fn)}): {exc}")
+
+
+def restore_paper_account(store: TradingStore, book: str, broker: Any) -> bool:
+    """
+    Load the last saved cash and positions of a persistent paper ``book``
+    into a PaperBroker. Returns False when the book has no saved state yet
+    (first run), leaving the broker's starting capital untouched.
+    """
+    bal = store.latest_balance(book)
+    if bal is None:
+        return False
+    positions = [
+        Position(
+            symbol=row["symbol"],
+            side=OrderSide(row["side"]),
+            quantity=float(row["quantity"]),
+            avg_entry_price=float(row["avg_entry_price"]),
+            last_price=float(row["last_price"]) if row.get("last_price") else None,
+            opened_at=row.get("opened_at"),
+        )
+        for row in store.current_positions(book)
+    ]
+    broker.restore_state(float(bal["cash"]), positions)
+    return True
