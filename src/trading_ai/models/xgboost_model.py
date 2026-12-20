@@ -12,6 +12,8 @@ Features:
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -240,6 +242,78 @@ class XGBoostModel(AbstractMLModel):
             model_name=self.name,
         )
 
+    # ── Portable persistence (no pickle) ─────────────────────
+
+    PORTABLE_FORMAT = "trading-ai/xgboost/v1"
+
+    def save_portable(self, directory: Path | str) -> Path:
+        """
+        Save as plain files that cannot execute code when loaded:
+        ``booster.json`` (XGBoost's own JSON format) and ``meta.json``
+        (settings, feature names, scaler statistics, CV report).
+        Unlike pickle, a tampered file can at worst give bad predictions.
+        """
+        self._require_trained()
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        self._model.get_booster().save_model(str(directory / "booster.json"))
+        fe = self.feature_engineer
+        scaler = fe._scaler
+        meta = {
+            "format":            self.PORTABLE_FORMAT,
+            "name":              self.name,
+            "lookback":          self.lookback,
+            "forward_bars":      self.forward_bars,
+            "n_cv_folds":        self.n_cv_folds,
+            "params":            {k: v for k, v in self._params.items()
+                                  if isinstance(v, (int, float, str, bool)) or v is None},
+            "labeling_scheme":   self.labeling_scheme,
+            "validation_scheme": self.validation_scheme,
+            "feature_names":     list(fe.feature_names),
+            "fe_settings":       {"lookback": fe.lookback, "n_lags": fe.n_lags,
+                                  "include_time": fe.include_time, "standardise": fe.standardise},
+            "scaler_mean":       scaler.mean_.tolist() if fe.standardise else None,
+            "scaler_scale":      scaler.scale_.tolist() if fe.standardise else None,
+            "cv_report":         _jsonable(self.last_cv_report),
+        }
+        (directory / "meta.json").write_text(json.dumps(meta, indent=2))
+        return directory
+
+    @classmethod
+    def load_portable(cls, directory: Path | str) -> XGBoostModel:
+        """Load a model written by :meth:`save_portable`."""
+        directory = Path(directory)
+        meta = json.loads((directory / "meta.json").read_text())
+        if meta.get("format") != cls.PORTABLE_FORMAT:
+            raise ValueError(f"Unsupported model format: {meta.get('format')!r}")
+        model = cls(
+            name=meta["name"], lookback=meta["lookback"], forward_bars=meta["forward_bars"],
+            n_cv_folds=meta["n_cv_folds"], params=meta["params"],
+            labeling_scheme=meta["labeling_scheme"], validation_scheme=meta["validation_scheme"],
+        )
+        xgb = model._import_xgb()
+        clf = xgb.XGBClassifier(**model._params)
+        clf.load_model(str(directory / "booster.json"))
+        model._model = clf
+
+        fe = model.feature_engineer
+        settings = meta["fe_settings"]
+        fe.lookback, fe.n_lags = settings["lookback"], settings["n_lags"]
+        fe.include_time, fe.standardise = settings["include_time"], settings["standardise"]
+        fe.feature_names = list(meta["feature_names"])
+        if fe.standardise:
+            mean = np.asarray(meta["scaler_mean"], dtype=float)
+            scale = np.asarray(meta["scaler_scale"], dtype=float)
+            fe._scaler.mean_ = mean
+            fe._scaler.scale_ = scale
+            fe._scaler.var_ = scale**2
+            fe._scaler.n_features_in_ = len(mean)
+            fe._scaler.n_samples_seen_ = 1
+        fe._fitted = True
+        model.last_cv_report = meta.get("cv_report") or {}
+        model._trained = True
+        return model
+
     # ── Feature Importance ───────────────────────────────────
 
     def feature_importance(self) -> pd.Series:
@@ -323,3 +397,18 @@ class XGBoostModel(AbstractMLModel):
         self._params = best_params
         logger.info(f"Optuna best CV accuracy: {study.best_value:.3f}")
         return best_params
+
+
+def _jsonable(obj: Any) -> Any:
+    """Best-effort conversion of numpy/pandas values for json.dumps."""
+    if isinstance(obj, dict):
+        return {str(k): _jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_jsonable(v) for v in obj]
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, (int, float, str, bool)) or obj is None:
+        return obj
+    return str(obj)

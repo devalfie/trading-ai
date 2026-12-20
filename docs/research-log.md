@@ -26,3 +26,14 @@ cost bps · return vs buy-and-hold / SPY · paper-vs-backtest tracking error.
   (Yahoo/Alpaca) for SPY, QQQ, AAPL, MSFT, GLD, TLT, BTC-USD with trials counted.**
 - Sandbox note: the cloud build environment cannot reach Yahoo Finance; real-data
   runs must happen on the deployment box or once the Alpaca data provider lands.
+
+## 2026-12-20 · R3-01 · ML champion pipeline smoke test (synthetic, NOT evidence)
+
+- Change: portable (non-pickle) XGBoost save, hashed model registry with champion
+  pointer and promotion gate, `SignalGenerator.set_ensemble` hot swap,
+  `scripts/train_model.py` (train on first 70%, score on unseen 30% vs no-ML baseline).
+- Run: AAA synthetic, 2016→2026, atr_relative labels, purged CV, vol-target sizing.
+- Result: purged CV accuracy 0.41 (3-class). OOS with ML: −11.1%, Sharpe −0.84;
+  without ML: +1.1%, Sharpe −0.37; hold −45.3%.
+- Verdict: the gate correctly **refused to promote** a model that loses to the
+  no-ML baseline. ML stays out of live trading until a real-data run beats the baseline.
