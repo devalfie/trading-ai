@@ -70,7 +70,9 @@ What the tests cover:
   (request → challenge → confirm) move cash but don't count as profit or trip
   the breaker; only the funding token can move money; a restart restores cash,
   positions and stop/target levels, reconciles cleanly, doesn't duplicate fills
-  or re-apply transfers, and restored stops still fire; a kill survives a restart.
+  or re-apply transfers, and restored stops still fire; a kill or pause survives
+  restarts until someone resumes (durable engine state); `/healthz` returns 503
+  when the loop stops ticking.
 * `test_soak_smoke.py`: a 60-cycle soak run passes, so the script keeps working.
 
 ### Invariants
@@ -126,9 +128,8 @@ report.json`, `--db path.db` (keep the database to inspect it), `--verbose`
 
 ## Known issues found by these tests
 
-* **Paper shorts are not tracked** (`test_paper_short_is_a_real_position`, marked
-  `xfail`). `PaperBroker` never opens a short position: a sell with no position
-  adds the proceeds to cash and nothing else, so a paper short is free money and
-  the recorded ledger no longer matches the broker (reconciliation pauses the
-  engine). `python scripts/soak.py --allow-short` shows it. The test is
-  `strict`, so it fails as soon as the bug is fixed; then remove the marker.
+* **Pause reason grows on every restart** (`test_pause_reason_does_not_grow_across_restarts`,
+  marked `xfail(strict=True)`). Each restart wraps the saved reason in another
+  "still paused from before restart: " prefix. Remove the marker once fixed.
+
+Fixed since: paper shorts (PR 23); `test_paper_short_is_a_real_position` now passes.
