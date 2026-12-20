@@ -1,22 +1,25 @@
 """
 trading_ai.brokers.alpaca
 =========================
-Alpaca Markets broker — paper and live trading via the Alpaca REST API.
+Alpaca Markets broker: paper and live trading through Alpaca's official
+``alpaca-py`` SDK (``TradingClient`` for orders/account, ``StockHistoricalDataClient``
+for market data).
 
 Install extras:  pip install "trading-ai[alpaca]"
 
 Supports:
   - US equities and ETFs
-  - Crypto (via Alpaca Crypto API)
   - Paper and live accounts
-  - Fractional shares
-  - Extended hours trading
+  - Fractional shares (long side; Alpaca refuses fractional shorts)
+  - Idempotent submits via ``client_order_id``
+  - Opt-in bracket orders (TRADING_ALPACA_BRACKET_ORDERS=1)
 
-Environment variables required:
+Environment variables:
   ALPACA_API_KEY    : API key ID
   ALPACA_SECRET_KEY : Secret key
-  ALPACA_BASE_URL   : https://paper-api.alpaca.markets (paper)
+  ALPACA_BASE_URL   : https://paper-api.alpaca.markets (paper, default)
                     : https://api.alpaca.markets        (live)
+  ALPACA_DATA_FEED  : optional market-data feed, e.g. "iex" (free plan) or "sip"
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from typing import Any
 
 import pandas as pd
 from loguru import logger
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_not_exception_type, stop_after_attempt, wait_exponential
 
 from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo
 from trading_ai.core.exceptions import (
@@ -45,9 +48,38 @@ from trading_ai.core.models import (
     TimeFrame,
 )
 
+PAPER_URL = "https://paper-api.alpaca.markets"
+LIVE_URL = "https://api.alpaca.markets"
+
+# Alpaca order status → ours. Anything not listed maps to PENDING.
+_STATUS_MAP: dict[str, OrderStatus] = {
+    "new": OrderStatus.SUBMITTED,
+    "accepted": OrderStatus.SUBMITTED,
+    "pending_new": OrderStatus.SUBMITTED,
+    "accepted_for_bidding": OrderStatus.SUBMITTED,
+    "held": OrderStatus.SUBMITTED,            # bracket leg waiting for its parent
+    "pending_cancel": OrderStatus.SUBMITTED,
+    "pending_replace": OrderStatus.SUBMITTED,
+    "partially_filled": OrderStatus.PARTIAL,
+    "filled": OrderStatus.FILLED,
+    "canceled": OrderStatus.CANCELLED,
+    "replaced": OrderStatus.CANCELLED,
+    "done_for_day": OrderStatus.EXPIRED,
+    "rejected": OrderStatus.REJECTED,
+    "suspended": OrderStatus.REJECTED,
+    "expired": OrderStatus.EXPIRED,
+}
+
+_TYPE_MAP: dict[str, OrderType] = {t.value: t for t in OrderType}
+
+
+def _val(x: Any) -> Any:
+    """alpaca-py returns str-enums; plain strings come back from fakes and raw data."""
+    return getattr(x, "value", x)
+
 
 def _as_dt(value: Any) -> datetime | None:
-    """Alpaca returns timestamps as datetime/pandas Timestamp or ISO strings."""
+    """Timestamps arrive as datetime (alpaca-py) or ISO strings (raw data)."""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -60,43 +92,27 @@ def _as_dt(value: Any) -> datetime | None:
 
 
 def _import_alpaca() -> Any:
-    """Lazy import with friendly error message."""
+    """Lazy import of the SDK with a friendly error message."""
     try:
-        import alpaca_trade_api as tradeapi  # type: ignore[import]
-        return tradeapi
+        import alpaca.trading.client as trading_client
     except ImportError as exc:
         raise ImportError(
-            "Alpaca broker requires 'alpaca-trade-api'. "
+            "Alpaca broker requires the official 'alpaca-py' SDK. "
             "Install with: pip install 'trading-ai[alpaca]'"
         ) from exc
+    return trading_client
 
 
 class AlpacaBroker(AbstractBroker):
     """
-    Alpaca Markets broker implementation.
+    Alpaca Markets broker implementation (alpaca-py).
 
     Usage
     -----
-    broker = AlpacaBroker(
-        api_key    = "...",
-        secret_key = "...",
-        base_url   = "https://paper-api.alpaca.markets",
-    )
+    broker = AlpacaBroker(api_key="...", secret_key="...", base_url=PAPER_URL)
     broker.connect()
     account = broker.get_account()
     """
-
-    # Map Alpaca timeframe strings → our TimeFrame enum
-    _TF_MAP: dict[TimeFrame, str] = {
-        TimeFrame.M1:  "1Min",
-        TimeFrame.M5:  "5Min",
-        TimeFrame.M15: "15Min",
-        TimeFrame.M30: "30Min",
-        TimeFrame.H1:  "1Hour",
-        TimeFrame.H4:  "4Hour",
-        TimeFrame.D1:  "1Day",
-        TimeFrame.W1:  "1Week",
-    }
 
     def __init__(
         self,
@@ -104,15 +120,19 @@ class AlpacaBroker(AbstractBroker):
         secret_key: str | None = None,
         base_url:   str | None = None,
         bracket_orders: bool | None = None,
+        data_feed: str | None = None,
     ) -> None:
         self._api_key    = api_key    or os.environ.get("ALPACA_API_KEY", "")
         self._secret_key = secret_key or os.environ.get("ALPACA_SECRET_KEY", "")
-        url = base_url or os.environ.get("ALPACA_BASE_URL", "https://paper-api.alpaca.markets")
+        url = base_url or os.environ.get("ALPACA_BASE_URL", PAPER_URL)
         normalized = url.rstrip("/")
         if normalized.endswith("/v2"):
             normalized = normalized[: -3]
         self._base_url = normalized
-        self._api: Any = None
+        self._paper = "paper" in normalized
+        self._data_feed = (data_feed or os.environ.get("ALPACA_DATA_FEED", "")).strip().lower() or None
+        self._api: Any = None        # alpaca.trading.client.TradingClient
+        self._data: Any = None       # alpaca.data.historical.StockHistoricalDataClient
         self._connected = False
         # Opt-in: send entries as bracket orders so Alpaca itself holds the
         # stop-loss and take-profit (survives engine downtime and gaps between
@@ -130,23 +150,30 @@ class AlpacaBroker(AbstractBroker):
     # ── Lifecycle ────────────────────────────────────────────
 
     def connect(self) -> None:
-        tradeapi = _import_alpaca()
+        trading_client = _import_alpaca()
+        from alpaca.data.historical import StockHistoricalDataClient
+
+        # Only override the SDK's own URLs for a non-standard endpoint (proxy/testing).
+        override = None if self._base_url in (PAPER_URL, LIVE_URL) else self._base_url
         try:
-            self._api = tradeapi.REST(
-                key_id=self._api_key,
-                secret_key=self._secret_key,
-                base_url=self._base_url,
+            self._api = trading_client.TradingClient(
+                api_key=self._api_key, secret_key=self._secret_key,
+                paper=self._paper, url_override=override,
             )
-            # Validate credentials
-            self._api.get_account()
+            self._data = StockHistoricalDataClient(
+                api_key=self._api_key, secret_key=self._secret_key,
+            )
+            self._api.get_account()          # validate credentials
             self._connected = True
-            mode = "PAPER" if "paper" in self._base_url else "LIVE"
+            mode = "PAPER" if self._paper else "LIVE"
             logger.info(f"AlpacaBroker connected [{mode}] → {self._base_url}")
         except Exception as exc:
+            self._api = self._data = None
             raise BrokerConnectionError(f"Alpaca connection failed: {exc}") from exc
 
     def disconnect(self) -> None:
         self._api = None
+        self._data = None
         self._connected = False
         logger.info("AlpacaBroker disconnected")
 
@@ -164,13 +191,13 @@ class AlpacaBroker(AbstractBroker):
         self._require_connection()
         acct = self._api.get_account()
         return AccountInfo(
-            account_id   = acct.id,
-            cash         = float(acct.cash),
-            equity       = float(acct.equity),
-            buying_power = float(acct.buying_power),
-            currency     = "USD",
-            is_pattern_day_trader = acct.pattern_day_trader,
-            day_trade_count = int(acct.daytrade_count),
+            account_id   = str(acct.id),
+            cash         = float(acct.cash or 0),
+            equity       = float(acct.equity or 0),
+            buying_power = float(acct.buying_power or 0),
+            currency     = str(_val(getattr(acct, "currency", None)) or "USD"),
+            is_pattern_day_trader = bool(acct.pattern_day_trader),
+            day_trade_count = int(acct.daytrade_count or 0),
         )
 
     # ── Positions ────────────────────────────────────────────
@@ -178,54 +205,75 @@ class AlpacaBroker(AbstractBroker):
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     def get_positions(self) -> list[Position]:
         self._require_connection()
-        raw_positions = self._api.list_positions()
-        return [self._convert_position(p) for p in raw_positions]
+        return [self._convert_position(p) for p in self._api.get_all_positions()]
 
     def get_position(self, symbol: str) -> Position | None:
         self._require_connection()
         try:
-            raw = self._api.get_position(symbol)
-            return self._convert_position(raw)
+            raw = self._api.get_open_position(symbol)
         except Exception:
-            return None
+            return None                      # 404: no position
+        return self._convert_position(raw)
 
     def _convert_position(self, raw: Any) -> Position:
-        side = OrderSide.BUY if float(raw.qty) > 0 else OrderSide.SELL
+        qty = float(raw.qty)
+        side_raw = _val(getattr(raw, "side", None))
+        if side_raw in ("long", "short"):
+            side = OrderSide.BUY if side_raw == "long" else OrderSide.SELL
+        else:
+            side = OrderSide.BUY if qty > 0 else OrderSide.SELL
+        current = getattr(raw, "current_price", None)
         return Position(
             symbol          = raw.symbol,
             side            = side,
-            quantity        = abs(float(raw.qty)),
+            quantity        = abs(qty),
             avg_entry_price = float(raw.avg_entry_price),
-            last_price      = float(raw.current_price),
+            last_price      = float(current) if current is not None else 0.0,
         )
 
     # ── Orders ───────────────────────────────────────────────
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
-    def submit_order(self, order: Order) -> Order:
-        self._require_connection()
-        kwargs: dict[str, Any] = {
-            "symbol":       order.symbol,
-            "qty":          str(order.quantity),
-            "side":         order.side.value,
-            "type":         order.order_type.value.replace("_", " "),
-            "time_in_force": order.time_in_force,
+    def _build_request(self, order: Order, bracket: bool) -> Any:
+        """Turn our Order into an alpaca-py order request."""
+        from alpaca.trading import enums, requests
+
+        common: dict[str, Any] = {
+            "symbol": order.symbol,
+            "qty": order.quantity,
+            "side": enums.OrderSide(order.side.value),
+            "time_in_force": enums.TimeInForce("gtc" if bracket else order.time_in_force),
         }
-        if order.limit_price:
-            kwargs["limit_price"] = str(order.limit_price)
-        if order.stop_price:
-            kwargs["stop_price"] = str(order.stop_price)
         # Idempotency key: Alpaca refuses a second order with the same
         # client_order_id, and lets us look the order up by it if the
         # response to our submit was lost.
         if order.client_id:
-            kwargs["client_order_id"] = order.client_id
-        if self._use_bracket(order):
-            kwargs["order_class"] = "bracket"
-            kwargs["time_in_force"] = "gtc"   # legs must outlive the trading day
-            kwargs["take_profit"] = {"limit_price": f"{order.take_profit:.2f}"}
-            kwargs["stop_loss"] = {"stop_price": f"{order.stop_loss:.2f}"}
+            common["client_order_id"] = order.client_id
+        if bracket:
+            common["order_class"] = enums.OrderClass.BRACKET
+            common["take_profit"] = requests.TakeProfitRequest(
+                limit_price=round(float(order.take_profit or 0), 2))
+            common["stop_loss"] = requests.StopLossRequest(
+                stop_price=round(float(order.stop_loss or 0), 2))
 
+        otype = order.order_type
+        if otype == OrderType.LIMIT:
+            return requests.LimitOrderRequest(limit_price=order.limit_price, **common)
+        if otype == OrderType.STOP:
+            return requests.StopOrderRequest(stop_price=order.stop_price, **common)
+        if otype == OrderType.STOP_LIMIT:
+            return requests.StopLimitOrderRequest(
+                limit_price=order.limit_price, stop_price=order.stop_price, **common)
+        if otype == OrderType.TRAILING_STOP:
+            raise OrderRejectedError(order.order_id, "Trailing-stop orders are not supported.")
+        return requests.MarketOrderRequest(**common)
+
+    # A rejection is final, and an ambiguous error is settled by adopting the order
+    # by client id, so only a lost connection is retried. reraise keeps callers
+    # seeing OrderRejectedError rather than tenacity's RetryError.
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10),
+           retry=retry_if_not_exception_type(OrderRejectedError), reraise=True)
+    def submit_order(self, order: Order) -> Order:
+        self._require_connection()
         try:
             # If this is a new short order, verify the asset supports shorting/margin.
             if order.side == OrderSide.SELL:
@@ -239,7 +287,6 @@ class AlpacaBroker(AbstractBroker):
                     if not float(order.quantity).is_integer():
                         original_qty = order.quantity
                         order.quantity = float(int(order.quantity))
-                        kwargs["qty"] = str(order.quantity)
                         logger.warning(
                             f"Adjusted fractional short quantity from {original_qty:.4f} "
                             f"to {order.quantity:.0f} for Alpaca short order."
@@ -252,10 +299,11 @@ class AlpacaBroker(AbstractBroker):
                             f"shortable={asset_info.shortable}",
                         )
 
-            raw = self._api.submit_order(**kwargs)
-            order.broker_exits = kwargs.get("order_class") == "bracket"
-            order.order_id    = raw.id
-            order.status      = OrderStatus.SUBMITTED
+            bracket = self._use_bracket(order)
+            raw = self._api.submit_order(order_data=self._build_request(order, bracket))
+            order.broker_exits = bracket
+            order.order_id     = str(raw.id)
+            order.status       = OrderStatus.SUBMITTED
             order.submitted_at = datetime.now(UTC)
             return order
         except OrderRejectedError:
@@ -271,7 +319,8 @@ class AlpacaBroker(AbstractBroker):
                 return adopted
             order.status = OrderStatus.REJECTED
             logger.error(
-                f"Alpaca submit_order failed for {order.symbol} {order.side.value}: {type(exc).__name__}: {exc}"
+                f"Alpaca submit_order failed for {order.symbol} {order.side.value}: "
+                f"{type(exc).__name__}: {exc}"
             )
             raise OrderRejectedError(order.order_id, str(exc)) from exc
 
@@ -290,9 +339,16 @@ class AlpacaBroker(AbstractBroker):
         return super().close_position(symbol, notes=notes)
 
     def get_recent_orders(self, since: datetime) -> list[Order]:
+        """All orders since ``since``, oldest first, bracket legs flattened after their parent."""
         self._require_connection()
-        raws = self._api.list_orders(status="all", after=since.isoformat(), nested=True,
-                                     limit=500, direction="asc")
+        from alpaca.common.enums import Sort
+        from alpaca.trading.enums import QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        raws = self._api.get_orders(filter=GetOrdersRequest(
+            status=QueryOrderStatus.ALL, after=since, nested=True, limit=500,
+            direction=Sort.ASC,
+        ))
         out: list[Order] = []
         for raw in raws:
             out.append(self._convert_order(raw))
@@ -304,7 +360,7 @@ class AlpacaBroker(AbstractBroker):
         if not order.client_id:
             return None
         try:
-            raw = self._api.get_order_by_client_order_id(order.client_id)
+            raw = self._api.get_order_by_client_id(order.client_id)
         except Exception:
             return None
         found = self._convert_order(raw)
@@ -318,50 +374,69 @@ class AlpacaBroker(AbstractBroker):
     def cancel_order(self, order_id: str) -> bool:
         self._require_connection()
         try:
-            self._api.cancel_order(order_id)
+            self._api.cancel_order_by_id(order_id)
             return True
         except Exception:
             return False
 
     def get_order_status(self, order_id: str) -> Order:
         self._require_connection()
-        raw = self._api.get_order(order_id)
-        return self._convert_order(raw)
+        return self._convert_order(self._api.get_order_by_id(order_id))
 
     def get_open_orders(self, symbol: str | None = None) -> list[Order]:
         self._require_connection()
-        raw_orders = self._api.list_orders(status="open")
-        orders = [self._convert_order(o) for o in raw_orders]
+        from alpaca.trading.enums import QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        raws = self._api.get_orders(filter=GetOrdersRequest(
+            status=QueryOrderStatus.OPEN, symbols=[symbol] if symbol else None,
+        ))
+        orders = [self._convert_order(o) for o in raws]
         if symbol:
             orders = [o for o in orders if o.symbol == symbol]
         return orders
 
     def _convert_order(self, raw: Any) -> Order:
-        status_map = {
-            "new": OrderStatus.SUBMITTED,
-            "accepted": OrderStatus.SUBMITTED,
-            "pending_new": OrderStatus.SUBMITTED,
-            "partially_filled": OrderStatus.PARTIAL,
-            "filled": OrderStatus.FILLED,
-            "canceled": OrderStatus.CANCELLED,
-            "rejected": OrderStatus.REJECTED,
-            "expired": OrderStatus.EXPIRED,
-        }
+        def num(name: str) -> float | None:
+            v = getattr(raw, name, None)
+            return float(v) if v not in (None, "") else None
+
+        otype = _val(getattr(raw, "order_type", None) or getattr(raw, "type", None))
         return Order(
             symbol       = raw.symbol,
-            side         = OrderSide(raw.side),
-            quantity     = float(raw.qty),
-            order_type   = OrderType.MARKET,
-            status       = status_map.get(raw.status, OrderStatus.PENDING),
-            order_id     = raw.id,
-            filled_qty   = float(raw.filled_qty or 0),
-            filled_price = float(raw.filled_avg_price or 0) or None,
+            side         = OrderSide(_val(raw.side)),
+            quantity     = num("qty") or 0.0,
+            order_type   = _TYPE_MAP.get(otype, OrderType.MARKET),
+            limit_price  = num("limit_price"),
+            stop_price   = num("stop_price"),
+            status       = _STATUS_MAP.get(_val(raw.status), OrderStatus.PENDING),
+            order_id     = str(raw.id),
+            filled_qty   = num("filled_qty") or 0.0,
+            filled_price = num("filled_avg_price") or None,
             client_id    = getattr(raw, "client_order_id", None),
             submitted_at = _as_dt(getattr(raw, "submitted_at", None)),
             filled_at    = _as_dt(getattr(raw, "filled_at", None)),
         )
 
     # ── Market Data ──────────────────────────────────────────
+
+    @staticmethod
+    def _timeframe(timeframe: TimeFrame) -> Any:
+        from alpaca.data.timeframe import TimeFrame as AlpacaTimeFrame
+        from alpaca.data.timeframe import TimeFrameUnit as U
+
+        table = {
+            TimeFrame.M1:  (1, U.Minute),
+            TimeFrame.M5:  (5, U.Minute),
+            TimeFrame.M15: (15, U.Minute),
+            TimeFrame.M30: (30, U.Minute),
+            TimeFrame.H1:  (1, U.Hour),
+            TimeFrame.H4:  (4, U.Hour),
+            TimeFrame.D1:  (1, U.Day),
+            TimeFrame.W1:  (1, U.Week),
+        }
+        amount, unit = table.get(timeframe, (1, U.Day))
+        return AlpacaTimeFrame(amount, unit)
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
     def get_bars(
@@ -373,43 +448,48 @@ class AlpacaBroker(AbstractBroker):
         limit: int | None = None,
     ) -> pd.DataFrame:
         self._require_connection()
-        tf_str = self._TF_MAP.get(timeframe, "1Day")
-        end = end or datetime.now(UTC)
+        from alpaca.data.enums import Adjustment
+        from alpaca.data.requests import StockBarsRequest
 
-        bars = self._api.get_bars(
-            symbol,
-            tf_str,
-            start=start.isoformat(),
-            end=end.isoformat(),
-            limit=limit or 1000,
-            adjustment="all",
-        ).df
-
+        params: dict[str, Any] = {
+            "symbol_or_symbols": symbol,
+            "timeframe": self._timeframe(timeframe),
+            "start": start,
+            "end": end or datetime.now(UTC),
+            "limit": limit or 1000,
+            "adjustment": Adjustment.ALL,
+        }
+        if self._data_feed:
+            params["feed"] = self._data_feed
+        bars = self._data.get_stock_bars(StockBarsRequest(**params)).df
+        cols = ["open", "high", "low", "close", "volume"]
+        if bars.empty:
+            return pd.DataFrame(columns=cols, index=pd.DatetimeIndex([], tz="UTC"))
+        if isinstance(bars.index, pd.MultiIndex):      # (symbol, timestamp)
+            bars = bars.xs(symbol, level=0)
         bars.index = pd.to_datetime(bars.index, utc=True)
-        bars.rename(columns={"o": "open", "h": "high", "l": "low",
-                              "c": "close", "v": "volume"}, inplace=True)
-        return bars[["open", "high", "low", "close", "volume"]]
+        return bars[cols]
 
     def get_latest_price(self, symbol: str) -> float:
         self._require_connection()
-        trade = self._api.get_latest_trade(symbol)
-        return float(trade.price)
+        from alpaca.data.requests import StockLatestTradeRequest
+
+        params: dict[str, Any] = {"symbol_or_symbols": symbol}
+        if self._data_feed:
+            params["feed"] = self._data_feed
+        trades = self._data.get_stock_latest_trade(StockLatestTradeRequest(**params))
+        return float(trades[symbol].price)
 
     def get_asset_info(self, symbol: str) -> AssetInfo:
         self._require_connection()
         asset = self._api.get_asset(symbol)
-        asset_class_name = (
-            getattr(asset, "asset_class", None)
-            or getattr(asset, "class_", None)
-            or getattr(asset, "class", None)
-            or "stock"
-        )
+        asset_class = _val(getattr(asset, "asset_class", None)) or "us_equity"
         return AssetInfo(
             symbol      = asset.symbol,
-            name        = asset.name,
-            asset_class = AssetClass.CRYPTO if asset_class_name == "crypto" else AssetClass.STOCK,
-            exchange    = asset.exchange,
-            tradeable   = asset.tradable,
-            marginable  = asset.marginable,
-            shortable   = asset.shortable,
+            name        = asset.name or asset.symbol,
+            asset_class = AssetClass.CRYPTO if asset_class == "crypto" else AssetClass.STOCK,
+            exchange    = str(_val(asset.exchange)),
+            tradeable   = bool(asset.tradable),
+            marginable  = bool(asset.marginable),
+            shortable   = bool(asset.shortable),
         )
