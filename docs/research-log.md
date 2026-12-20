@@ -44,3 +44,24 @@ cost bps · return vs buy-and-hold / SPY · paper-vs-backtest tracking error.
   (`BTC-USD` → `BTC/USD`) from Alpaca, so live signals use the same data the broker trades on.
 - No performance claim. Enables the first real-data research run from the deployment box:
   `TRADING_AI_DATA_PROVIDER=alpaca python scripts/research.py --symbols SPY,QQQ,AAPL,MSFT,GLD,TLT,BTC-USD --start 2016-01-01`.
+
+## 2026-12-20 · R5-01 · First strategy tournament (synthetic, NOT evidence)
+
+- Change: `StrategySignalAdapter` (any strategy through the same costed backtest),
+  `tsmom` strategy kind, walk-forward parameter selection (`backtesting/optimize.py`),
+  `scripts/strategy_tournament.py`.
+- Run: 4 synthetic symbols, 2012–2024, 3 OOS windows each, vol-target sizing, DSR trials=4.
+
+| strategy | OOS Sharpe [95% CI] | PSR | DSR | worst DD | vs hold | trades |
+|---|---|---|---|---|---|---|
+| ma_cross_20_50 | 0.77 [−0.01, 1.52] | 0.98 | 0.43 | 14.9% | +14.0% | 60 |
+| tsmom_12_1 | 0.00 [−0.76, 0.93] | 0.50 | 0.08 | 39.2% | +8.1% | 26 |
+| composite | −0.23 [−1.08, 0.46] | 0.28 | 0.02 | 21.4% | +6.9% | 447 |
+| rsi_reversion | −0.85 [−1.63, −0.03] | 0.02 | 0.00 | 23.5% | +5.4% | 96 |
+
+- Reading: on regime-switching synthetic prices the simple MA cross beats the composite,
+  which trades ~7× more often (447 trades) and pays for it in costs. Hypothesis for the
+  next round: the composite over-trades — test a higher `min_composite_score` and a
+  minimum holding period via `walk_forward_optimize`, then confirm on real data.
+- None of these numbers justify a live change; the composite stays as is until a
+  real-data tournament says otherwise.

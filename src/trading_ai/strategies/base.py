@@ -108,7 +108,11 @@ class Strategy(Protocol):
 
     name: str
     version: str
-    warmup_bars: int
+
+    @property
+    def warmup_bars(self) -> int:
+        """Bars needed before ``on_bars`` can say anything (attribute or property)."""
+        ...
 
     @property
     def params(self) -> Mapping[str, Any]:
