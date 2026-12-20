@@ -56,7 +56,7 @@ def test_starts_at_the_env_ceilings() -> None:
 
 
 def test_tighten_is_instant_and_audited() -> None:
-    audit, seen = Audit(), []
+    audit, seen = Audit(), list[TradingLimits]()
     b = make(audit=audit, seen=seen)
     (r,) = b.request({"max_order_value": 2_500}, actor="device:abc")
     assert r.state == "applied" and r.old == 10_000 and r.new == 2_500
@@ -66,7 +66,7 @@ def test_tighten_is_instant_and_audited() -> None:
 
 
 def test_loosen_waits_an_hour_then_applies() -> None:
-    clock, audit, seen = Clock(), Audit(), []
+    clock, audit, seen = Clock(), Audit(), list[TradingLimits]()
     b = make(clock=clock, audit=audit, seen=seen)
     b.request({"max_order_value": 2_000}, actor="me")
     (r,) = b.request({"max_order_value": 8_000}, actor="me")
