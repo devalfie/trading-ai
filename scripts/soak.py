@@ -58,6 +58,7 @@ from tests.e2e.harness import (  # noqa: E402
     StackConfig,
     check_invariants,
 )
+from trading_ai.risk.limits import TradingLimits  # noqa: E402
 from trading_ai.storage import schema as storage_schema  # noqa: E402
 
 
@@ -112,7 +113,12 @@ def run(args: argparse.Namespace) -> Report:
     db = args.db or str(Path(tempfile.mkdtemp(prefix="soak-")) / "soak.db")
     db_url = f"sqlite:///{db}"
     cfg = StackConfig(symbols=symbols, capital=args.capital, paper_book="soak",
-                      allow_short=args.allow_short)
+                      allow_short=args.allow_short, use_service=args.service,
+                      # Order-rate limits count wall-clock minutes/days, but a soak
+                      # squeezes weeks of bars into seconds: lift them, or the run
+                      # stops trading after 200 orders and tests nothing after.
+                      limits=TradingLimits(max_orders_per_minute=1_000_000,
+                                           max_orders_per_day=1_000_000))
 
     def make_stack() -> Stack:
         return Stack(db_url, cfg, generator_factory=lambda sym: RandomGenerator(
@@ -282,6 +288,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--db", default=None, help="SQLite file (default: a temp file)")
     p.add_argument("--restart-every", type=int, default=100,
                    help="restart the stack on the same DB every K cycles (0 = never)")
+    p.add_argument("--service", action="store_true",
+                   help="drive cycles through runtime.TradingService.run_cycle")
     p.add_argument("--allow-short", action="store_true",
                    help="also emit short signals (paper shorts)")
     p.add_argument("--p-signal", type=float, default=0.15, help="signal chance per symbol/cycle")
