@@ -2,6 +2,9 @@ package com.devalfie.tradingai.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -10,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,6 +72,8 @@ fun KillDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
 fun SettingsDialog(
     demo: Boolean,
     pairedAs: String?,
+    alertsEnabled: Boolean,
+    onAlerts: (Boolean) -> Unit,
     onDevices: () -> Unit,
     onRePair: () -> Unit,
     hasControls: Boolean,
@@ -97,6 +103,16 @@ fun SettingsDialog(
                     TokenField("Funding token (deposit, withdraw)", funding) { funding = it }
                     if (hasFunding) TextButton(onClick = { onSave(null, "") }) { Text("Remove funding token") }
                     TextButton(onClick = onRePair) { Text("Switch to QR pairing") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Phone alerts")
+                        Text(
+                            "Kill switch, breaker, fills, stops, money. Checked every 15 minutes; lock screen shows no details.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = alertsEnabled, onCheckedChange = onAlerts)
                 }
                 OutlinedButton(onClick = onSignOut) { Text(if (demo) "Leave demo mode" else "Disconnect this phone") }
             }

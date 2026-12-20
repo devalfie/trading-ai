@@ -1,0 +1,92 @@
+package com.devalfie.tradingai.push
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.devalfie.tradingai.data.ApiClient
+import com.devalfie.tradingai.data.ApiException
+import com.devalfie.tradingai.data.Insights
+import com.devalfie.tradingai.pairing.PairingStore
+import com.devalfie.tradingai.pairing.pinnedClient
+import com.devalfie.tradingai.security.OfflineCache
+import com.devalfie.tradingai.security.SettingsStore
+import com.devalfie.tradingai.widget.WidgetUpdater
+import java.util.concurrent.TimeUnit
+
+/**
+ * Every 15 minutes (Android's minimum): fetch new activity (after_id) and raise alerts, refresh
+ * the encrypted offline cache, then redraw the widget from that cache. This is the zero-setup
+ * path: no Firebase, no push server. Real-time push via UnifiedPush comes on top of it.
+ */
+class BackgroundSync(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val ctx = applicationContext
+        Alerts.createChannels(ctx)
+        val store = SettingsStore(ctx)
+        val prefs = AlertPrefs(ctx)
+        if (store.isDemo()) {
+            WidgetUpdater.updateAll(ctx)
+            return Result.success()
+        }
+        val settings = store.load() ?: return Result.success()
+        val pairing = PairingStore(ctx)
+        val http = if (pairing.deviceId != null) pinnedClient(settings.baseUrl, pairing.pins) else ApiClient.defaultClient()
+        val api = ApiClient(settings.baseUrl, settings.token, http = http)
+        return try {
+            if (prefs.enabled) {
+                val feed = api.activity(afterId = prefs.lastSeenId, limit = 50)
+                AlertRules.newAlerts(feed, prefs.lastSeenId, prefs.minLevel).forEach { Alerts.post(ctx, it) }
+                (Insights.newestActivityId(feed) ?: prefs.lastSeenId ?: newestId(api))?.let { prefs.lastSeenId = it }
+            }
+            OfflineCache(ctx).save(api.snapshot("1d"))
+            WidgetUpdater.updateAll(ctx)
+            Result.success()
+        } catch (e: ApiException) {
+            if (e.status == 401) Result.success() else Result.retry() // a revoked token: stay quiet
+        } catch (e: java.io.IOException) {
+            WidgetUpdater.updateAll(ctx) // shows the cached data as stale
+            Result.retry()
+        }
+    }
+
+    private suspend fun newestId(api: ApiClient): Long? = Insights.newestActivityId(api.activity(limit = 1))
+
+    companion object {
+        private const val NAME = "background-sync"
+
+        fun schedule(context: Context) {
+            val request = PeriodicWorkRequestBuilder<BackgroundSync>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+
+        fun cancel(context: Context) = WorkManager.getInstance(context).cancelUniqueWork(NAME)
+    }
+}
+
+/** Alert settings and the last activity id already notified (not secret). */
+class AlertPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("alerts", Context.MODE_PRIVATE)
+
+    var enabled: Boolean
+        get() = prefs.getBoolean("enabled", false)
+        set(v) = prefs.edit().putBoolean("enabled", v).apply()
+
+    /** "info" (everything except routine signals), "warning" or "critical". */
+    var minLevel: String
+        get() = prefs.getString("min_level", "info") ?: "info"
+        set(v) = prefs.edit().putString("min_level", v).apply()
+
+    var lastSeenId: Long?
+        get() = prefs.getLong("last_seen_id", -1).takeIf { it >= 0 }
+        set(v) = prefs.edit().apply { if (v == null) remove("last_seen_id") else putLong("last_seen_id", v) }.apply()
+
+    fun clear() = prefs.edit().clear().apply()
+}

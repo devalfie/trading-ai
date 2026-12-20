@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Trading AI</string>
+    <string name="widget_description">Today\'s P&amp;L and engine state. Amounts stay hidden while the phone is locked.</string>
 </resources>

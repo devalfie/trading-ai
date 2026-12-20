@@ -1,0 +1,75 @@
+package com.devalfie.tradingai.push
+
+import com.devalfie.tradingai.data.ActivityEntry
+
+/** Notification channels. Critical can bypass Do Not Disturb only if the user allows it in system settings. */
+enum class AlertChannel(val id: String, val title: String, val description: String) {
+    Critical("critical", "Critical", "Kill switch, circuit breaker, records that don't match, errors"),
+    Trades("trades", "Trades", "Orders filled, stops and targets hit, orders blocked"),
+    Money("money", "Money", "Deposits and withdrawals"),
+    Info("info", "Other", "Pauses, resumes and other engine news"),
+}
+
+/**
+ * What to show for one activity entry. [publicText] is the lock-screen version: it never
+ * contains amounts, symbols or reasons (VISIBILITY_PRIVATE shows it while the phone is locked).
+ */
+data class PlannedAlert(
+    val channel: AlertChannel,
+    val title: String,
+    val text: String,
+    val publicText: String,
+    val activityId: Long,
+)
+
+/** Which activity becomes a notification. Pure, so it is unit tested without a device. */
+object AlertRules {
+    /** Signals are noisy (one per cycle per symbol); everything else the user may want to know. */
+    private val SILENT_KINDS = setOf("signal")
+
+    fun plan(entry: ActivityEntry, minLevel: String = "info"): PlannedAlert? {
+        if (entry.kind in SILENT_KINDS && entry.level == "info") return null
+        if (rank(entry.level) < rank(minLevel)) return null
+        val channel = when {
+            entry.level == "critical" || entry.kind in setOf("kill", "breaker", "reconciliation", "error") -> AlertChannel.Critical
+            entry.kind in setOf("order", "exit", "blocked") -> AlertChannel.Trades
+            entry.kind == "funding" -> AlertChannel.Money
+            else -> AlertChannel.Info
+        }
+        val title = when (entry.kind) {
+            "kill" -> "Kill switch fired"
+            "breaker" -> "Circuit breaker tripped"
+            "reconciliation" -> "Broker records don't match"
+            "error" -> "Engine error"
+            "order" -> "Order" + (entry.symbol?.let { " · $it" } ?: "")
+            "exit" -> "Stop or target hit" + (entry.symbol?.let { " · $it" } ?: "")
+            "blocked" -> "Order blocked by a risk check"
+            "funding" -> "Money"
+            "pause" -> "Trading paused"
+            "resume" -> "Trading resumed"
+            else -> "Trading AI"
+        }
+        val public = when (channel) {
+            AlertChannel.Critical -> "Needs your attention. Unlock to see details."
+            AlertChannel.Trades -> "Trading activity. Unlock to see details."
+            AlertChannel.Money -> "Money update. Unlock to see details."
+            AlertChannel.Info -> "Engine update."
+        }
+        return PlannedAlert(channel, title, entry.message, public, entry.id)
+    }
+
+    /**
+     * New entries to notify about, oldest first, at most [max] (a summary covers the rest).
+     * With no [lastSeenId] (first run) nothing is shown: old history isn't news.
+     */
+    fun newAlerts(feed: List<ActivityEntry>, lastSeenId: Long?, minLevel: String = "info", max: Int = 5): List<PlannedAlert> {
+        if (lastSeenId == null) return emptyList()
+        return feed.filter { it.id > lastSeenId }.sortedBy { it.id }.mapNotNull { plan(it, minLevel) }.takeLast(max)
+    }
+
+    fun rank(level: String): Int = when (level) {
+        "critical" -> 2
+        "warning" -> 1
+        else -> 0
+    }
+}

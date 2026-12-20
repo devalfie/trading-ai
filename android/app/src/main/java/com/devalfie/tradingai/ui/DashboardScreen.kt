@@ -28,7 +28,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.devalfie.tradingai.push.Alerts
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -49,6 +55,10 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
     var dialog by remember { mutableStateOf<String?>(null) } // "pause" | "kill" | "settings"
     val snackbar = remember { SnackbarHostState() }
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.setAlerts(true) else viewModel.setAlerts(false)
+    }
 
     LaunchedEffect(state.notice) {
         state.notice?.let {
@@ -60,6 +70,14 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
     // The Money tab only exists when the server has funding set up (404 hides it).
     val tabs = Tab.entries.filter { it != Tab.Money || state.snapshot?.funding != null }
     val current = tabs.getOrElse(tab) { Tab.Overview }
+
+    LaunchedEffect(state.requestedTab, tabs) {
+        val wanted = tabs.indexOfFirst { it.name == state.requestedTab }
+        if (wanted >= 0) {
+            tab = wanted
+            viewModel.tabOpened()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -168,6 +186,14 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
         "settings" -> SettingsDialog(
             demo = state.demo,
             pairedAs = state.pairedAs,
+            alertsEnabled = state.alertsEnabled,
+            onAlerts = { on ->
+                if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Alerts.permitted(context)) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.setAlerts(on)
+                }
+            },
             onDevices = { dialog = "devices" },
             onRePair = { dialog = null; viewModel.startPairing() },
             hasControls = state.hasControls,

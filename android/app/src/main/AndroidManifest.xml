@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
@@ -28,5 +29,30 @@
                 <data android:scheme="tradingai" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <!-- Home-screen widget: reads the encrypted offline cache only, never the network. -->
+        <receiver
+            android:name=".widget.TradingWidgetReceiver"
+            android:exported="true"
+            android:label="Trading AI">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+
+        <!-- Quick Settings tile: engine state; tapping opens the app, never acts. -->
+        <service
+            android:name=".widget.EngineTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_view"
+            android:label="Trading AI"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
