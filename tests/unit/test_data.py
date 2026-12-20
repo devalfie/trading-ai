@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import numpy as np
@@ -109,18 +109,18 @@ class TestYFinanceProvider:
 
     def test_intraday_start_is_clamped(self):
         with patch("yfinance.Ticker") as ticker:
-            idx = pd.date_range(end=datetime.now(timezone.utc), periods=50, freq="5min")
+            idx = pd.date_range(end=datetime.now(UTC), periods=50, freq="5min")
             frame = _yahoo_frame(50)
             frame.index = idx
             ticker.return_value.history.return_value = frame
             YFinanceProvider(cache_ttl_seconds=0).get_bars(
-                "AAPL", TimeFrame.M5, start=datetime.now(timezone.utc) - timedelta(days=365))
+                "AAPL", TimeFrame.M5, start=datetime.now(UTC) - timedelta(days=365))
             called_start = ticker.return_value.history.call_args.kwargs["start"]
-        assert called_start > datetime.now(timezone.utc) - timedelta(days=61)
+        assert called_start > datetime.now(UTC) - timedelta(days=61)
 
     def test_4h_is_resampled_from_1h(self):
         with patch("yfinance.Ticker") as ticker:
-            now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+            now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
             frame = _yahoo_frame(16)
             frame.index = pd.date_range(end=now - timedelta(hours=1), periods=16, freq="1h")
             ticker.return_value.history.return_value = frame

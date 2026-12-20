@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -39,14 +39,16 @@ from loguru import logger
 
 from trading_ai.backtesting.metrics import MetricsCalculator, PerformanceReport
 from trading_ai.core.models import (
-    Fill, Order, OrderSide, OrderStatus, OrderType,
-    Position, RiskParameters, Signal, SignalDirection, TimeFrame,
+    Fill,
+    Order,
+    OrderSide,
+    Position,
+    RiskParameters,
+    Signal,
+    SignalDirection,
 )
 from trading_ai.engine.signal_generator import SignalGenerator
-from trading_ai.risk.risk_manager import RiskCheckStatus, RiskManager
 from trading_ai.risk.position_sizer import PositionSizer
-from trading_ai.core.models import PortfolioSnapshot, PerformanceMetrics
-
 
 # ══════════════════════════════════════════════════════════════
 #  Backtest configuration
@@ -312,7 +314,7 @@ class Backtester:
             quantity   = quantity,
             price      = price,
             commission = commission,
-            timestamp  = ts if isinstance(ts, datetime) else datetime.now(timezone.utc),
+            timestamp  = ts if isinstance(ts, datetime) else datetime.now(UTC),
         )
         state.fills.append(fill)
         if stop is None and signal is not None:

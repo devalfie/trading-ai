@@ -14,7 +14,7 @@ Notes on Yahoo's limits (enforced here so callers get data instead of errors):
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 from loguru import logger
@@ -123,7 +123,7 @@ class YFinanceProvider(DataProvider):
         max_back = _MAX_LOOKBACK.get(interval)
         if max_back is None:
             return start
-        earliest = datetime.now(timezone.utc) - max_back
+        earliest = datetime.now(UTC) - max_back
         if start < earliest:
             logger.debug(
                 f"{symbol}: Yahoo only serves {interval} bars for the last "

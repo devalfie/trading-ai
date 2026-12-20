@@ -8,7 +8,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from trading_ai.backtesting.backtester import Backtester, BacktestConfig
+from trading_ai.backtesting.backtester import BacktestConfig, Backtester
 from trading_ai.core.models import MarketRegime, Signal, SignalDirection
 
 

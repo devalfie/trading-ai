@@ -10,7 +10,7 @@ that satisfies the contract in ``trading_ai.data.validation``.
 from __future__ import annotations
 
 import abc
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pandas as pd
 
@@ -23,7 +23,7 @@ def to_utc(dt: datetime | None) -> datetime | None:
     """Interpret naive datetimes as UTC (matches ``datetime.utcnow()`` callers)."""
     if dt is None:
         return None
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 class DataProvider(abc.ABC):
@@ -50,7 +50,7 @@ class DataProvider(abc.ABC):
         ``limit`` keeps only the most recent N bars. Naive datetimes are UTC.
         """
         start_utc = to_utc(start)
-        end_utc = to_utc(end) or datetime.now(timezone.utc)
+        end_utc = to_utc(end) or datetime.now(UTC)
         if start_utc is None or start_utc >= end_utc:
             raise ValueError(f"start ({start}) must be before end ({end_utc})")
 
@@ -71,7 +71,7 @@ class DataProvider(abc.ABC):
         from datetime import timedelta
 
         lookback = timedelta(days=10 if timeframe == TimeFrame.D1 else 5)
-        df = self.get_bars(symbol, timeframe, datetime.now(timezone.utc) - lookback)
+        df = self.get_bars(symbol, timeframe, datetime.now(UTC) - lookback)
         if df.empty:
             from trading_ai.core.exceptions import DataError
 

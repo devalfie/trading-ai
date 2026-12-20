@@ -20,25 +20,30 @@ The composite direction and confidence emerge from the weighted average.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
 from loguru import logger
 
-from trading_ai.analysis.market_regime import AbstractRegimeDetector, RuleBasedRegimeDetector, detect_regime
+from trading_ai.analysis.market_regime import (
+    AbstractRegimeDetector,
+    RuleBasedRegimeDetector,
+)
 from trading_ai.analysis.multi_timeframe import MTFAnalyser
 from trading_ai.analysis.price_action import breakout_signal, liquidity_sweeps
 from trading_ai.analysis.statistical import statistical_edge
 from trading_ai.core.models import (
-    MarketRegime, Signal, SignalComponent, SignalDirection, TimeFrame,
+    MarketRegime,
+    Signal,
+    SignalComponent,
+    SignalDirection,
+    TimeFrame,
 )
 from trading_ai.engine.adaptive_weights import AdaptiveWeightTracker
 from trading_ai.indicators.momentum import momentum_score
 from trading_ai.indicators.trend import trend_score
-from trading_ai.indicators.volatility import volatility_score
 from trading_ai.indicators.volume import volume_score
-
 
 # ══════════════════════════════════════════════════════════════
 #  Source weights (tunable) — these are the BASE weights; at runtime
@@ -396,7 +401,7 @@ class SignalGenerator:
             confidence  = confidence,
             components  = tuple(components),
             regime      = regime,
-            timestamp   = datetime.now(timezone.utc),
+            timestamp   = datetime.now(UTC),
             entry_price = entry_price,
             stop_loss   = stop_loss,
             take_profit = take_profit,
