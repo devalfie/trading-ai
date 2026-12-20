@@ -28,6 +28,7 @@ dependencies = [
     "xgboost>=2.0.0",
     "lightgbm>=4.1.0",
     "scipy>=1.11.0",
+    "numba>=0.59.0",            # JIT for triple-barrier labeling (was only pulled in via pandas-ta)
     "pydantic>=2.4.0",
     "pydantic-settings>=2.0.0",
     "loguru>=0.7.2",
