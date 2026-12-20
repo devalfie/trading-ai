@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -35,6 +36,7 @@ from trading_ai.core.events import (
 )
 from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
+    Order,
     OrderSide,
     PortfolioSnapshot,
     RiskParameters,
@@ -80,6 +82,18 @@ class EngineConfig:
 # ══════════════════════════════════════════════════════════════
 #  Portfolio tracker (lightweight in-engine version)
 # ══════════════════════════════════════════════════════════════
+
+@dataclass
+class Decision:
+    """What the engine would do for one bar (see :meth:`DecisionEngine.decide`)."""
+    symbol:       str
+    signal:       Signal | None = None
+    order:        Order | None = None        # sized, risk-approved entry (not submitted)
+    close_reason: str | None = None          # the open position should be closed first
+    skipped:      str | None = None          # why there is no order
+    risk_result:  Any = None
+    portfolio:    Any = None                 # snapshot the risk check used
+
 
 class _PortfolioTracker:
     """Minimal portfolio state tracker embedded in the decision engine."""
@@ -203,89 +217,132 @@ class DecisionEngine:
 
     # ── Public API ───────────────────────────────────────────
 
-    def on_bar(self, symbol: str, df: pd.DataFrame) -> Signal | None:
+    def decide(
+        self,
+        symbol: str,
+        df: pd.DataFrame,
+        *,
+        close_position: Callable[[str, str], None] | None = None,
+        on_signal: Callable[[Signal], None] | None = None,
+    ) -> Decision:
         """
-        Process a new bar for a symbol.
+        The engine's decision for one closed bar, with no execution side effects:
+        cooldown → signal → (paused?) → reversal close → eligibility → risk sizing.
 
-        Called by the data feed on every new closed bar.
-        Runs the full analysis → signal → risk → order pipeline.
+        Nothing is submitted and no engine state changes. Two hooks let a caller
+        act at the same points ``on_bar`` does, so live, backtest and simulation
+        share one decision path:
 
-        Returns the Signal if one was emitted, else None.
+        * ``on_signal(signal)`` right after a signal is generated;
+        * ``close_position(symbol, reason)`` when the signal reverses the open
+          position. It runs before risk sizing, so sizing sees the book after
+          the close (as live trading does). Without it the close is only
+          reported in ``Decision.close_reason``.
+
+        Breaker, pre-trade gate, trading-enabled switch and submission stay in
+        :meth:`on_bar` (execution), so callers can't bypass them by accident.
         """
-        with self._lock:
-            self._bars[symbol] = df
-
-        # ── Rate limiting ─────────────────────────────────────
         if not self._can_signal(symbol):
-            return None
-
-        # ── Generate signal ───────────────────────────────────
+            return Decision(symbol, skipped="cooldown")
         generator = self._generators.get(symbol)
         if generator is None:
-            return None
+            return Decision(symbol, skipped="no generator")
 
         signal = generator.generate(df_primary=df)
         if signal is None:
-            return None
+            return Decision(symbol, skipped="no signal")
+        if on_signal is not None:
+            on_signal(signal)
 
-        # Publish signal event for dashboard
-        self._bus.publish(SignalEvent(signal=signal))
-
-        # ── Paused: keep analysing, but place no orders at all ──
-        # (this also skips reversal closes; open positions are left as-is)
+        # Paused: keep analysing, but place no orders at all
+        # (this also skips reversal closes; open positions are left as-is).
         if self._paused:
-            logger.info(f"Engine paused — {symbol} signal recorded, no orders placed.")
-            return signal
+            return Decision(symbol, signal, skipped="paused")
 
-        # ── Handle close signals ──────────────────────────────
+        decision = Decision(symbol, signal)
         current_pos = self._broker.get_position(symbol)
         if self._config.close_on_reversal and current_pos is not None and (
             (signal.direction == SignalDirection.LONG and current_pos.side == OrderSide.SELL)
             or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY)
         ):
-            self._close_position(symbol, reason="reversal signal")
+            decision.close_reason = "reversal signal"
+            if close_position is not None:
+                close_position(symbol, "reversal signal")
 
-        # ── Validate asset eligibility before risk checks ───────────────
-        if signal.direction in (SignalDirection.LONG, SignalDirection.SHORT):
-            try:
-                asset_info = self._broker.get_asset_info(symbol)
-                if not asset_info.tradeable:
-                    logger.warning(f"{symbol} is not tradeable right now; skipping signal.")
-                    return signal
-                if signal.direction == SignalDirection.SHORT:
-                    if not self._config.allow_short:
-                        logger.info("Shorting disabled — signal will not create a new short order.")
-                        return signal
-                    if not asset_info.marginable:
-                        logger.warning(
-                            f"{symbol} is not marginable; skipping short signal to avoid Alpaca reject."
-                        )
-                        return signal
-                    if not asset_info.shortable:
-                        logger.warning(
-                            f"Shorting not supported for {symbol}; skipping short signal."
-                        )
-                        return signal
-            except Exception as exc:
-                logger.debug(f"Unable to verify asset tradeability for {symbol}: {exc}")
+        skip = self._eligibility_skip(symbol, signal)
+        if skip is not None:
+            decision.skipped = skip
+            return decision
 
-        # ── Validate signal via risk manager ──────────────────
-        portfolio  = self._portfolio.snapshot(self._broker)
+        portfolio = self._portfolio.snapshot(self._broker)
         risk_result = self._risk.evaluate(
-            signal    = signal,
-            portfolio = portfolio,
+            signal      = signal,
+            portfolio   = portfolio,
             market_data = df,
-            price     = signal.entry_price,
+            price       = signal.entry_price,
         )
-
+        decision.risk_result = risk_result
+        decision.portfolio = portfolio
         if not risk_result.approved:
-            logger.debug(f"Signal rejected: {risk_result.reason}")
+            decision.skipped = f"risk: {risk_result.reason}"
+            return decision
+        decision.order = risk_result.order
+        return decision
+
+    def _eligibility_skip(self, symbol: str, signal: Signal) -> str | None:
+        """Why the broker can't take this entry (None = fine or unknown)."""
+        if signal.direction not in (SignalDirection.LONG, SignalDirection.SHORT):
+            return None
+        try:
+            asset_info = self._broker.get_asset_info(symbol)
+            if not asset_info.tradeable:
+                logger.warning(f"{symbol} is not tradeable right now; skipping signal.")
+                return "not tradeable"
+            if signal.direction == SignalDirection.SHORT:
+                if not self._config.allow_short:
+                    logger.info("Shorting disabled — signal will not create a new short order.")
+                    return "shorting disabled"
+                if not asset_info.marginable:
+                    logger.warning(
+                        f"{symbol} is not marginable; skipping short signal to avoid Alpaca reject."
+                    )
+                    return "not marginable"
+                if not asset_info.shortable:
+                    logger.warning(f"Shorting not supported for {symbol}; skipping short signal.")
+                    return "not shortable"
+        except Exception as exc:
+            logger.debug(f"Unable to verify asset tradeability for {symbol}: {exc}")
+        return None
+
+    def on_bar(self, symbol: str, df: pd.DataFrame) -> Signal | None:
+        """
+        Process a new bar for a symbol: :meth:`decide`, then execute.
+
+        Called by the data feed on every new closed bar.
+        Returns the Signal if one was emitted, else None.
+        """
+        with self._lock:
+            self._bars[symbol] = df
+
+        d = self.decide(
+            symbol, df,
+            close_position=lambda sym, why: self._close_position(sym, reason=why),
+            on_signal=lambda sig: self._bus.publish(SignalEvent(signal=sig)),
+        )
+        signal = d.signal
+        if signal is None:
+            return None
+        if d.skipped == "paused":
+            logger.info(f"Engine paused — {symbol} signal recorded, no orders placed.")
+            return signal
+        if d.order is None:
+            if d.skipped and d.skipped.startswith("risk: "):
+                logger.debug(f"Signal rejected: {d.skipped[6:]}")
             return signal   # return the signal even if not traded
 
-        order = risk_result.order
-        assert order is not None
-
-        explanation = self._explainer.explain(signal, order, risk_result)
+        order = d.order
+        portfolio = d.portfolio
+        explanation = self._explainer.explain(signal, order, d.risk_result)
         logger.info(f"\n{explanation}")
 
         if not self._config.trading_enabled:
