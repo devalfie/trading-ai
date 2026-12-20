@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
+from trading_ai.api.devices import DeviceRegistry
 from trading_ai.api.history import HistorySource
 from trading_ai.brokers.paper import PaperBroker
 from trading_ai.core.events import EventBus, OrderEvent
@@ -55,6 +56,7 @@ class Stack:
     broker: PaperBroker
     funding: FundingService
     bank_account_id: str
+    devices: DeviceRegistry
 
 
 def _seed_trading(store: TradingStore) -> tuple[DecisionEngine, PaperBroker]:
@@ -105,11 +107,11 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
             )
             bank = funding.add_bank_account("Main", "1234")
             settings = ApiSettings(token=READ, control_token=CONTROL, funding_token=FUNDING)
-            from trading_ai.api.devices import DeviceRegistry
+            devices = DeviceRegistry(store.engine)
             app = create_app(engine, settings, history=HistorySource(store, book=BOOK),
-                             funding=funding, devices=DeviceRegistry(store.engine))
+                             funding=funding, devices=devices)
             client = TestClient(app, client=("127.0.0.1", 50000))
-            yield Stack(app, client, engine, broker, funding, bank.account_id)
+            yield Stack(app, client, engine, broker, funding, bank.account_id, devices)
         finally:
             store.dispose()
 
@@ -216,6 +218,17 @@ def capture_responses(stack: Stack) -> dict[str, Any]:
     resumed = c.post("/api/v1/control/resume", headers=auth(CONTROL))
     assert resumed.status_code == 200, resumed.text
     out["control_resume"] = resumed.json()
+
+    # Pairing by QR code: a one-time code becomes a device token.
+    code = stack.devices.create_pairing_code("Contract phone", "read,control").code
+    paired = c.post("/api/v1/pair", json={"code": code})
+    assert paired.status_code == 201, paired.text
+    device_token = paired.json()["token"]
+    # Placeholder: the real token is random and would look like a secret to scanners.
+    out["pair"] = {**paired.json(), "token": "example-device-token"}
+    listed = c.get("/api/v1/devices", headers=auth(device_token))
+    assert listed.status_code == 200, listed.text
+    out["devices"] = listed.json()
     return out
 
 

@@ -1,0 +1,13 @@
+[
+  {
+    "created_at": "2026-12-20T05:40:06.465406Z",
+    "current": true,
+    "device_id": "dev_7cd6166a0601dbce",
+    "last_seen_at": "2026-12-20T05:40:06.465406Z",
+    "name": "Contract phone",
+    "scopes": [
+      "read",
+      "control"
+    ]
+  }
+]
