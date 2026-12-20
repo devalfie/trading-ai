@@ -81,6 +81,17 @@ class GeneratorConfig:
     enable_adaptive_weights: bool           = True     # scale weights by recent per-source hit-rate
     enable_short_circuit:    bool           = True     # skip expensive sources when math rules them out
     adaptive_eval_horizon_bars: int         = 5        # bars ahead used to score past signal outcomes
+    use_agreement:           bool           = True     # shrink confidence when sources disagree
+    # Stop / target distances in ATRs, per regime. Trends get room to run;
+    # ranges take profits quickly; high volatility widens the stop.
+    regime_exits: dict[str, tuple[float, float]] = field(default_factory=lambda: {
+        "trending_bull":   (2.0, 4.0),
+        "trending_bear":   (2.0, 4.0),
+        "sideways":        (1.5, 2.25),
+        "low_volatility":  (1.5, 2.5),
+        "high_volatility": (3.0, 4.5),
+        "unknown":         (2.0, 3.0),
+    })
 
 
 class SignalGenerator:
@@ -114,6 +125,8 @@ class SignalGenerator:
         self._signal_history: list[Signal] = []
         self._weight_tracker    = AdaptiveWeightTracker(base_weights=self.config.weights)
         self._resolved_signal_ids: set[str] = set()
+        # bar timestamp → (close at that bar, per-source scores) awaiting outcome
+        self._pending_outcomes: dict[Any, tuple[float, dict[str, float]]] = {}
 
     def generate(
         self,
@@ -304,7 +317,13 @@ class SignalGenerator:
             logger.debug(f"No valid signals for {self.symbol}")
             return None
 
-        weights = self.config.weights
+        if self.config.enable_adaptive_weights:
+            self._resolve_outcomes(df_primary)
+            self._pending_outcomes[df_primary.index[-1]] = (entry_price, dict(scores))
+            weights = self._weight_tracker.effective_weights()
+        else:
+            weights = self.config.weights
+
         weighted_sum  = 0.0
         total_weight  = 0.0
         for source, score in scores.items():
@@ -314,6 +333,15 @@ class SignalGenerator:
 
         composite = weighted_sum / total_weight if total_weight > 0 else 0.0
         composite = max(-1.0, min(1.0, composite))
+
+        # Agreement: share of (weighted) sources pointing the same way as the
+        # composite. A +0.3 composite from 5 aligned sources is a stronger
+        # call than +0.3 from one loud source outvoting four others.
+        agreement = 1.0
+        if total_weight > 0 and composite != 0:
+            agree_w = sum(weights.get(src, 0.1) for src, sc in scores.items()
+                          if sc * composite > 0)
+            agreement = agree_w / total_weight
 
         # Regime veto: in HIGH_VOLATILITY, require stronger signal
         if self.config.regime_veto and regime == MarketRegime.HIGH_VOLATILITY:
@@ -337,6 +365,8 @@ class SignalGenerator:
         # Confidence: scale [min_score, 1] → [0, 1]
         confidence = min(1.0, (abs(composite) - self.config.min_composite_score)
                          / (1.0 - self.config.min_composite_score))
+        if self.config.use_agreement:
+            confidence *= 0.5 + 0.5 * agreement
 
         # Estimate stop/target from ATR
         stop_loss   = None
@@ -346,8 +376,10 @@ class SignalGenerator:
             from trading_ai.indicators.volatility import atr as atr_fn
             atr_val = float(atr_fn(df_primary, 14).iloc[-1])
             if atr_val > 0:
-                stop_dist    = atr_val * 2.0
-                reward_dist  = atr_val * 3.0
+                stop_mult, target_mult = self.config.regime_exits.get(
+                    regime.value, (2.0, 3.0))
+                stop_dist    = atr_val * stop_mult
+                reward_dist  = atr_val * target_mult
                 risk_reward  = reward_dist / stop_dist
                 if final_direction == SignalDirection.LONG:
                     stop_loss   = entry_price - stop_dist
@@ -369,6 +401,12 @@ class SignalGenerator:
             stop_loss   = stop_loss,
             take_profit = take_profit,
             risk_reward = risk_reward,
+            metadata    = {
+                "composite": composite,
+                "agreement": agreement,
+                "scores":    dict(scores),
+                "bar_time":  df_primary.index[-1],
+            },
         )
 
         self._signal_history.append(signal)
@@ -377,11 +415,46 @@ class SignalGenerator:
 
         logger.info(
             f"📶 Signal generated: {final_direction.value.upper()} {self.symbol} "
-            f"conf={confidence:.0%} RR={risk_reward:.1f}:1 "
+            f"conf={confidence:.0%} RR={(risk_reward or 0):.1f}:1 "
             f"regime={regime.value}"
         )
 
         return signal
+
+    # ── Adaptive weights ─────────────────────────────────────
+
+    def _resolve_outcomes(self, df: pd.DataFrame) -> None:
+        """
+        Score earlier bars' per-source calls once ``adaptive_eval_horizon_bars``
+        have passed: a source was right if its sign matched the forward return.
+        Only uses bars already in ``df`` — never the future.
+        """
+        horizon = self.config.adaptive_eval_horizon_bars
+        if not self._pending_outcomes or len(df) <= horizon:
+            return
+        idx = df.index
+        cutoff = idx[-1 - horizon]
+        close = df["close"]
+        for ts in [t for t in self._pending_outcomes if t <= cutoff]:
+            price0, scores = self._pending_outcomes.pop(ts)
+            pos = idx.searchsorted(ts)
+            if pos >= len(idx) or idx[pos] != ts or pos + horizon >= len(idx):
+                continue  # bar no longer in the window
+            fwd = float(close.iloc[pos + horizon]) / price0 - 1
+            if fwd == 0:
+                continue
+            for src, sc in scores.items():
+                if sc != 0:
+                    self._weight_tracker.record_outcome(src, (sc > 0) == (fwd > 0))
+        # Never let the pending map grow without bound
+        if len(self._pending_outcomes) > 500:
+            for ts in sorted(self._pending_outcomes)[:-500]:
+                self._pending_outcomes.pop(ts, None)
+
+    @property
+    def source_performance(self) -> dict[str, dict[str, float]]:
+        """Hit-rate / weight multiplier per source (for dashboard and app)."""
+        return self._weight_tracker.status_report()
 
     @property
     def signal_history(self) -> list[Signal]:

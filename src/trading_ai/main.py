@@ -356,8 +356,13 @@ def backtest(
                           f"sharpe=[accent]{r.metrics.sharpe_ratio:.2f}[/accent]  "
                           f"trades=[accent]{r.metrics.total_trades}[/accent]")
     else:
+        # If ML was trained on the first 70%, only score the unseen 30% —
+        # otherwise the model is graded on data it memorised.
+        trade_start = int(len(df) * 0.7) if ensemble is not None else None
+        if trade_start is not None:
+            info(f"Scoring out-of-sample only: from {df.index[trade_start].date()} (ML never saw these bars)")
         with console.status("[accent]Running bar-by-bar simulation …[/accent]"):
-            report = bt.run(df, symbol=sym)
+            report = bt.run(df, symbol=sym, trade_start=trade_start)
 
     if report is None:
         error("No results generated.")
@@ -386,6 +391,13 @@ def backtest(
         "best_trade":     m.best_trade,
         "worst_trade":    m.worst_trade,
     }, title=f"Backtest — {sym}  {start} → {end or 'today'}"))
+
+    if report.benchmark_return is not None:
+        edge = report.excess_return or 0.0
+        color = "green" if edge >= 0 else "red"
+        info(f"Buy & hold  : [accent]{report.benchmark_return:+.2%}[/accent]   "
+             f"AI vs hold: [{color}]{edge:+.2%}[/{color}]   "
+             f"time in market: [accent]{(report.exposure or 0):.0%}[/accent]")
 
     # Equity curve
     console.print()
