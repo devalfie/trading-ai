@@ -143,6 +143,14 @@ class AbstractBroker(abc.ABC):
     def get_open_orders(self, symbol: str | None = None) -> list[Order]:
         """Return all open/pending orders, optionally filtered by symbol."""
 
+    def get_recent_orders(self, since: datetime) -> list[Order]:
+        """
+        Orders created at the broker since ``since``, including ones the engine
+        didn't place (manual trades, bracket stop/target legs). Used to record
+        every fill. Brokers that can't list history return [].
+        """
+        return []
+
     # ── Market Data ──────────────────────────────────────────
 
     @abc.abstractmethod

@@ -126,6 +126,7 @@ class TradeRecorder:
         self.book = book or f"run:{self.run_id}"
         self._lock = threading.Lock()
         self.ledger = TradeLedger()
+        self._started_at = datetime.now(UTC)
         self._replay_ledger()
 
     # ── Lifecycle ───────────────────────────────────────────
@@ -189,6 +190,7 @@ class TradeRecorder:
                 # Orders re-read from the broker don't carry our metadata.
                 "signal_id": order.signal_id or (prev["signal_id"] if prev else None),
                 "notes": order.notes or (prev["notes"] if prev else ""),
+                "client_id": order.client_id or (prev["client_id"] if prev else None),
                 "submitted_at": utc(order.submitted_at),
                 "filled_at": utc(order.filled_at),
                 "created_at": prev["created_at"] if prev else now,
@@ -253,6 +255,7 @@ class TradeRecorder:
 
     def sync(self, broker: AbstractBroker) -> None:
         """Refresh unfinished orders, then save positions and a balance snapshot."""
+        self._adopt_external_fills(broker)
         try:
             pending = self.store.open_orders(self.book)
         except Exception as exc:  # noqa: BLE001
@@ -265,6 +268,23 @@ class TradeRecorder:
                 logger.debug(f"Order {row['order_id']} status check failed: {exc}")
 
         self._safe(self._snapshot, broker)
+
+    def _adopt_external_fills(self, broker: AbstractBroker) -> None:
+        """
+        Record filled orders the engine didn't place (bracket stop/target legs,
+        trades made by hand on the broker's site) so the ledger, trade history
+        and reconciliation stay in step with the broker.
+        """
+        try:
+            recent = broker.get_recent_orders(self._started_at)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(f"Could not list recent broker orders: {exc}")
+            return
+        for order in recent:
+            if (order.filled_qty or 0) > _EPS and not self.knows_order(order.order_id):
+                logger.info(f"Recording broker-side fill: {order.side.value} "
+                            f"{order.filled_qty:g} {order.symbol} ({order.order_id})")
+                self.record_order(order)
 
     def _snapshot(self, broker: AbstractBroker) -> None:
         acct = broker.get_account()
