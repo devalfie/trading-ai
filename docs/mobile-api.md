@@ -212,6 +212,24 @@ not parsing in the app.
 * `GET /api/v1/exports/{kind}`: raw table export as CSV (`orders`, `fills`, `trades`, …),
   streamed. Unknown `kind` → `404`.
 
+## Bounded strategy controls (v1.3)
+
+The phone can lower the trading limits set in the server's `.env`, never raise them above
+it. Tightening applies at once; loosening is scheduled after `loosen_delay_minutes`
+(default 60, `TRADING_CONTROLS_LOOSEN_DELAY_MINUTES`) and can be cancelled until then.
+`404` when the server has no database. Every change is in the audit log.
+
+* `GET /api/v1/controls/limits` (read) → `{limits: [{field, label, unit: money|ratio|count,
+  description, ceiling, value, pending: {value, effective_at, requested_by} | null}],
+  loosen_delay_minutes}`.
+* `POST /api/v1/controls/limits` (control) `{"changes": {field: value}}` →
+  `{changes: [{field, old, new, state: applied|pending|unchanged, effective_at}], limits}`.
+  Above the ceiling, unknown field or bad value → `422`.
+* `DELETE /api/v1/controls/limits/pending/{field}` (control) → cancel a pending loosen;
+  `404` when nothing is pending.
+
+`GET /api/v1/risk` shows the effective (lowered) limits.
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

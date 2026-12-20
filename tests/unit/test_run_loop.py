@@ -77,5 +77,6 @@ def test_run_with_api_wires_every_router(tmp_path, monkeypatch) -> None:
                                       "--timeframe", "1d", "--with-api"])
     assert "Phone API" in result.output and "Stopped cleanly" in result.output, result.output
     for path in ("/api/v1/pair", "/api/v1/trades/{trade_id}/explanation", "/api/v1/statements",
-                 "/api/v1/exports/{kind}", "/api/v1/devices/me/push"):
+                 "/api/v1/exports/{kind}", "/api/v1/devices/me/push",
+                 "/api/v1/controls/limits", "/api/v1/controls/limits/pending/{field}"):
         assert path in built["routes"], path

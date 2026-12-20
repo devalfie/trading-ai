@@ -112,10 +112,15 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
             from trading_ai.notify.webpush import PushStore
             push_store = PushStore(store.engine)
             push_store.create_tables()
+            from trading_ai.controls import BoundedLimits, LimitOverrideStore
+            limit_store = LimitOverrideStore(store.engine)
+            limit_store.create_tables()
+            controls = BoundedLimits(engine.limits, store=limit_store)
             app = create_app(engine, settings, history=HistorySource(store, book=BOOK),
                              funding=funding, devices=devices,
                              explanations=ExplanationStore(store.engine, book=BOOK),
-                             reports=(store.engine, BOOK), push=(push_store, None))
+                             reports=(store.engine, BOOK), push=(push_store, None),
+                             controls=controls)
             client = TestClient(app, client=("127.0.0.1", 50000))
             yield Stack(app, client, engine, broker, funding, bank.account_id, devices)
         finally:

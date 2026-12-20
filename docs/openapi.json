@@ -160,6 +160,75 @@
         "title": "BreakerOut",
         "type": "object"
       },
+      "ChangeOut": {
+        "properties": {
+          "effective_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "new": {
+            "title": "New",
+            "type": "number"
+          },
+          "old": {
+            "title": "Old",
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "applied",
+              "pending",
+              "unchanged"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "old",
+          "new",
+          "state"
+        ],
+        "title": "ChangeOut",
+        "type": "object"
+      },
+      "ChangesOut": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/LimitOut"
+            },
+            "title": "Limits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes",
+          "limits"
+        ],
+        "title": "ChangesOut",
+        "type": "object"
+      },
       "DailyPnlOut": {
         "properties": {
           "date": {
@@ -639,6 +708,98 @@
         "title": "KillIn",
         "type": "object"
       },
+      "LimitOut": {
+        "properties": {
+          "ceiling": {
+            "title": "Ceiling",
+            "type": "number"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "enum": [
+              "money",
+              "ratio",
+              "count"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "field",
+          "label",
+          "unit",
+          "description",
+          "ceiling",
+          "value"
+        ],
+        "title": "LimitOut",
+        "type": "object"
+      },
+      "LimitsIn": {
+        "properties": {
+          "changes": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "maxProperties": 16,
+            "minProperties": 1,
+            "title": "Changes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "LimitsIn",
+        "type": "object"
+      },
+      "LimitsOut": {
+        "properties": {
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/LimitOut"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "loosen_delay_minutes": {
+            "title": "Loosen Delay Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limits",
+          "loosen_delay_minutes"
+        ],
+        "title": "LimitsOut",
+        "type": "object"
+      },
       "PairIn": {
         "properties": {
           "code": {
@@ -694,6 +855,43 @@
           }
         },
         "title": "PauseIn",
+        "type": "object"
+      },
+      "PendingOut": {
+        "properties": {
+          "effective_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "effective_at"
+        ],
+        "title": "PendingOut",
         "type": "object"
       },
       "PerformanceOut": {
@@ -1594,6 +1792,92 @@
           }
         },
         "summary": "Resume"
+      }
+    },
+    "/api/v1/controls/limits": {
+      "get": {
+        "operationId": "get_limits_api_v1_controls_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Limits"
+      },
+      "post": {
+        "operationId": "change_limits_api_v1_controls_limits_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Limits"
+      }
+    },
+    "/api/v1/controls/limits/pending/{field}": {
+      "delete": {
+        "operationId": "cancel_api_v1_controls_limits_pending__field__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "field",
+            "required": true,
+            "schema": {
+              "title": "Field",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel"
       }
     },
     "/api/v1/devices": {
