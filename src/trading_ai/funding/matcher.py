@@ -303,14 +303,19 @@ class ActivityMatcher:
         """The day the matcher first ran. Unrequested cash dated on or before it is
         history, never booked (it is already in the broker's cash and in the
         engine's starting capital)."""
+        # One baseline per book (schema v6); a book that ran before v6 keeps
+        # the shared legacy "baseline" row by copying it on first use.
+        key = "baseline" if self.store.book is None else f"baseline:{self.store.book}"[:64]
         with self.store.engine.begin() as conn:
             row = conn.execute(select(matcher_state.c.value)
-                               .where(matcher_state.c.key == "baseline")).first()
+                               .where(matcher_state.c.key == key)).first()
             if row is not None:
                 return date.fromisoformat(row.value)
-            today = self._now().date()
-            conn.execute(matcher_state.insert().values(key="baseline", value=today.isoformat()))
-            return today
+            legacy = conn.execute(select(matcher_state.c.value)
+                                  .where(matcher_state.c.key == "baseline")).first()
+            value = legacy.value if legacy is not None else self._now().date().isoformat()
+            conn.execute(matcher_state.insert().values(key=key, value=value))
+            return date.fromisoformat(value)
 
     # main entry -------------------------------------------------------------
 

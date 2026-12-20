@@ -6,6 +6,12 @@ funding_bank_accounts  saved withdrawal/deposit accounts (label + last 4 only)
 funding_transfers      one row per deposit/withdrawal request
 funding_ledger         double-entry postings; every txn sums to zero
 audit_log              append-only record of every funding and control action
+
+Transfers and ledger postings belong to a *book* (schema v6), the same key
+the trading tables use (``alpaca:<account id>``, ``paper:<name>``), so two
+books in one database never see each other's deposits and withdrawals.
+Bank accounts and the audit log are shared: they describe the owner, not
+an account.
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ transfers = Table(
     Column("requested_via", String(32), nullable=False),
     Column("settled_by", String(16)),                 # manual | auto (schema v5, funding/matcher.py)
     Column("matched_activity_id", String(128)),   # broker activity that settled it (unique index: matcher.py)
+    Column("book", String(128), index=True),      # schema v6 (funding/books.py); NULL = not yet assigned
     _ts("created_at", nullable=False),
     _ts("updated_at", nullable=False),
 )
@@ -60,6 +67,7 @@ ledger = Table(
     Column("amount_cents", BigInteger, nullable=False),   # signed
     Column("transfer_id", String(64), index=True),
     Column("memo", Text, default=""),
+    Column("book", String(128), index=True),      # schema v6, same as the transfer's
     _ts("created_at", nullable=False),
 )
 

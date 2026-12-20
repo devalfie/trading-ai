@@ -135,6 +135,7 @@ class Transfer:
     requested_via: str
     settled_by: str | None = None            # manual | auto
     matched_activity_id: str | None = None   # broker activity that settled it (auto only)
+    book: str | None = None                  # schema v6; None only for rows not yet assigned
 
     @property
     def signed_cents(self) -> int:
