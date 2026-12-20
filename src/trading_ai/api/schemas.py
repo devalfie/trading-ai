@@ -147,3 +147,38 @@ class StatusOut(_UtcModel):
 
 class PauseIn(BaseModel):
     reason: str = "paused from phone"
+
+
+class KillIn(BaseModel):
+    """Kill switch body. `confirm` must be exactly "KILL" so a stray tap can't fire it."""
+    confirm: str
+    reason: str = "kill switch from phone"
+
+
+class RejectionOut(_UtcModel):
+    at: datetime
+    symbol: str
+    side: str
+    quantity: float
+    check: str
+    reason: str
+
+
+class BreakerOut(_UtcModel):
+    tripped: bool
+    reason: str | None
+    tripped_at: datetime | None
+    daily_loss_pct: float
+    drawdown_pct: float
+    day_start_equity: float | None
+    peak_equity: float | None
+
+
+class RiskOut(_UtcModel):
+    limits: dict[str, object]
+    orders_last_minute: int
+    orders_today: int
+    gross_exposure: float
+    circuit_breaker: BreakerOut
+    recent_rejections: list[RejectionOut]
+    as_of: datetime

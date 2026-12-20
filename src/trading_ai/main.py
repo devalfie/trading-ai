@@ -500,6 +500,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     from trading_ai.data import default_provider
     from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
     from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+    from trading_ai.risk.limits import TradingLimits
 
     symbol_list = [s.strip().upper() for s in symbols.split(",")]
     tf_map      = {"15m": TimeFrame.M15, "1h": TimeFrame.H1,
@@ -589,6 +590,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             primary_timeframe=tf,
         ),
         initial_capital=capital,
+        limits=TradingLimits.from_env(),
     )
 
     if with_dashboard:
@@ -661,6 +663,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
             if recorder is not None:
                 recorder.sync(broker)
+            tripped = engine.check_risk()
+            if tripped:
+                warn(f"Circuit breaker tripped, trading paused: {tripped}")
 
             acct = broker.get_account()
             pnl  = acct.equity - capital
