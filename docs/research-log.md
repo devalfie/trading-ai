@@ -76,3 +76,35 @@ cost bps · return vs buy-and-hold / SPY · paper-vs-backtest tracking error.
   by a sandbox restart before finishing; it should be run on real data on the deployment box:
   `TRADING_AI_DATA_PROVIDER=alpaca python scripts/fit_composite.py --symbols SPY,QQQ,AAPL,MSFT,GLD`.
 - Defaults unchanged (cooldown 0, no trailing/time stop), so live behaviour is identical.
+
+## R6-01 — Live engine replayed through the sim core (WS2), 2026-12-20
+
+**Setup.** New `trading_ai.sim`: the production `DecisionEngine` (decide → gate → breaker →
+submit → protective exits) driven bar by bar against `SimBroker` through `run_cycle`, the
+body of the live loop. Parity test: the sim and the paper loop send identical orders on one
+synthetic tape, and every entry is the order `decide()` sized. Synthetic GBM, 700 daily bars,
+260 warm-up, 5 bps commission + 2 bps slippage, default generator.
+
+| seed | live engine (sim): orders / return | legacy Backtester: trades / return | buy & hold |
+|---|---|---|---|
+| 7  | 13 / +1.24% | 43 / −0.77% | +33.7% |
+| 11 | 12 / +1.54% | 51 / +1.88% | +14.2% |
+| 23 | 14 / −1.26% | 47 / −1.02% | −19.8% |
+
+**Read.** Synthetic, so not evidence of edge. What it does show:
+- The legacy backtester trades 3–4x more than the live engine would. It doesn't model the
+  engine's 3-bar cooldown, the risk manager's 55% confidence floor, the $50k position gate or
+  pyramiding. Tournament numbers from it (R5) describe a different system from what trades.
+  From now on, strategy research that claims live relevance should run through `SimRunner`.
+- `fill_timing="next_open"` equals `"close"` here only because synthetic opens equal the prior
+  close. Use real data to measure the gap cost.
+
+**Live-engine issues found by replay (sent to the conductor; hot file):**
+1. `_signal_count_today` never resets, so after 5 entries per symbol the engine stops entering
+   that symbol until restart.
+2. The cooldown reads the wall clock. The sim works around it with `EngineClockShim`; an
+   injected clock would remove the shim.
+3. In `on_bar`, one `try` covers submit, `set_levels` and the event publish. If anything after
+   submit raises, a filled position has no stop and no cooldown stamp.
+4. The engine adds to a position on every same-direction signal, up to the $50k gate
+   (pyramiding). Intended or not, it should be a decision.
