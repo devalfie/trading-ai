@@ -128,6 +128,14 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                         ) { Text(banner.text) }
                     }
                 }
+                state.updateAvailable?.let { version ->
+                    item(key = "update") {
+                        SectionCard(container = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text("Version $version of the app is available.")
+                            TextButton(onClick = { viewModel.checkForUpdates() }) { Text("See update") }
+                        }
+                    }
+                }
                 snapshot?.warnings?.takeIf { it.isNotEmpty() }?.let { warnings ->
                     item(key = "warnings") {
                         Text(
@@ -217,6 +225,10 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
             onSave = viewModel::updateTokens,
             onSignOut = { dialog = null; viewModel.signOut() },
             onDismiss = { dialog = null },
+            appVersion = com.devalfie.tradingai.BuildConfig.VERSION_NAME,
+            autoUpdateCheck = state.autoUpdateCheck,
+            onAutoUpdateCheck = viewModel::setAutoUpdateCheck,
+            onCheckUpdates = { dialog = null; viewModel.checkForUpdates() },
         )
         "devices" -> viewModel.pairedConnection()?.let { (url, token, pins) ->
             Dialog(onDismissRequest = { dialog = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -228,6 +240,16 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                 }
             }
         } ?: LaunchedEffect(Unit) { dialog = null }
+    }
+
+    state.update?.let { update ->
+        com.devalfie.tradingai.update.UpdateDialog(
+            state = update,
+            currentVersion = com.devalfie.tradingai.BuildConfig.VERSION_NAME,
+            onInstall = viewModel::installUpdate,
+            onOpenPermission = { runCatching { context.startActivity(viewModel.updatePermissionIntent()) } },
+            onDismiss = viewModel::closeUpdate,
+        )
     }
 
     state.why?.let { why ->

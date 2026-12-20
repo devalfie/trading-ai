@@ -84,6 +84,10 @@ fun SettingsDialog(
     onSave: (control: String?, funding: String?) -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit,
+    appVersion: String = "",
+    autoUpdateCheck: Boolean = true,
+    onAutoUpdateCheck: (Boolean) -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
 ) {
     var control by remember { mutableStateOf("") }
     var funding by remember { mutableStateOf("") }
@@ -130,6 +134,17 @@ fun SettingsDialog(
                     }
                     if (instantOn && onTestPush != null) TextButton(onClick = onTestPush) { Text("Send a test alert") }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Check for updates daily")
+                        Text(
+                            "Version $appVersion. Looks at this app's GitHub releases; only installs updates signed with the same key.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = autoUpdateCheck, onCheckedChange = onAutoUpdateCheck)
+                }
+                TextButton(onClick = onCheckUpdates) { Text("Check for updates now") }
                 OutlinedButton(onClick = onSignOut) { Text(if (demo) "Leave demo mode" else "Disconnect this phone") }
             }
         },
