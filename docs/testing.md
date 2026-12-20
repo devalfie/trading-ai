@@ -82,7 +82,14 @@ What the tests cover:
 * `test_service_parity.py`: the same scripted session (entries, take-profit and
   stop exits, a deposit, a kill, a restart, a resume) driven through the old loop
   body and through `runtime.TradingService.run_cycle` places the same orders.
-  `StackConfig(use_service=True)` makes any stack use the service.
+  Stacks use the service by default, as `main.run` does since PR 55;
+  `StackConfig(use_service=False)` drives the old loop body.
+* `test_run_with_api.py`: starts the real `trading-ai run --with-api` command
+  (real uvicorn on a free loopback port), runs one service cycle, then calls the
+  API over HTTP like the phone: read endpoints, 401 without a token, 403 for a
+  read token on controls, a pause with the control token that shows in status
+  and the audit log, and a clean stop. This is the one test that catches
+  mistakes in `main.run`'s own wiring (like the PR 55 startup crash).
 * `test_soak_smoke.py`: a 60-cycle soak run passes, so the script keeps working.
 
 ### Invariants
@@ -134,8 +141,8 @@ funding limits correctly turned down, such as the daily withdrawal cap.)
 It exits with status 1 if any invariant broke, any cycle raised, or the p95
 cycle time is over `--max-cycle-ms`. Useful flags: `--fail-fast`, `--json
 report.json`, `--db path.db` (keep the database to inspect it), `--verbose`
-(engine logs and tracebacks), `--allow-short` (paper shorts), `--service`
-(drive cycles through `TradingService.run_cycle`). The soak lifts the pre-trade
+(engine logs and tracebacks), `--allow-short` (paper shorts), `--loop`
+(drive cycles through the old loop body instead of `TradingService.run_cycle`). The soak lifts the pre-trade
 gate's orders-per-minute/day limits: they count wall-clock time, and a soak
 squeezes weeks of bars into seconds, so they would stop all trading after 200
 orders. The e2e tests keep the real limits.

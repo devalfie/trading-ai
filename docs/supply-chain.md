@@ -26,7 +26,7 @@ via `uv pip sync`), then runs these steps. It exits non-zero if any of them fail
 |---|---|
 | Secrets (gitleaks) | a token, key or password anywhere in git history, staged or unstaged changes, or new untracked files |
 | Lockfiles current | `pyproject.toml` dependencies changed without running `requirements/update.sh` |
-| Ruff + mypy | problems in Python files changed versus `origin/main` (whole repo with `--full`) |
+| Ruff + mypy | problems in Python files changed versus `origin/main` (whole repo with `--full`; there, old mypy errors in `src/` show as WARN until they're cleared, and `CHECK_MYPY_STRICT=1` makes them fail) |
 | Tests | any failure in `tests/unit`, `tests/e2e` and `tests/contract` |
 | OpenAPI snapshots | the API changed but `docs/openapi.json` / the Android contract snapshots weren't regenerated (`scripts/export_openapi.py`) |
 | Android (`--android`) | the app's unit tests, including `ContractSnapshotTest`, which decodes every server snapshot with the app's models and fails if the app expects a field the server doesn't send |

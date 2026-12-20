@@ -65,6 +65,7 @@ from trading_ai.funding import (
     SimulatedProvider,
 )
 from trading_ai.funding import schema as funding_schema
+from trading_ai.notify.webpush import PushStore
 from trading_ai.risk.limits import TradingLimits
 from trading_ai.runtime.lease import EngineLease, LeaseHeldError
 from trading_ai.storage import StoredTradeSource, TradeRecorder, TradingStore, restore_paper_account
@@ -73,6 +74,7 @@ from trading_ai.storage.audit import AuditLog
 from trading_ai.storage.engine_state import EngineStateStore
 from trading_ai.storage.events import EventStore
 from trading_ai.storage.exits import ExitStore
+from trading_ai.storage.explanations import ExplanationStore
 
 # Test-only tokens (>= 32 chars, all different). Never real secrets.
 READ_TOKEN = "e2e-read-token-" + "r" * 32
@@ -225,9 +227,9 @@ class StackConfig:
     heartbeat_max_age: float = 3 * 3600 + 300
     lease_ttl: float = 30.0
     lease_clock: Callable[[], float] = time.time
-    # Drive cycles through runtime.TradingService.run_cycle instead of the
-    # main.run loop body (both must behave the same).
-    use_service: bool = False
+    # Drive cycles through runtime.TradingService.run_cycle, as main.run does
+    # since PR 55. False = the old loop body (kept for the parity test).
+    use_service: bool = True
 
 
 @dataclass
@@ -284,6 +286,8 @@ class Stack:
             self.store.dispose()
             raise
         self.engine.activity.attach_store(EventStore(self.store.engine, self.book))
+        self.explanations = ExplanationStore(self.store.engine, book=self.book)
+        self.engine.attach_explanations(self.explanations)
 
         # ── reconciliation + saved exits ──
         self.reconciler = Reconciler(
@@ -314,9 +318,15 @@ class Stack:
         history.flows = self.funding.flows
         self.audit = AuditLog(self.store.engine)
         self.devices = DeviceRegistry(self.store.engine)
+        # Push subscriptions table; no VAPID key in tests, so nothing is sent.
+        self.push_store = PushStore(self.store.engine)
+        self.push_store.create_tables()
         app = create_app(self.engine, self.settings,
                          StoredTradeSource(self.store, book=self.book), history,
-                         self.funding, self.audit, devices=self.devices)
+                         self.funding, self.audit, devices=self.devices,
+                         explanations=self.explanations,
+                         reports=(self.store.engine, self.book),
+                         push=(self.push_store, None))
         if cfg.security:
             from trading_ai.api.security import install_security
             install_security(app, self.settings)
