@@ -64,6 +64,17 @@ trading-ai run --symbols AAPL,MSFT --paper
 
 On Windows, `START.bat` runs the setup steps for you (`start.sh` on macOS and Linux).
 
+## Trade history database
+
+`trading-ai run` saves every order, fill, closed trade, open position and a balance snapshot (cash and equity) on each cycle, so history survives restarts.
+
+- Default: a local SQLite file at `data/trading.db` (git-ignored, nothing to install).
+- PostgreSQL: `pip install -e ".[postgres]"`, then set `TRADING_AI_DATABASE_URL=postgresql+psycopg://user:pass@host/trading_ai` or pass `--db`.
+- Turn it off with `trading-ai run --no-db`.
+- View it with `trading-ai history` (latest balance, open positions, recent trades).
+
+Closed trades are paired from fills with the average-cost method. Paper-broker runs start from fresh capital, so each run is its own "book"; a real broker account is one book across runs, so a position opened before a restart still closes into one trade. In code, `trading_ai.storage.TradingStore` reads everything back as plain dicts, and `StoredTradeSource` returns `core.models.Trade` objects.
+
 ## Docker
 
 ```bash

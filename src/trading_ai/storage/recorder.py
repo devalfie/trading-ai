@@ -1,0 +1,285 @@
+"""
+trading_ai.storage.recorder
+===========================
+``TradeRecorder`` connects the running engine to ``TradingStore``.
+
+- It listens for ``OrderEvent`` on the event bus and saves each order.
+- Whenever an order's ``filled_qty`` grows, it records a fill for the new
+  quantity. Fills are derived from order updates (not from ``FillEvent``) so
+  the same code works for the paper broker, which fills instantly, and for
+  Alpaca, where fills arrive later and are picked up by ``sync()``.
+- Fills feed an average-cost ledger per symbol. A fill that reduces or flips
+  a position closes a round trip and writes a row to ``trades``.
+- ``sync(broker)`` runs once per engine cycle: it re-checks unfinished orders
+  with the broker, then saves current positions and a balance snapshot.
+
+Persistence errors are logged and swallowed: a database problem must never
+stop the trading loop or block an emergency stop.
+"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from loguru import logger
+
+from trading_ai.brokers.base import AbstractBroker
+from trading_ai.core.events import AnyEvent, EventBus, OrderEvent
+from trading_ai.core.models import Order, OrderSide
+from trading_ai.storage.store import TradingStore, utc
+
+_EPS = 1e-9
+
+
+@dataclass(slots=True)
+class _Lot:
+    """The open position the ledger is tracking for one symbol."""
+    side: str                 # "buy" (long) or "sell" (short)
+    quantity: float
+    avg_price: float
+    opened_at: datetime
+    commission: float         # entry commission not yet charged to a trade
+    signal_id: str | None
+
+
+class TradeLedger:
+    """
+    Pairs fills into round-trip trades using the average-cost method.
+
+    GUESS: average cost (not FIFO lots) because that is how both the paper
+    broker and Alpaca report ``avg_entry_price``, so stored trades match what
+    the broker shows. Entry commission is charged to trades pro rata to the
+    quantity closed.
+    """
+
+    def __init__(self) -> None:
+        self.lots: dict[str, _Lot] = {}
+
+    def apply(self, fill: dict[str, Any]) -> list[dict[str, Any]]:
+        """Apply one fill; return the trades (0 or 1) it closed."""
+        sym, side = fill["symbol"], fill["side"]
+        qty, price = float(fill["quantity"]), float(fill["price"])
+        commission = float(fill.get("commission") or 0.0)
+        ts = utc(fill["timestamp"]) or datetime.now(UTC)
+        lot = self.lots.get(sym)
+        closed: list[dict[str, Any]] = []
+
+        if lot is None or lot.quantity <= _EPS:
+            self.lots[sym] = _Lot(side, qty, price, ts, commission, fill.get("signal_id"))
+            return closed
+
+        if side == lot.side:  # adding to the position
+            total = lot.quantity + qty
+            lot.avg_price = (lot.avg_price * lot.quantity + price * qty) / total
+            lot.quantity = total
+            lot.commission += commission
+            return closed
+
+        # Opposite side: close some or all of the lot.
+        close_qty = min(qty, lot.quantity)
+        entry_comm = lot.commission * (close_qty / lot.quantity)
+        exit_comm = commission * (close_qty / qty)
+        direction = 1.0 if lot.side == OrderSide.BUY.value else -1.0
+        gross = (price - lot.avg_price) * close_qty * direction
+        total_comm = entry_comm + exit_comm
+        closed.append({
+            "symbol": sym,
+            "side": lot.side,
+            "quantity": close_qty,
+            "entry_price": lot.avg_price,
+            "exit_price": price,
+            "entry_time": lot.opened_at,
+            "exit_time": ts,
+            "commission": total_comm,
+            "slippage": 0.0,   # already inside the fill prices
+            "gross_pnl": gross,
+            "net_pnl": gross - total_comm,
+            "signal_id": lot.signal_id,
+            "exit_order_id": fill.get("order_id"),
+        })
+        lot.quantity -= close_qty
+        lot.commission -= entry_comm
+
+        remainder = qty - close_qty
+        if lot.quantity <= _EPS:
+            del self.lots[sym]
+            if remainder > _EPS:  # position flipped: the rest opens a new lot
+                self.lots[sym] = _Lot(side, remainder, price, ts,
+                                      commission - exit_comm, fill.get("signal_id"))
+        return closed
+
+
+class TradeRecorder:
+    """Saves engine activity to a ``TradingStore``. See module docstring."""
+
+    def __init__(self, store: TradingStore, *, broker_name: str, mode: str,
+                 book: str | None = None, run_id: str | None = None) -> None:
+        self.store = store
+        self.broker_name = broker_name
+        self.mode = mode
+        self.run_id = run_id or uuid.uuid4().hex
+        # Paper broker restarts from scratch each run, so its book is the run.
+        self.book = book or f"run:{self.run_id}"
+        self._lock = threading.Lock()
+        self.ledger = TradeLedger()
+        self._replay_ledger()
+
+    # ── Lifecycle ───────────────────────────────────────────
+
+    def start(self, symbols: list[str], initial_capital: float | None,
+              event_bus: EventBus | None = None) -> None:
+        self._safe(self.store.start_run, self.run_id, self.broker_name, self.mode,
+                   self.book, symbols, initial_capital)
+        if event_bus is not None:
+            event_bus.register(OrderEvent, self._on_order_event)
+
+    def stop(self, broker: AbstractBroker | None = None) -> None:
+        if broker is not None:
+            self.sync(broker)
+        self._safe(self.store.end_run, self.run_id)
+
+    def _replay_ledger(self) -> None:
+        """Rebuild open lots from this book's stored fills (survives restarts)."""
+        try:
+            for f in self.store.fills_for_book(self.book):
+                self.ledger.apply(f)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Could not replay stored fills for {self.book}: {exc}")
+
+    # ── Event handling ──────────────────────────────────────
+
+    def _on_order_event(self, event: AnyEvent) -> None:
+        if isinstance(event, OrderEvent) and event.order is not None:
+            self.record_order(event.order)
+
+    def record_order(self, order: Order) -> None:
+        """Save an order and any newly filled quantity as a fill (and maybe a trade)."""
+        self._safe(self._record_order, order)
+
+    def _record_order(self, order: Order) -> None:
+        now = datetime.now(UTC)
+        with self._lock, self.store.engine.begin() as conn:
+            prev = self.store.get_order(order.order_id, conn=conn)
+            prev_qty = float(prev["filled_qty"]) if prev else 0.0
+            prev_px = prev["filled_price"] if prev else None
+            prev_comm = float(prev["commission"]) if prev else 0.0
+
+            self.store.upsert_order(conn, {
+                "order_id": order.order_id,
+                "run_id": prev["run_id"] if prev else self.run_id,
+                "book": prev["book"] if prev else self.book,
+                "broker": self.broker_name,
+                "mode": self.mode,
+                "symbol": order.symbol,
+                "side": order.side.value,
+                "order_type": order.order_type.value,
+                "quantity": order.quantity,
+                "limit_price": order.limit_price,
+                "stop_price": order.stop_price,
+                "time_in_force": order.time_in_force,
+                "status": order.status.value,
+                "filled_qty": order.filled_qty or 0.0,
+                "filled_price": order.filled_price,
+                "commission": order.commission or 0.0,
+                "slippage": order.slippage or 0.0,
+                "signal_id": order.signal_id,
+                "notes": order.notes,
+                "submitted_at": utc(order.submitted_at),
+                "filled_at": utc(order.filled_at),
+                "created_at": prev["created_at"] if prev else now,
+                "updated_at": now,
+            })
+
+            new_qty = float(order.filled_qty or 0.0)
+            delta = new_qty - prev_qty
+            if delta <= _EPS or order.filled_price is None:
+                return
+
+            # filled_price is the average over all fills so far: back out the
+            # price of just the new quantity.
+            if prev_px is not None and prev_qty > _EPS:
+                price = (order.filled_price * new_qty - float(prev_px) * prev_qty) / delta
+            else:
+                price = float(order.filled_price)
+
+            fill = {
+                "fill_id": f"{order.order_id}:{new_qty:.8f}",
+                "order_id": order.order_id,
+                "run_id": self.run_id,
+                "book": self.book,
+                "broker": self.broker_name,
+                "symbol": order.symbol,
+                "side": order.side.value,
+                "quantity": delta,
+                "price": price,
+                "commission": max((order.commission or 0.0) - prev_comm, 0.0),
+                "timestamp": utc(order.filled_at) or now,
+            }
+            self.store.insert_fill(conn, fill)
+
+            for t in self.ledger.apply({**fill, "signal_id": order.signal_id}):
+                self.store.insert_trade(conn, {
+                    "trade_id": f"{fill['fill_id']}:close",
+                    "run_id": self.run_id,
+                    "book": self.book,
+                    "broker": self.broker_name,
+                    "mode": self.mode,
+                    "notes": order.notes,
+                    **t,
+                })
+                logger.info(f"Trade closed: {t['symbol']} {t['quantity']:g} "
+                            f"net P&L {t['net_pnl']:+.2f}")
+
+    # ── Periodic sync ───────────────────────────────────────
+
+    def sync(self, broker: AbstractBroker) -> None:
+        """Refresh unfinished orders, then save positions and a balance snapshot."""
+        try:
+            pending = self.store.open_orders(self.book)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Could not read open orders: {exc}")
+            pending = []
+        for row in pending:
+            try:
+                self.record_order(broker.get_order_status(row["order_id"]))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"Order {row['order_id']} status check failed: {exc}")
+
+        self._safe(self._snapshot, broker)
+
+    def _snapshot(self, broker: AbstractBroker) -> None:
+        acct = broker.get_account()
+        positions = broker.get_positions()
+        unrealised = sum(p.unrealised_pnl for p in positions)
+        self.store.replace_positions(self.book, self.broker_name, [
+            {
+                "symbol": p.symbol,
+                "side": p.side.value,
+                "quantity": p.quantity,
+                "avg_entry_price": p.avg_entry_price,
+                "last_price": p.last_price,
+                "market_value": p.market_value,
+                "unrealised_pnl": p.unrealised_pnl,
+                "opened_at": utc(p.opened_at),
+            }
+            for p in positions
+        ])
+        self.store.record_balance(
+            run_id=self.run_id, book=self.book, broker=self.broker_name,
+            account_id=acct.account_id, cash=acct.cash, equity=acct.equity,
+            buying_power=acct.buying_power, currency=acct.currency,
+            unrealised_pnl=unrealised, open_positions=len(positions),
+        )
+
+    # ── Helpers ─────────────────────────────────────────────
+
+    @staticmethod
+    def _safe(fn: Any, *args: Any) -> None:
+        try:
+            fn(*args)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Trade history write failed ({getattr(fn, '__name__', fn)}): {exc}")
