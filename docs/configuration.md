@@ -39,6 +39,8 @@ masked as `***` in every log line.
 | `TRADING_AI_DATABASE_URL` | `sqlite:///data/trading.db` | yes | SQLAlchemy URL. Postgres: postgresql+psycopg://user:pass@host/db. The password part is masked in logs. |
 | `POSTGRES_PASSWORD` |  | yes | Password for the compose postgres profile. |
 | `TRADING_FUNDING_BACKFILL_BOOK` |  |  | Only for the schema v6 upgrade: the book that existing deposits/withdrawals belong to when the database has several. |
+| `TRADING_AI_BACKUP_DIR` | `data/backups` |  | Where nightly backups go. |
+| `TRADING_AI_DRILL_SCRATCH_URL` |  | yes | Scratch Postgres for the monthly restore drill (trading-ai db drill). |
 | `TRADING_AI_V7_BACKUP_DONE` |  |  | Postgres only: set 1 after taking a backup, to allow the schema v7 exact-money upgrade. SQLite files are backed up automatically. |
 
 ## Broker and market data
@@ -61,6 +63,7 @@ masked as `***` in every log line.
 | `TRADING_API_FUNDING_TOKEN` |  | yes | Deposit/withdraw token. Empty = no money movement from the phone. |
 | `TRADING_API_HOST` | `127.0.0.1` |  | Bind address: loopback or a Tailscale 100.x IP. |
 | `TRADING_API_PORT` | `8765` |  | API port. |
+| `TRADING_METRICS_TOKEN` |  | yes | Bearer token for /metrics from off-box scrapers (loopback needs none). |
 | `TRADING_API_PUBLIC_URL` |  |  | HTTPS URL the phone pairs with (tailscale serve). |
 | `TRADING_API_PIN_SET` |  |  | Certificate pins for pairing (default ISRG X1+X2). |
 

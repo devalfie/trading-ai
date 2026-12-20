@@ -65,6 +65,9 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_FUNDING_BACKFILL_BOOK", "database", "",
        "Only for the schema v6 upgrade: the book that existing deposits/withdrawals belong "
        "to when the database has several."),
+    _V("TRADING_AI_BACKUP_DIR", "database", "data/backups", "Where nightly backups go."),
+    _V("TRADING_AI_DRILL_SCRATCH_URL", "database", "",
+       "Scratch Postgres for the monthly restore drill (trading-ai db drill).", secret=True),
     _V("TRADING_AI_V7_BACKUP_DONE", "database", "",
        "Postgres only: set 1 after taking a backup, to allow the schema v7 exact-money "
        "upgrade. SQLite files are backed up automatically."),
@@ -86,6 +89,8 @@ VARS: tuple[Var, ...] = (
        "Deposit/withdraw token. Empty = no money movement from the phone.", secret=True),
     _V("TRADING_API_HOST", "api", "127.0.0.1", "Bind address: loopback or a Tailscale 100.x IP."),
     _V("TRADING_API_PORT", "api", "8765", "API port."),
+    _V("TRADING_METRICS_TOKEN", "api", "",
+       "Bearer token for /metrics from off-box scrapers (loopback needs none).", secret=True),
     _V("TRADING_API_PUBLIC_URL", "api", "", "HTTPS URL the phone pairs with (tailscale serve)."),
     _V("TRADING_API_PIN_SET", "api", "", "Certificate pins for pairing (default ISRG X1+X2)."),
     # security
