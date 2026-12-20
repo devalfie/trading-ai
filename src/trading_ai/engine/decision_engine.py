@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pandas as pd
@@ -73,6 +73,9 @@ class EngineConfig:
     trading_enabled:    bool           = True         # execute approved orders when True
     allow_short:        bool           = True
     close_on_reversal:  bool           = True         # close long on short signal
+    # Add to an open position on another same-direction signal (pyramiding).
+    # Off: one entry per position; the next entry needs a flat or reversed book.
+    add_to_positions:   bool           = False
 
     # Signal gating
     min_bars_between_signals: int      = 3            # avoid whipsawing
@@ -177,7 +180,12 @@ class DecisionEngine:
         initial_capital:   float                        = 100_000.0,
         limits:            TradingLimits | None         = None,
         exits:             ExitManager | None           = None,
+        clock:             Callable[[], datetime] | None = None,
     ) -> None:
+        # Injectable clock: the simulator replays history through the same
+        # cooldown and daily-limit logic.
+        self._now: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
+        self._count_day: date | None = None
         self._broker    = broker
         self._generators = signal_generators
         self._bus       = event_bus or EventBus()
@@ -268,6 +276,12 @@ class DecisionEngine:
             decision.close_reason = "reversal signal"
             if close_position is not None:
                 close_position(symbol, "reversal signal")
+        elif (not self._config.add_to_positions and current_pos is not None and (
+            (signal.direction == SignalDirection.LONG and current_pos.side == OrderSide.BUY)
+            or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.SELL)
+        )):
+            decision.skipped = "already positioned"
+            return decision
 
         skip = self._eligibility_skip(symbol, signal)
         if skip is not None:
@@ -367,17 +381,30 @@ class DecisionEngine:
 
         try:
             submitted = self._broker.submit_order(order)
-            self._gate.record_submission()
+        except Exception as exc:
+            logger.error(f"Order submission failed: {exc}")
+            return signal
+
+        # The order is at the broker: record it before anything that could
+        # raise, so a filled position always has its stop and cooldown.
+        self._gate.record_submission()
+        self._last_signal[symbol] = self._now()
+        self._roll_day()
+        self._signal_count_today[symbol] = self._signal_count_today.get(symbol, 0) + 1
+        self._open_signals[symbol] = signal
+        try:
             self._exits.set_levels(symbol, order.side,
                                    submitted.filled_price or signal.entry_price,
                                    order.stop_loss, order.take_profit,
                                    broker_managed=submitted.broker_exits)
-            self._bus.publish(OrderEvent(order=submitted, action="created"))
-            self._last_signal[symbol]           = datetime.now(UTC)
-            self._signal_count_today[symbol]    = self._signal_count_today.get(symbol, 0) + 1
-            self._open_signals[symbol]          = signal
         except Exception as exc:
-            logger.error(f"Order submission failed: {exc}")
+            logger.error(f"Could not set protective exits for {symbol}: {exc}")
+            self._activity.record("error", f"Protective exits not set for {symbol}: {exc}",
+                                  level="critical", symbol=symbol)
+        try:
+            self._bus.publish(OrderEvent(order=submitted, action="created"))
+        except Exception as exc:
+            logger.error(f"Order event publish failed: {exc}")
 
         return signal
 
@@ -631,15 +658,23 @@ class DecisionEngine:
         # Check cooldown (bars since last signal)
         last = self._last_signal.get(symbol)
         if last is not None:
-            elapsed = (datetime.now(UTC) - last).total_seconds()
+            elapsed = (self._now() - last).total_seconds()
             min_seconds = (self._config.min_bars_between_signals
                            * self._config.primary_timeframe.seconds)
             if elapsed < min_seconds:
                 return False
 
         # Check daily signal limit
+        self._roll_day()
         today_count = self._signal_count_today.get(symbol, 0)
         return today_count < self._config.max_signals_per_day
+
+    def _roll_day(self) -> None:
+        """Reset the per-symbol daily entry counts when the (UTC) date changes."""
+        today = self._now().date()
+        if self._count_day != today:
+            self._count_day = today
+            self._signal_count_today.clear()
 
     # ── Event handlers ────────────────────────────────────────
 

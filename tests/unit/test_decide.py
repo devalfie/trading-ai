@@ -39,3 +39,26 @@ def test_decide_calls_hooks() -> None:
     seen: list[object] = []
     eng.decide("AAPL", BAR, on_signal=seen.append)
     assert len(seen) == 1
+
+
+def test_daily_entry_count_resets_on_a_new_day() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    now = [datetime(2026, 12, 18, 15, tzinfo=UTC)]
+    eng, _ = _engine()
+    eng._now = lambda: now[0]
+    eng._signal_count_today["AAPL"] = eng._config.max_signals_per_day
+    eng._roll_day()
+    eng._signal_count_today["AAPL"] = eng._config.max_signals_per_day
+    assert not eng._can_signal("AAPL")
+    now[0] += timedelta(days=1)
+    assert eng._can_signal("AAPL")
+
+
+def test_no_pyramiding_by_default() -> None:
+    eng, broker = _engine()
+    eng.on_bar("AAPL", BAR)
+    eng._last_signal["AAPL"] = None          # skip cooldown
+    d = eng.decide("AAPL", BAR)
+    assert d.skipped == "already positioned" and d.order is None
+    assert len(broker.get_positions()) == 1
