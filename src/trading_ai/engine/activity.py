@@ -126,7 +126,8 @@ class ActivityLog:
             price = f" @ {o.filled_price:,.2f}" if o.filled_price else ""
             self.record("order", f"{o.side.value.upper()} {o.quantity:g} {o.symbol}{price} "
                         f"— {o.status.value}", symbol=o.symbol, side=o.side.value,
-                        quantity=o.quantity, status=o.status.value, order_id=o.order_id)
+                        quantity=o.quantity, status=o.status.value, order_id=o.order_id,
+                        signal_id=o.signal_id)
         elif isinstance(event, RiskBreachEvent):
             self.record("breaker", event.message or event.breach_type, level="warning",
                         breach=event.breach_type)

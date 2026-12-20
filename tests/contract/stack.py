@@ -33,6 +33,7 @@ from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
 from trading_ai.funding import FundingLimits, FundingService, FundingStore, SimulatedProvider
 from trading_ai.risk.limits import TradingLimits
 from trading_ai.storage import TradeRecorder, TradingStore
+from trading_ai.storage.explanations import ExplanationStore
 
 REPO = Path(__file__).resolve().parents[2]
 MOBILE_DOC = REPO / "docs" / "mobile-api.md"
@@ -109,7 +110,8 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
             settings = ApiSettings(token=READ, control_token=CONTROL, funding_token=FUNDING)
             devices = DeviceRegistry(store.engine)
             app = create_app(engine, settings, history=HistorySource(store, book=BOOK),
-                             funding=funding, devices=devices)
+                             funding=funding, devices=devices,
+                             explanations=ExplanationStore(store.engine, book=BOOK))
             client = TestClient(app, client=("127.0.0.1", 50000))
             yield Stack(app, client, engine, broker, funding, bank.account_id, devices)
         finally:

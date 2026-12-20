@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
-import time
-
+import pytest
 from click.testing import CliRunner
 
 from trading_ai.main import cli
+from trading_ai.runtime.service import TradingService
+
+
+@pytest.fixture(autouse=True)
+def one_cycle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """run_forever → one cycle over every symbol (market hours ignored), then Ctrl+C."""
+    def run_once(self: TradingService) -> None:
+        report = self.run_cycle(self.symbols)
+        if self.on_cycle is not None:
+            self.on_cycle(report)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(TradingService, "run_forever", run_once)
 
 
 def test_run_one_cycle_with_paper_book_and_funding(tmp_path, monkeypatch) -> None:
@@ -14,16 +25,13 @@ def test_run_one_cycle_with_paper_book_and_funding(tmp_path, monkeypatch) -> Non
     monkeypatch.setenv("TRADING_AI_DATABASE_URL", f"sqlite:///{tmp_path / 't.db'}")
     monkeypatch.delenv("TRADING_API_TOKEN", raising=False)
 
-    def stop_after_first_cycle(_seconds: float) -> None:
-        raise KeyboardInterrupt
-    monkeypatch.setattr(time, "sleep", stop_after_first_cycle)
-
     result = CliRunner().invoke(cli, ["run", "--symbols", "AAPL,MSFT", "--paper-book", "main",
                                       "--timeframe", "1d"])
     out = result.output
     assert "Funding  : simulated" in out
     assert "no attribute" not in out and "Error" not in out, out
     assert "Stopped cleanly" in out and "Open positions are kept" in out
+    assert "Bar update" in out and "Equity:" in out
 
 
 def test_rotate_token_cli(tmp_path) -> None:
@@ -43,10 +51,6 @@ def test_run_with_alerts_configured(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(sub, "notifier_from_env", lambda: mem)
     monkeypatch.setenv("TRADING_AI_DATA_PROVIDER", "synthetic")
     monkeypatch.setenv("TRADING_AI_DATABASE_URL", f"sqlite:///{tmp_path / 't.db'}")
-
-    def stop(_s: float) -> None:
-        raise KeyboardInterrupt
-    monkeypatch.setattr(time, "sleep", stop)
     out = CliRunner().invoke(cli, ["run", "--symbols", "AAPL", "--paper-book", "x",
                                    "--timeframe", "1d"]).output
     assert "Alerts   : ntfy push notifications on" in out and "Stopped cleanly" in out

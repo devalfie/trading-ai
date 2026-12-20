@@ -172,6 +172,19 @@ with `TRADING_API_PIN_SET`) are the certificate pins the app must enforce for th
 Legacy env tokens keep working (the server logs a deprecation warning) until removed.
 `/status.controls_enabled` is true when any legacy token or paired device has `control`.
 
+## Trade explanations (v1.3)
+
+Contract details: `/mnt/project-files/api/explanations-contract.md` (fields, rules, example).
+
+* `explanation_id` (nullable string) is on every `/trades` item and on `/activity` items of
+  kind `order`. Show a "Why?" button only when it is non-null.
+* `GET /api/v1/trades/{trade_id}/explanation` (read): why the trade was opened and how it
+  ended (`exit` filled).
+* `GET /api/v1/orders/{explanation_id}/explanation` (read): why an order was placed
+  (`exit` is null).
+* `404 {"detail": "no explanation"}` for unknown ids or trades from before explanations were
+  saved: show "No explanation saved for this trade".
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

@@ -181,7 +181,12 @@ class DecisionEngine:
         limits:            TradingLimits | None         = None,
         exits:             ExitManager | None           = None,
         clock:             Callable[[], datetime] | None = None,
+        portfolio_overlay: Any = None,
     ) -> None:
+        # Portfolio-level limits (weights, sectors, correlation, vol target);
+        # None = off. See trading_ai.portfolio.overlay.
+        self._overlay = portfolio_overlay
+        self._explanations: Any = None
         # Injectable clock: the simulator replays history through the same
         # cooldown and daily-limit logic.
         self._now: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
@@ -300,8 +305,25 @@ class DecisionEngine:
         if not risk_result.approved:
             decision.skipped = f"risk: {risk_result.reason}"
             return decision
-        decision.order = risk_result.order
+        order = risk_result.order
+        if self._overlay is not None and order is not None:
+            from trading_ai.portfolio.risk_model import returns_from_bars
+            price = signal.entry_price or self._safe_price(symbol)
+            review = self._overlay.review(order, price, portfolio,
+                                          returns_from_bars(dict(self._bars)))
+            if review.blocked:
+                decision.skipped = f"portfolio: {review.reason}"
+                return decision
+            if review.modified:
+                logger.info(f"Portfolio limits: {symbol} {order.quantity:g} → "
+                            f"{review.quantity:g} ({review.reason})")
+            order.quantity = review.quantity
+        decision.order = order
         return decision
+
+    def attach_explanations(self, store: Any) -> None:
+        """Save a plain-English "why" for every order placed (ExplanationStore)."""
+        self._explanations = store
 
     def _eligibility_skip(self, symbol: str, signal: Signal) -> str | None:
         """Why the broker can't take this entry (None = fine or unknown)."""
@@ -378,6 +400,8 @@ class DecisionEngine:
         # Stable idempotency key: a retried or ambiguous submit can never
         # create a second order at the broker.
         order.client_id = order.client_id or new_client_id()
+        if self._explanations is not None:
+            self._explanations.save(signal, order, d.risk_result)   # never raises
 
         try:
             submitted = self._broker.submit_order(order)

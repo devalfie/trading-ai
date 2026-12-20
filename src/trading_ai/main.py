@@ -499,7 +499,6 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
       trading-ai run --symbols AAPL,MSFT,NVDA --paper --timeframe 1h
       trading-ai run --symbols BTC-USD --paper --timeframe 15m
     """
-    import time
 
     from trading_ai.brokers.alpaca import AlpacaBroker
     from trading_ai.brokers.paper import PaperBroker
@@ -626,9 +625,11 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         initial_capital=capital,
         limits=TradingLimits.from_env(),
         exits=ExitManager(ExitConfig.from_env()),
+        portfolio_overlay=_portfolio_overlay(),
     )
 
     lease = None
+    explanations = None
     if recorder is not None:
         # One engine per book: a second copy on the same account exits (75)
         # instead of double-trading. systemd: RestartPreventExitStatus=75.
@@ -644,6 +645,10 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         # Durable activity history (before alerts, so reloaded events aren't re-pushed).
         from trading_ai.storage.events import EventStore
         engine.activity.attach_store(EventStore(recorder.store.engine, recorder.book))
+        # A plain-English "why" for every order (phone "Why?" screen).
+        from trading_ai.storage.explanations import ExplanationStore
+        explanations = ExplanationStore(recorder.store.engine, book=recorder.book)
+        engine.attach_explanations(explanations)
 
         from trading_ai.engine.reconciliation import Reconciler
         reconciler = Reconciler(
@@ -725,7 +730,6 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             info("Funding  : auto-settling manual transfers from Alpaca cash activity")
         except Exception as exc:
             warn(f"Transfer auto-settle disabled: {exc}")
-    next_match_at = 0.0
 
     if with_dashboard:
         import threading
@@ -777,12 +781,53 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         from trading_ai.api.devices import warn_legacy_tokens
         warn_legacy_tokens(api_settings)
         start_api_thread(engine, api_settings, trade_source, history, funding_service, audit_log,
-                         devices=devices, notifier=notifier)
+                         devices=devices, notifier=notifier, explanations=explanations)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
             tip(f"Expose it to your phone over HTTPS with: "
                 f"[highlight]tailscale serve --bg {api_settings.port}[/highlight]")
+
+    # Market-aware scheduler: equities cycle in exchange hours (a little
+    # after each bar closes; daily bars 10 min before the close), crypto 24/7.
+    from trading_ai.runtime.service import CycleReport, ServiceConfig, TradingService
+
+    def _print_cycle(report: CycleReport) -> None:
+        section(f"Bar update  {report.started_at:%H:%M:%S} UTC")
+        for r in report.results:
+            sig = r.signal
+            if sig is not None:
+                up = sig.direction.value == "long"
+                c = "green" if up else "red"
+                console.print(
+                    f"  [{c}]{'↑' if up else '↓'}[/{c}] [accent]{r.symbol}[/accent]  "
+                    f"{sig.direction.value.upper():5s}  conf=[accent]{sig.confidence:.0%}[/accent]  "
+                    f"[muted]{sig.regime.value}[/muted]")
+            elif r.status == "no signal":
+                console.print(f"  [muted]→ {r.symbol}  no signal[/muted]")
+            else:
+                warn(f"{r.symbol}: {r.status}{f' ({r.detail})' if r.detail else ''}")
+        for sym in report.exits:
+            warn(f"{sym}: protective exit triggered, position closed")
+        if report.breaker:
+            warn(f"Circuit breaker tripped, trading paused: {report.breaker}")
+        acct = broker.get_account()
+        pnl = acct.equity - capital
+        pnl_c = "green" if pnl >= 0 else "red"
+        positions = broker.get_positions()
+        console.print(f"\n  Equity: [accent]${acct.equity:,.2f}[/accent]  "
+                      f"P&L: [{pnl_c}]{pnl:+,.2f}[/{pnl_c}]  Positions: {len(positions)}\n")
+        for pos in positions:
+            console.print(
+                f"    {pos.symbol:6s}  {pos.side.value.upper():4s}  qty={pos.quantity:.4f}  "
+                f"avg={pos.avg_entry_price:.2f}  last={pos.last_price or 0:.2f}  "
+                f"unrealised={pos.unrealised_pnl:+.2f}")
+
+    service = TradingService(
+        engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
+        recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
+        on_cycle=_print_cycle,
+    )
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
 
@@ -796,88 +841,32 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         _signal.signal(_signal.SIGTERM, _graceful)
 
     try:
-        while True:
-            engine.heartbeat(max_age_seconds=interval * 3 + 300)
-            section(f"Bar update  {datetime.utcnow().strftime('%H:%M:%S UTC')}")
-            for sym in symbol_list:
-                try:
-                    max_history_days = 60 if tf in (TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1) else 365
-                    end = datetime.utcnow()
-                    start = end - timedelta(days=max_history_days)
-                    df = provider.get_bars(sym, tf, start=start, end=end)
-                    if df.empty:
-                        warn(f"{sym}: no data")
-                        continue
-                    # Update price in broker when supported (paper broker only)
-                    if hasattr(broker, "set_price"):
-                        broker.set_price(sym, float(df["close"].iloc[-1]))
-                    signal = engine.on_bar(sym, df)
-                    if signal:
-                        dir_color = "green" if signal.direction.value == "long" else "red"
-                        console.print(
-                            f"  [{dir_color}]{'↑' if signal.direction.value == 'long' else '↓'}[/{dir_color}] "
-                            f"[accent]{sym}[/accent]  {signal.direction.value.upper():5s}  "
-                            f"conf=[accent]{signal.confidence:.0%}[/accent]  "
-                            f"[muted]{signal.regime.value}[/muted]"
-                        )
-                    else:
-                        console.print(f"  [muted]→ {sym}  no signal[/muted]")
-                except Exception as exc:
-                    warn(f"{sym}: {exc}")
-
-            for sym in engine.check_exits():
-                warn(f"{sym}: protective exit triggered, position closed")
-
-            if recorder is not None:
-                recorder.sync(broker)
-                if funding_service is not None:
-                    funding_service.refresh()
-                if matcher is not None and time.monotonic() >= next_match_at:
-                    matcher.run_once()   # never raises
-                    next_match_at = time.monotonic() + 600
-                engine.reconcile()
-            tripped = engine.check_risk()
-            if tripped:
-                warn(f"Circuit breaker tripped, trading paused: {tripped}")
-
-            acct = broker.get_account()
-            pnl  = acct.equity - capital
-            pnl_c = "green" if pnl >= 0 else "red"
-            positions = broker.get_positions()
-            console.print(f"\n  Equity: [accent]${acct.equity:,.2f}[/accent]  "
-                          f"P&L: [{pnl_c}]{pnl:+,.2f}[/{pnl_c}]  "
-                          f"Positions: {len(positions)}\n")
-            if positions:
-                console.print("  Holdings:")
-                for pos in positions:
-                    console.print(
-                        f"    {pos.symbol:6s}  {pos.side.value.upper():4s}  "
-                        f"qty={pos.quantity:.4f}  "
-                        f"avg={pos.avg_entry_price:.2f}  "
-                        f"last={pos.last_price or 0:.2f}  "
-                        f"unrealised={pos.unrealised_pnl:+.2f}"
-                    )
-
-            info(f"Next update in {interval}s …")
-            time.sleep(interval)
-
+        service.run_forever()
     except KeyboardInterrupt:
-        # Ctrl+C, or SIGTERM from systemd/Docker (mapped below). Stopping the
-        # service must never liquidate the book: positions stay open and keep
-        # their saved stop/target levels for the next start. Flatten
-        # explicitly with the kill switch, or opt in with --flatten-on-exit.
+        # Ctrl+C, or SIGTERM from systemd/Docker. Stopping the service must
+        # never liquidate the book: positions stay open and keep their saved
+        # stop/target levels for the next start. Flatten explicitly with the
+        # kill switch, or opt in with --flatten-on-exit.
         console.print()
         warn("Stopping engine …")
-        if flatten_on_exit:
-            engine.emergency_stop("flatten on exit")
-        else:
+        if not flatten_on_exit:
             info("Open positions are kept (use the kill switch to close everything).")
-        if recorder is not None:
-            recorder.stop(broker)
-        if lease is not None:
-            lease.release()
+        service.close(flatten=flatten_on_exit)
         broker.print_summary()
         success("Stopped cleanly.")
+
+
+def _portfolio_overlay() -> Any:
+    """Portfolio-level limits from TRADING_PORTFOLIO_* (None when disabled)."""
+    from trading_ai.portfolio.overlay import PortfolioRiskOverlay
+    try:
+        overlay = PortfolioRiskOverlay.from_env()
+    except Exception as exc:
+        warn(f"Portfolio limits disabled: {exc}")
+        return None
+    if overlay is not None:
+        info("Risk     : portfolio limits on (weights, sectors, correlation, volatility)")
+    return overlay
 
 
 def _load_champion_models(routers: dict[str, Any]) -> None:
@@ -1055,6 +1044,14 @@ from trading_ai.cli.pairing import pair as _pair_cmd  # noqa: E402
 
 cli.add_command(_pair_cmd)
 cli.add_command(_devices_cmd)
+
+from trading_ai.cli.reports import export as _export_cmd  # noqa: E402
+from trading_ai.cli.reports import gains as _gains_cmd  # noqa: E402
+from trading_ai.cli.reports import retention as _retention_group  # noqa: E402
+from trading_ai.cli.reports import statement as _statement_cmd  # noqa: E402
+
+for _cmd in (_statement_cmd, _gains_cmd, _export_cmd, _retention_group):
+    cli.add_command(_cmd)
 
 
 
