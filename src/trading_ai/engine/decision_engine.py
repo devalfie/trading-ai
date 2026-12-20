@@ -17,6 +17,7 @@ Thread-safe: designed to run in a background thread or async context.
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -174,6 +175,9 @@ class DecisionEngine:
         self._reconciler: Reconciler | None = None
         self._activity  = ActivityLog()
         self._exits     = exits or ExitManager(ExitConfig())
+        self._state_store: Any = None
+        self._heartbeat_at: float | None = None
+        self._heartbeat_max_age: float | None = None
         self._activity.attach(self._bus)
         self._lock      = threading.Lock()
         self._running   = False
@@ -359,6 +363,7 @@ class DecisionEngine:
         self._activity.record("kill", f"Kill switch: closing all positions ({reason})",
                               level="critical")
         self.emergency_stop(reason)
+        self._save_state()
 
     def emergency_stop(self, reason: str = "manual") -> None:
         """Halt all trading and close all positions."""
@@ -383,6 +388,7 @@ class DecisionEngine:
             self._paused       = True
             self._pause_reason = reason
         logger.warning(f"Engine PAUSED: {reason}")
+        self._save_state()
         self._activity.record("pause", f"Trading paused: {reason}", level="warning")
 
     def resume(self) -> None:
@@ -405,6 +411,7 @@ class DecisionEngine:
             self._pause_reason = None
             self._paused_at    = None
         logger.warning("Engine RESUMED")
+        self._save_state()
         self._activity.record("resume", "Trading resumed")
 
     @property
@@ -446,6 +453,44 @@ class DecisionEngine:
         kind = "deposit" if amount > 0 else "withdrawal"
         self._activity.record("funding", f"{kind.capitalize()} of {abs(amount):,.2f} settled"
                               + (f" ({note})" if note else ""), amount=amount)
+
+    # ── persisted control state + liveness ───────────────────
+
+    def attach_state_store(self, store: Any) -> None:
+        """
+        Persist pause/kill across restarts. If the last run ended paused or
+        killed, start paused (and halted) again: trading only resumes when
+        someone explicitly resumes it.
+        """
+        self._state_store = store
+        try:
+            saved = store.load()
+        except Exception as exc:
+            logger.error(f"Could not load saved engine state: {exc}")
+            saved = None
+        if saved and saved.get("halted"):
+            self._risk.emergency_stop(saved.get("reason") or "kill switch (before restart)")
+        if saved and (saved.get("paused") or saved.get("halted")):
+            self.pause(f"still paused from before restart: {saved.get('reason') or 'paused'}")
+
+    def _save_state(self) -> None:
+        if self._state_store is None:
+            return
+        try:
+            self._state_store.save(self._paused, self._risk.is_halted, self._pause_reason)
+        except Exception as exc:
+            logger.error(f"Could not save engine state: {exc}")
+
+    def heartbeat(self, max_age_seconds: float | None = None) -> None:
+        """Called by the run loop every cycle; /healthz fails if it goes stale."""
+        self._heartbeat_at = time.monotonic()
+        if max_age_seconds is not None:
+            self._heartbeat_max_age = max_age_seconds
+
+    def is_alive(self) -> bool:
+        if self._heartbeat_at is None or self._heartbeat_max_age is None:
+            return True  # no loop supervising (tests, API-only)
+        return time.monotonic() - self._heartbeat_at <= self._heartbeat_max_age
 
     def attach_reconciler(self, reconciler: Reconciler) -> None:
         self._reconciler = reconciler

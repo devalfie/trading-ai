@@ -293,8 +293,11 @@ def create_app(
     # ── health (no token; network allow-list still applies) ──
 
     @app.get("/healthz", include_in_schema=False)
-    def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    def healthz() -> JSONResponse:
+        # Fails when the trading loop stops ticking, so Docker/systemd restart it.
+        if not engine.is_alive():
+            return JSONResponse({"status": "engine loop stalled"}, status_code=503)
+        return JSONResponse({"status": "ok"})
 
     @app.get("/readyz", include_in_schema=False)
     def readyz() -> JSONResponse:
