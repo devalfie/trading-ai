@@ -38,7 +38,7 @@ from sqlalchemy import (
     Text,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # bump together with a step in storage/migrations.py
 
 metadata = MetaData()
 
@@ -91,6 +91,7 @@ orders = Table(
     Column("slippage", _Money, nullable=False, default=0.0),
     Column("signal_id", String(64)),
     Column("notes", Text, default=""),
+    Column("client_id", String(128), index=True),   # idempotency key sent to the broker (v2)
     _ts("submitted_at"),
     _ts("filled_at"),
     _ts("created_at", nullable=False),
