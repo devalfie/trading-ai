@@ -72,7 +72,14 @@ TRADING_AI_TRADE=true              # false = signals only, no orders
       the engine refuses to start unattended.
 - [ ] Hard limits reviewed (`TRADING_LIMIT_*`, see `docs/private-api.md`) and
       funding caps (`TRADING_FUNDING_*`, see `docs/funding.md`).
-- [ ] Optional phone alerts: `TRADING_NOTIFY_NTFY_*` (see `docs/security.md`).
+- [ ] Phone alerts (recommended): install the ntfy app, subscribe to a long
+      random topic (e.g. output of `trading-ai mobile-token`), set
+      `TRADING_NOTIFY_NTFY_TOPIC` to it. Fills, blocked orders, breaker trips,
+      kills, funding and reconciliation alerts then reach the phone. Self-hosted
+      ntfy: `TRADING_NOTIFY_NTFY_URL` and `TRADING_NOTIFY_NTFY_TOKEN`
+      (see `docs/security.md`).
+- [ ] Brute-force lockout and write rate limits are on by default; tune with
+      `TRADING_API_LOCKOUT_*` / `TRADING_API_WRITE_*` only if you need to.
 - [ ] systemd only: no `# comments` after values on the same line.
 - [ ] `.env` is **never** committed. The repo is public. `.gitignore` covers it.
 
@@ -218,4 +225,5 @@ are migrated on start; the pre-upgrade backup is your way back.
 | 5432 (Postgres, optional) | 127.0.0.1 | this machine only |
 
 The API also checks every caller's address (loopback or Tailscale only) before
-it looks at the token. Brute-force lockout and rate limits: `docs/security.md`.
+it looks at the token, locks out an address after repeated wrong tokens, and
+rate-limits write routes per token. Details: `docs/security.md`.
