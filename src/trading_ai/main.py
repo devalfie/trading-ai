@@ -205,10 +205,10 @@ def analyse(symbol: str, days: int, timeframe: str) -> None:
       trading-ai analyse BTC-USD --days 90 --timeframe 1h
       trading-ai analyse EURUSD=X
     """
+    from trading_ai.analysis.market_regime import detect_regime
     from trading_ai.core.models import TimeFrame
     from trading_ai.data import default_provider
     from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
-    from trading_ai.analysis.market_regime import detect_regime
 
     tf_map = {"1m": TimeFrame.M1, "5m": TimeFrame.M5, "15m": TimeFrame.M15,
               "1h": TimeFrame.H1, "4h": TimeFrame.H4, "1d": TimeFrame.D1}
@@ -291,7 +291,7 @@ def backtest(
       trading-ai backtest --symbol NVDA --start 2020-01-01 --train-ml --walk-forward
       trading-ai backtest --symbol BTC-USD --start 2021-01-01 --monte-carlo
     """
-    from trading_ai.backtesting.backtester import Backtester, BacktestConfig
+    from trading_ai.backtesting.backtester import BacktestConfig, Backtester
     from trading_ai.backtesting.reporter import BacktestReporter
     from trading_ai.core.models import TimeFrame
     from trading_ai.data import default_provider
@@ -327,8 +327,8 @@ def backtest(
     ensemble = None
     if train_ml:
         section("Training ML Ensemble")
-        from trading_ai.models.xgboost_model import XGBoostModel
         from trading_ai.models.ensemble import ModelEnsemble, WeightingStrategy
+        from trading_ai.models.xgboost_model import XGBoostModel
 
         train_size = int(len(df) * 0.7)
         xgb        = XGBoostModel(name="xgb", lookback=min(800, train_size - 50))
@@ -383,7 +383,7 @@ def backtest(
     console.print()
     section("Results")
     m = report.metrics
-    from trading_ai.cli.ui import metrics_table, ascii_equity_curve
+    from trading_ai.cli.ui import ascii_equity_curve, metrics_table
     console.print(metrics_table({
         "total_return":   m.total_return,
         "cagr":           m.cagr,
@@ -493,8 +493,8 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     """
     import time
 
-    from trading_ai.brokers.paper import PaperBroker
     from trading_ai.brokers.alpaca import AlpacaBroker
+    from trading_ai.brokers.paper import PaperBroker
     from trading_ai.core.events import EventBus
     from trading_ai.core.models import RiskParameters, TimeFrame
     from trading_ai.data import default_provider

@@ -22,11 +22,10 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from loguru import logger
-
 
 # ══════════════════════════════════════════════════════════════
 #  Data classes
@@ -121,8 +120,8 @@ class FinBERTSentiment:
                 return_all_scores=True,
             )
             logger.info(f"FinBERT loaded: {self._model_name}")
-        except ImportError:
-            raise ImportError("transformers library required for FinBERT")
+        except ImportError as exc:
+            raise ImportError("transformers library required for FinBERT") from exc
 
     def score(self, text: str) -> float:
         """Return sentiment score in [-1, +1] from FinBERT."""
@@ -155,8 +154,8 @@ class NewsAPIClient:
         """Return raw article dicts from NewsAPI."""
         try:
             import requests
-        except ImportError:
-            raise ImportError("requests library required for NewsAPI")
+        except ImportError as exc:
+            raise ImportError("requests library required for NewsAPI") from exc
 
         params = {
             "q":        query,
@@ -245,7 +244,7 @@ class NewsSentimentAnalyser:
         # Build search query
         company  = self._COMPANY_MAP.get(symbol, symbol.split("-")[0])
         query    = f'"{company}" OR "{symbol}"'
-        from_dt  = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
+        from_dt  = datetime.now(UTC) - timedelta(hours=lookback_hours)
 
         raw_articles = self._client.search(query, from_dt, page_size=page_size)
 
@@ -263,7 +262,7 @@ class NewsSentimentAnalyser:
                     art.get("publishedAt", "").replace("Z", "+00:00")
                 )
             except Exception:
-                pub = datetime.now(timezone.utc)
+                pub = datetime.now(UTC)
 
             articles.append(Article(
                 title=art.get("title", "")[:200],
@@ -327,7 +326,7 @@ class NewsSentimentAnalyser:
             bearish_count=bearish,
             neutral_count=neutral,
             articles=tuple(articles[:10]),  # store top 10
-            computed_at=datetime.now(timezone.utc),
+            computed_at=datetime.now(UTC),
         )
 
     def _neutral(self, symbol: str) -> SentimentResult:
@@ -341,7 +340,7 @@ class NewsSentimentAnalyser:
             bearish_count=0,
             neutral_count=0,
             articles=(),
-            computed_at=datetime.now(timezone.utc),
+            computed_at=datetime.now(UTC),
         )
 
 
@@ -353,7 +352,4 @@ def _np_available() -> bool:
         return False
 
 
-try:
-    import numpy as np
-except ImportError:
-    pass
+import numpy as np  # noqa: E402  (numpy is a hard dependency)

@@ -90,7 +90,7 @@ class TradeExplainer:
         lines.append(f"  Quantity    : {order.quantity:.4f}")
 
         if risk_result.adjustments:
-            lines.append(f"  ⚠ Adjustments:")
+            lines.append("  ⚠ Adjustments:")
             for k, v in risk_result.adjustments.items():
                 lines.append(f"    {k}: {v}")
 

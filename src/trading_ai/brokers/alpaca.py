@@ -22,20 +22,27 @@ Environment variables required:
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
 from loguru import logger
 from tenacity import retry, stop_after_attempt, wait_exponential
 
-from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo, MarketHours
+from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo
 from trading_ai.core.exceptions import (
-    AuthenticationError, BrokerConnectionError, OrderRejectedError,
+    AuthenticationError,
+    BrokerConnectionError,
+    OrderRejectedError,
 )
 from trading_ai.core.models import (
-    AssetClass, Fill, Order, OrderSide, OrderStatus, OrderType,
-    Position, TimeFrame,
+    AssetClass,
+    Order,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+    Position,
+    TimeFrame,
 )
 
 
@@ -217,7 +224,7 @@ class AlpacaBroker(AbstractBroker):
             raw = self._api.submit_order(**kwargs)
             order.order_id    = raw.id
             order.status      = OrderStatus.SUBMITTED
-            order.submitted_at = datetime.now(timezone.utc)
+            order.submitted_at = datetime.now(UTC)
             return order
         except OrderRejectedError:
             order.status = OrderStatus.REJECTED
@@ -283,7 +290,7 @@ class AlpacaBroker(AbstractBroker):
     ) -> pd.DataFrame:
         self._require_connection()
         tf_str = self._TF_MAP.get(timeframe, "1Day")
-        end = end or datetime.now(timezone.utc)
+        end = end or datetime.now(UTC)
 
         bars = self._api.get_bars(
             symbol,

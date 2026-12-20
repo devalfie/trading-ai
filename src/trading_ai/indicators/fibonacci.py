@@ -16,9 +16,7 @@ pivot_points  : Classic daily pivot points (floor trader's method)
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
-
 
 # Standard Fibonacci ratios
 FIB_RETRACEMENTS = [0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0]
@@ -107,10 +105,8 @@ def auto_levels(
     low_idx  = window["low"].idxmin()
 
     # Determine direction from which swing came first
-    if pd.Timestamp(high_idx) > pd.Timestamp(low_idx):
-        direction = "up"    # low before high → we're in uptrend, look for retracement down
-    else:
-        direction = "down"
+    # low before high → uptrend, look for a retracement down
+    direction = "up" if pd.Timestamp(high_idx) > pd.Timestamp(low_idx) else "down"
 
     return retracements(swing_high, swing_low, direction)
 

@@ -39,5 +39,5 @@ def default_provider(**kwargs: object) -> DataProvider:
            "synthetic": SyntheticProvider, "csv": CSVProvider}.get(name.lower())
     if cls is None:
         raise ValueError(f"Unknown TRADING_AI_DATA_PROVIDER={name!r}")
-    accepted = inspect.signature(cls.__init__).parameters
+    accepted = inspect.signature(cls).parameters
     return cls(**{k: v for k, v in kwargs.items() if k in accepted})  # type: ignore[arg-type]

@@ -232,11 +232,12 @@ class TradingEnvironment:
         symbol: str,
         start:  str = "2020-01-01",
         config: EnvConfig | None = None,
-    ) -> "TradingEnvironment":
+    ) -> TradingEnvironment:
         """Create environment by downloading data for a symbol."""
         from datetime import datetime
-        from trading_ai.data import default_provider
+
         from trading_ai.core.models import TimeFrame
+        from trading_ai.data import default_provider
 
         provider = default_provider()
         df = provider.get_bars(symbol, TimeFrame.D1, start=datetime.fromisoformat(start))

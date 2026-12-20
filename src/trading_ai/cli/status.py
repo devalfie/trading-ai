@@ -19,8 +19,15 @@ from rich.panel import Panel
 from rich.table import Table
 
 from trading_ai.cli.ui import (
-    PALETTE, console, error, info, rule, section, success, tip, warn,
+    PALETTE,
+    console,
+    info,
     print_banner,
+    rule,
+    section,
+    success,
+    tip,
+    warn,
 )
 
 
@@ -96,7 +103,6 @@ def run_status(env_path: Path) -> None:
     section("Configuration")
 
     env_file = Path(env_path)
-    cfg_items = []
 
     env_data: dict[str, str] = {}
     if env_file.exists():
@@ -134,8 +140,8 @@ def run_status(env_path: Path) -> None:
 
     with console.status("[accent]Testing Yahoo Finance …[/accent]"):
         try:
-            from trading_ai.data.providers.yfinance_provider import YFinanceProvider
             from trading_ai.core.models import TimeFrame
+            from trading_ai.data.providers.yfinance_provider import YFinanceProvider
             p   = YFinanceProvider(cache_ttl_seconds=0)
             df  = p.get_bars("AAPL", TimeFrame.D1,
                              start=datetime(2024, 1, 1), limit=5)

@@ -176,8 +176,8 @@ def compare_naive_vs_purged(
     report both — this is the diagnostic you want when first adopting
     purged CV, to see exactly how inflated the naive number was.
     """
-    from sklearn.model_selection import TimeSeriesSplit
     from sklearn.metrics import accuracy_score
+    from sklearn.model_selection import TimeSeriesSplit
 
     naive_scores = []
     tscv = TimeSeriesSplit(n_splits=n_splits)

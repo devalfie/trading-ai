@@ -15,8 +15,7 @@ All calculations are vectorised (no row loops) for speed.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -24,7 +23,6 @@ import pandas as pd
 from loguru import logger
 
 from trading_ai.core.models import PerformanceMetrics, Signal
-
 
 # ══════════════════════════════════════════════════════════════
 #  Performance Report container
@@ -138,8 +136,6 @@ class MetricsCalculator:
         volatility = float(returns.std() * np.sqrt(self.ppy))
 
         # ── Risk-adjusted ────────────────────────────────────
-        rfr_daily     = (1 + self.rfr) ** (1 / self.ppy) - 1
-        excess_returns = returns - rfr_daily
 
         sharpe  = self._sharpe(returns)
         sortino = self._sortino(returns)
@@ -354,9 +350,11 @@ class MetricsCalculator:
         max_win = max_loss = cur_win = cur_loss = 0
         for w in wins:
             if w:
-                cur_win  += 1; cur_loss = 0
+                cur_win  += 1
+                cur_loss = 0
                 max_win   = max(max_win, cur_win)
             else:
-                cur_loss += 1; cur_win  = 0
+                cur_loss += 1
+                cur_win  = 0
                 max_loss  = max(max_loss, cur_loss)
         return {"max_win_streak": max_win, "max_loss_streak": max_loss}

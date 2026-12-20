@@ -19,7 +19,7 @@ import base64
 import binascii
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
@@ -48,7 +48,7 @@ MAX_PAGE = 200
 # between page loads don't cause duplicates or gaps.
 
 def _sort_key(t: Trade) -> tuple[float, str]:
-    ts = t.exit_time if t.exit_time.tzinfo else t.exit_time.replace(tzinfo=timezone.utc)
+    ts = t.exit_time if t.exit_time.tzinfo else t.exit_time.replace(tzinfo=UTC)
     return (ts.timestamp(), t.trade_id)
 
 
@@ -144,7 +144,7 @@ def create_app(
             mode="paper" if engine.paper_mode else "live",
             symbols=engine.symbols,
             controls_enabled=settings.control_token is not None,
-            as_of=datetime.now(timezone.utc),
+            as_of=datetime.now(UTC),
         )
 
     # Plain `def` routes: broker calls block, FastAPI runs these in a threadpool.

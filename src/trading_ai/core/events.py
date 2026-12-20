@@ -18,14 +18,18 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from trading_ai.core.models import (
-    Bar, Fill, Order, PortfolioSnapshot, RiskParameters, Signal,
+    Bar,
+    Fill,
+    Order,
+    PortfolioSnapshot,
+    Signal,
 )
-
 
 # ══════════════════════════════════════════════════════════════
 #  Event base & concrete types
@@ -212,7 +216,7 @@ class AsyncEventBus:
                 handlers = self._handlers.get(type(event), [])
                 await asyncio.gather(*(h(event) for h in handlers), return_exceptions=True)
                 self._queue.task_done()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
 
     async def stop(self) -> None:

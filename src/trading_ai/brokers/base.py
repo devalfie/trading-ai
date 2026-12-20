@@ -19,15 +19,17 @@ from __future__ import annotations
 import abc
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 import pandas as pd
 
 from trading_ai.core.models import (
-    AssetClass, Fill, Order, OrderSide, OrderStatus, OrderType,
-    Position, TimeFrame,
+    AssetClass,
+    Order,
+    OrderSide,
+    OrderType,
+    Position,
+    TimeFrame,
 )
-
 
 # ══════════════════════════════════════════════════════════════
 #  Account & Market-Info helpers

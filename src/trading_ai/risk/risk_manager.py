@@ -30,21 +30,23 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import Callable
 
 import pandas as pd
 from loguru import logger
 
 from trading_ai.core.events import EventBus, RiskBreachEvent
-from trading_ai.core.exceptions import RiskLimitBreached
 from trading_ai.core.models import (
-    Order, OrderSide, OrderType, PortfolioSnapshot,
-    RiskParameters, Signal, SignalDirection,
+    Order,
+    OrderSide,
+    OrderType,
+    PortfolioSnapshot,
+    RiskParameters,
+    Signal,
+    SignalDirection,
 )
 from trading_ai.risk.position_sizer import PositionSizer
-
 
 # ══════════════════════════════════════════════════════════════
 #  Result types
@@ -276,7 +278,8 @@ class RiskManager:
             quantity  = round(quantity, 4),
             order_type = OrderType.MARKET,
             signal_id  = signal.signal_id,
-            notes      = f"confidence={signal.confidence:.0%} | {signal.regime.value}",
+            notes      = (f"confidence={signal.confidence:.0%} | {signal.regime.value}"
+                          f" | stop={stop_loss} | target={take_profit}"),
         )
 
         checks_run.append("all_checks_passed")
@@ -306,7 +309,7 @@ class RiskManager:
 
     def _refresh_daily_weekly(self, portfolio: PortfolioSnapshot) -> None:
         """Reset counters at start of new trading day / week."""
-        now  = datetime.now(timezone.utc)
+        now  = datetime.now(UTC)
         day  = now.strftime("%Y-%m-%d")
         week = now.strftime("%Y-W%W")
 

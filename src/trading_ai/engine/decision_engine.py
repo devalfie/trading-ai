@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
@@ -26,16 +26,23 @@ from loguru import logger
 
 from trading_ai.brokers.base import AbstractBroker
 from trading_ai.core.events import (
-    EventBus, FillEvent, MarketDataEvent, OrderEvent, SignalEvent,
+    EventBus,
+    FillEvent,
+    MarketDataEvent,
+    OrderEvent,
+    SignalEvent,
 )
 from trading_ai.core.models import (
-    Order, OrderSide, OrderStatus, PortfolioSnapshot, RiskParameters,
-    Signal, SignalDirection, TimeFrame,
+    OrderSide,
+    PortfolioSnapshot,
+    RiskParameters,
+    Signal,
+    SignalDirection,
+    TimeFrame,
 )
-from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+from trading_ai.engine.signal_generator import SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
-from trading_ai.risk.risk_manager import RiskCheckStatus, RiskManager
-
+from trading_ai.risk.risk_manager import RiskManager
 
 # ══════════════════════════════════════════════════════════════
 #  Engine configuration
@@ -99,7 +106,7 @@ class _PortfolioTracker:
             self._weekly_pnl_start = equity
 
         return PortfolioSnapshot(
-            timestamp       = datetime.now(timezone.utc),
+            timestamp       = datetime.now(UTC),
             cash            = getattr(account, "cash", 0.0),
             equity          = equity,
             positions       = tuple(positions),
@@ -204,10 +211,11 @@ class DecisionEngine:
 
         # ── Handle close signals ──────────────────────────────
         current_pos = self._broker.get_position(symbol)
-        if self._config.close_on_reversal and current_pos is not None:
-            if (signal.direction == SignalDirection.LONG  and current_pos.side == OrderSide.SELL
-            or  signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY):
-                self._close_position(symbol, reason="reversal signal")
+        if self._config.close_on_reversal and current_pos is not None and (
+            (signal.direction == SignalDirection.LONG and current_pos.side == OrderSide.SELL)
+            or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY)
+        ):
+            self._close_position(symbol, reason="reversal signal")
 
         # ── Validate asset eligibility before risk checks ───────────────
         if signal.direction in (SignalDirection.LONG, SignalDirection.SHORT):
@@ -259,7 +267,7 @@ class DecisionEngine:
         try:
             submitted = self._broker.submit_order(order)
             self._bus.publish(OrderEvent(order=submitted, action="created"))
-            self._last_signal[symbol]           = datetime.now(timezone.utc)
+            self._last_signal[symbol]           = datetime.now(UTC)
             self._signal_count_today[symbol]    = self._signal_count_today.get(symbol, 0) + 1
             self._open_signals[symbol]          = signal
         except Exception as exc:
@@ -294,7 +302,7 @@ class DecisionEngine:
         """
         with self._lock:
             if not self._paused:
-                self._paused_at = datetime.now(timezone.utc)
+                self._paused_at = datetime.now(UTC)
             self._paused       = True
             self._pause_reason = reason
         logger.warning(f"Engine PAUSED: {reason}")
@@ -358,7 +366,7 @@ class DecisionEngine:
         # Check cooldown (bars since last signal)
         last = self._last_signal.get(symbol)
         if last is not None:
-            elapsed = (datetime.now(timezone.utc) - last).total_seconds()
+            elapsed = (datetime.now(UTC) - last).total_seconds()
             min_seconds = (self._config.min_bars_between_signals
                            * self._config.primary_timeframe.seconds)
             if elapsed < min_seconds:
@@ -366,10 +374,7 @@ class DecisionEngine:
 
         # Check daily signal limit
         today_count = self._signal_count_today.get(symbol, 0)
-        if today_count >= self._config.max_signals_per_day:
-            return False
-
-        return True
+        return today_count < self._config.max_signals_per_day
 
     # ── Event handlers ────────────────────────────────────────
 

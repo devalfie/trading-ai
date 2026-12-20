@@ -20,7 +20,6 @@ import pandas as pd
 
 from trading_ai.core.exceptions import InsufficientDataError
 
-
 # ══════════════════════════════════════════════════════════════
 #  Helpers
 # ══════════════════════════════════════════════════════════════
@@ -296,10 +295,7 @@ def supertrend(df: pd.DataFrame, period: int = 10, multiplier: float = 3.0) -> p
     for i in range(1, n):
         ub[i] = ub_basic[i] if (ub_basic[i] < ub[i - 1] or c[i - 1] > ub[i - 1]) else ub[i - 1]
         lb[i] = lb_basic[i] if (lb_basic[i] > lb[i - 1] or c[i - 1] < lb[i - 1]) else lb[i - 1]
-        if on_upper:
-            on_upper = c[i] <= ub[i]
-        else:
-            on_upper = c[i] < lb[i]
+        on_upper = c[i] <= ub[i] if on_upper else c[i] < lb[i]
         dir_arr[i] = -1 if on_upper else 1
         st[i] = ub[i] if on_upper else lb[i]
 
