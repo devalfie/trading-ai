@@ -709,10 +709,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     def _graceful(signum: int, _frame: object) -> None:
         raise KeyboardInterrupt  # same clean path as Ctrl+C
 
-    try:
+    import contextlib
+    with contextlib.suppress(ValueError):  # not in the main thread (e.g. tests)
         _signal.signal(_signal.SIGTERM, _graceful)
-    except ValueError:  # not in the main thread (e.g. tests)
-        pass
 
     try:
         while True:
@@ -912,7 +911,10 @@ def mobile_token(control: bool, funding: bool) -> None:
       trading-ai mobile-token --funding  # separate token for deposits/withdrawals
     """
     from trading_ai.api.config import (
-        CONTROL_TOKEN_ENV_VAR, FUNDING_TOKEN_ENV_VAR, TOKEN_ENV_VAR, generate_token,
+        CONTROL_TOKEN_ENV_VAR,
+        FUNDING_TOKEN_ENV_VAR,
+        TOKEN_ENV_VAR,
+        generate_token,
     )
     if control and funding:
         error("Pick one of --control or --funding.")
