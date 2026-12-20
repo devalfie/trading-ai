@@ -3,6 +3,8 @@ trading_ai.api.app
 ==================
 FastAPI application for the phone app. Build it with create_app().
 
+Unauthenticated (still private-network only): GET /healthz, GET /readyz.
+
 Endpoints (all under /api/v1, all need `Authorization: Bearer <token>`):
 
   GET  /account          balance, equity and P&L
@@ -10,6 +12,10 @@ Endpoints (all under /api/v1, all need `Authorization: Bearer <token>`):
   GET  /trades           closed trades, newest first, cursor-paginated
   GET  /status           paused / halted state
   GET  /risk             hard limits, usage, circuit breaker, recent rejections
+  GET  /equity           equity curve (?range=1d|1w|1m|3m|1y|all)        [needs database]
+  GET  /pnl/daily        P&L per day (?days=30)                          [needs database]
+  GET  /performance      win rate, profit factor, Sharpe, drawdown, exposure
+  GET  /activity         engine activity feed, newest first (?after_id= for polling)
   POST /control/pause    stop placing new orders   (control token only)
   POST /control/resume   allow orders again; clears breaker and kill (control token only)
   POST /control/kill     pause + close every position (control token, confirm="KILL")
@@ -21,19 +27,27 @@ import base64
 import binascii
 import json
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from loguru import logger
 
+from trading_ai.analytics import performance as perf
 from trading_ai.api.config import ApiSettings
+from trading_ai.api.history import HistorySource
 from trading_ai.api.schemas import (
     AccountOut,
+    ActivityOut,
     BreakerOut,
+    DailyPnlOut,
+    EquityOut,
+    EquityPoint,
+    ExposureOut,
     KillIn,
     PauseIn,
+    PerformanceOut,
     PositionOut,
     RejectionOut,
     RiskOut,
@@ -79,6 +93,7 @@ def create_app(
     engine: DecisionEngine,
     settings: ApiSettings,
     trade_source: TradeSource | None = None,
+    history: HistorySource | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -142,7 +157,10 @@ def create_app(
                                 f"broker unavailable ({what})") from exc
 
     def _status() -> StatusOut:
+        recon = engine.reconciliation_state() or {}
         return StatusOut(
+            reconciliation_ok=recon.get("ok"),
+            reconciliation_issues=recon.get("issues", []),
             paused=engine.is_paused,
             pause_reason=engine.pause_reason,
             paused_at=engine.paused_at,
@@ -222,5 +240,84 @@ def create_app(
         logger.critical(f"API: KILL SWITCH via phone ({reason})")
         engine.kill(reason)
         return _status()
+
+    # ── health (no token; network allow-list still applies) ──
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/readyz", include_in_schema=False)
+    def readyz() -> JSONResponse:
+        try:
+            ok = bool(engine.broker.is_connected())
+        except Exception:
+            ok = False
+        return JSONResponse({"status": "ready" if ok else "broker unavailable"},
+                            status_code=200 if ok else 503)
+
+    # ── analytics ────────────────────────────────────────────
+
+    def _history() -> HistorySource:
+        if history is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND,
+                                "history is disabled (engine started with --no-db)")
+        return history
+
+    def _range(key: str) -> datetime | None:
+        try:
+            return perf.range_start(key)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+    def _db(fn, what: str):  # type: ignore[no-untyped-def]
+        try:
+            return fn()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error(f"API: database read failed ({what}): {exc}")
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                                f"database unavailable ({what})") from exc
+
+    @app.get("/api/v1/equity", dependencies=read, response_model=EquityOut)
+    def equity(range: str = "1m",  # noqa: A002 — public query name
+               points: Annotated[int, Query(ge=10, le=2000)] = 500) -> EquityOut:
+        h, since = _history(), _range(range)
+        rows = _db(lambda: h.balances(since), "equity")
+        curve = perf.equity_curve(rows, max_points=points)
+        return EquityOut(range=range, points=[EquityPoint(**p) for p in curve],
+                         as_of=datetime.now(UTC))
+
+    @app.get("/api/v1/pnl/daily", dependencies=read, response_model=list[DailyPnlOut])
+    def pnl_daily(days: Annotated[int, Query(ge=1, le=366)] = 30) -> list[DailyPnlOut]:
+        h = _history()
+        # one extra day so the first returned day has a previous close
+        since = datetime.now(UTC) - timedelta(days=days + 1)
+        rows = _db(lambda: h.balances(since), "balances")
+        trades = _db(lambda: h.trades(since), "trades")
+        flows = _db(lambda: h.flows(since), "flows")
+        out = perf.daily_pnl(rows, trades, flows)[-days:]
+        return [DailyPnlOut(**d) for d in out][::-1]
+
+    @app.get("/api/v1/performance", dependencies=read, response_model=PerformanceOut)
+    def performance(range: str = "all") -> PerformanceOut:  # noqa: A002
+        h, since = _history(), _range(range)
+        rows = _db(lambda: h.balances(since), "balances")
+        trades = _db(lambda: h.trades(since), "trades")
+        flows = _db(lambda: h.flows(since), "flows")
+        summary = perf.performance_summary(rows, trades, flows)
+        acct = _broker_call(engine.broker.get_account, "account")
+        pos = _broker_call(engine.broker.get_positions, "positions")
+        exposure = [ExposureOut(**e) for e in perf.exposure_by_symbol(pos, acct.equity)]
+        return PerformanceOut(range=range, exposure=exposure,
+                              as_of=datetime.now(UTC), **summary)
+
+    @app.get("/api/v1/activity", dependencies=read, response_model=list[ActivityOut])
+    def activity(limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
+                 after_id: int | None = None) -> list[ActivityOut]:
+        return [ActivityOut(id=a.id, at=a.at, kind=a.kind, level=a.level,
+                            message=a.message, symbol=a.symbol)
+                for a in engine.activity.recent(limit, after_id)]
 
     return app

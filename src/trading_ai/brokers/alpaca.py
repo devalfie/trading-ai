@@ -46,6 +46,19 @@ from trading_ai.core.models import (
 )
 
 
+def _as_dt(value: Any) -> datetime | None:
+    """Alpaca returns timestamps as datetime/pandas Timestamp or ISO strings."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
 def _import_alpaca() -> Any:
     """Lazy import with friendly error message."""
     try:
@@ -194,6 +207,11 @@ class AlpacaBroker(AbstractBroker):
             kwargs["limit_price"] = str(order.limit_price)
         if order.stop_price:
             kwargs["stop_price"] = str(order.stop_price)
+        # Idempotency key: Alpaca refuses a second order with the same
+        # client_order_id, and lets us look the order up by it if the
+        # response to our submit was lost.
+        if order.client_id:
+            kwargs["client_order_id"] = order.client_id
 
         try:
             # If this is a new short order, verify the asset supports shorting/margin.
@@ -230,11 +248,34 @@ class AlpacaBroker(AbstractBroker):
             order.status = OrderStatus.REJECTED
             raise
         except Exception as exc:
+            adopted = self._find_by_client_id(order)
+            if adopted is not None:
+                logger.warning(
+                    f"Alpaca submit for {order.symbol} errored ({type(exc).__name__}) but the "
+                    f"order exists (client id {order.client_id}); adopting it, not resubmitting."
+                )
+                return adopted
             order.status = OrderStatus.REJECTED
             logger.error(
                 f"Alpaca submit_order failed for {order.symbol} {order.side.value}: {type(exc).__name__}: {exc}"
             )
             raise OrderRejectedError(order.order_id, str(exc)) from exc
+
+    def _find_by_client_id(self, order: Order) -> Order | None:
+        """After an ambiguous submit error, check whether the order reached Alpaca."""
+        if not order.client_id:
+            return None
+        try:
+            raw = self._api.get_order_by_client_order_id(order.client_id)
+        except Exception:
+            return None
+        found = self._convert_order(raw)
+        order.order_id = found.order_id
+        order.status = found.status
+        order.filled_qty = found.filled_qty
+        order.filled_price = found.filled_price
+        order.submitted_at = found.submitted_at or datetime.now(UTC)
+        return order
 
     def cancel_order(self, order_id: str) -> bool:
         self._require_connection()
@@ -260,6 +301,8 @@ class AlpacaBroker(AbstractBroker):
     def _convert_order(self, raw: Any) -> Order:
         status_map = {
             "new": OrderStatus.SUBMITTED,
+            "accepted": OrderStatus.SUBMITTED,
+            "pending_new": OrderStatus.SUBMITTED,
             "partially_filled": OrderStatus.PARTIAL,
             "filled": OrderStatus.FILLED,
             "canceled": OrderStatus.CANCELLED,
@@ -275,6 +318,9 @@ class AlpacaBroker(AbstractBroker):
             order_id     = raw.id,
             filled_qty   = float(raw.filled_qty or 0),
             filled_price = float(raw.filled_avg_price or 0) or None,
+            client_id    = getattr(raw, "client_order_id", None),
+            submitted_at = _as_dt(getattr(raw, "submitted_at", None)),
+            filled_at    = _as_dt(getattr(raw, "filled_at", None)),
         )
 
     # ── Market Data ──────────────────────────────────────────

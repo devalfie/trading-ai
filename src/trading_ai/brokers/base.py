@@ -22,6 +22,7 @@ from datetime import datetime
 
 import pandas as pd
 
+from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
     AssetClass,
     Order,
@@ -207,6 +208,7 @@ class AbstractBroker(abc.ABC):
             quantity=position.quantity,
             order_type=OrderType.MARKET,
             notes=notes or "position close",
+            client_id=new_client_id(),
         )
         return self.submit_order(close_order)
 

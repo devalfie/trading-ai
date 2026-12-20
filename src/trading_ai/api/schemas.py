@@ -143,6 +143,9 @@ class StatusOut(_UtcModel):
     symbols: list[str]
     controls_enabled: bool
     as_of: datetime
+    # None = no reconciliation running (e.g. --no-db)
+    reconciliation_ok: bool | None = None
+    reconciliation_issues: list[str] = []
 
 
 class PauseIn(BaseModel):
@@ -182,3 +185,65 @@ class RiskOut(_UtcModel):
     circuit_breaker: BreakerOut
     recent_rejections: list[RejectionOut]
     as_of: datetime
+
+
+class EquityPoint(_UtcModel):
+    t: datetime
+    equity: float
+    cash: float
+
+
+class EquityOut(_UtcModel):
+    range: str
+    points: list[EquityPoint]
+    as_of: datetime
+
+
+class DailyPnlOut(BaseModel):
+    date: str
+    start_equity: float
+    end_equity: float
+    net_flows: float
+    pnl: float
+    pnl_pct: float
+    realised_pnl: float
+    trades: int
+
+
+class ExposureOut(BaseModel):
+    symbol: str
+    market_value: float
+    pct_of_equity: float
+
+
+class PerformanceOut(_UtcModel):
+    range: str
+    start_equity: float | None
+    end_equity: float | None
+    net_deposits: float
+    total_pnl: float
+    total_return: float
+    realised_pnl: float
+    trades: int
+    win_rate: float
+    avg_win: float
+    avg_loss: float
+    profit_factor: float | None
+    expectancy: float
+    best_trade: float | None
+    worst_trade: float | None
+    max_drawdown: float
+    sharpe: float | None
+    sortino: float | None
+    days: int
+    exposure: list[ExposureOut]
+    as_of: datetime
+
+
+class ActivityOut(_UtcModel):
+    id: int
+    at: datetime
+    kind: str
+    level: str
+    message: str
+    symbol: str | None
