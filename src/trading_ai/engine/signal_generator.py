@@ -453,6 +453,25 @@ class SignalGenerator:
 
         return signal
 
+    # ── Model hot-swap ───────────────────────────────────────
+
+    def set_ensemble(self, ensemble: Any | None) -> None:
+        """
+        Replace the ML ensemble at runtime (e.g. a newly promoted champion).
+        Takes effect on the next ``generate`` call; pass None to run without
+        ML. A single attribute assignment is atomic in CPython, so no lock
+        is needed for the engine's read-on-each-call pattern.
+        """
+        if ensemble is not None and not getattr(ensemble, "is_trained", False):
+            raise ValueError("Refusing to install an untrained ensemble")
+        self._ensemble = ensemble
+        logger.info(f"{self.symbol}: ML ensemble "
+                    f"{'replaced with ' + getattr(ensemble, 'name', '?') if ensemble else 'removed'}")
+
+    @property
+    def ensemble(self) -> Any | None:
+        return self._ensemble
+
     # ── Extra sources ────────────────────────────────────────
 
     def _tsmom_score(self, df: pd.DataFrame) -> float | None:

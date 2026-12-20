@@ -8,6 +8,7 @@ Market-data layer: providers, caching, cleaning and resampling.
 """
 
 from trading_ai.data.providers import (
+    AlpacaDataProvider,
     CSVProvider,
     DataProvider,
     SyntheticProvider,
@@ -20,6 +21,7 @@ from trading_ai.data.validation import OHLCV_COLUMNS, detect_outliers, normalize
 
 __all__ = [
     "DataProvider",
+    "AlpacaDataProvider",
     "YFinanceProvider",
     "SyntheticProvider",
     "CSVProvider",
