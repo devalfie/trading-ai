@@ -34,6 +34,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.devalfie.tradingai.explain.WhySheet
 import com.devalfie.tradingai.push.Alerts
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -152,8 +153,8 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                         ),
                     )
                     Tab.Positions -> positionItems(snapshot)
-                    Tab.History -> historyItems(snapshot, showDaily) { showDaily = it }
-                    Tab.Activity -> activityItems(state.activity)
+                    Tab.History -> historyItems(snapshot, showDaily, { showDaily = it }, onWhy = { viewModel.openWhy(tradeId = it.tradeId) })
+                    Tab.Activity -> activityItems(state.activity, onWhy = { viewModel.openWhy(orderId = it.explanationId) })
                     Tab.Money -> moneyItems(
                         snapshot, state.hasFunding,
                         onDeposit = { viewModel.startTransfer("deposit") },
@@ -212,6 +213,10 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                 }
             }
         } ?: LaunchedEffect(Unit) { dialog = null }
+    }
+
+    state.why?.let { why ->
+        WhySheet(why, state.snapshot?.account?.currency ?: "USD", onRetry = viewModel::retryWhy, onDismiss = viewModel::closeWhy)
     }
 
     state.transfer?.let { flow ->

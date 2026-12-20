@@ -106,6 +106,15 @@ class ApiClient(
 
     override suspend fun status(): StatusDto = get("status", StatusDto.serializer())
 
+    override suspend fun explanation(tradeId: String?, orderId: String?): com.devalfie.tradingai.explain.Explanation? {
+        val path = when {
+            tradeId != null -> "trades/${encode(tradeId)}/explanation"
+            orderId != null -> "orders/${encode(orderId)}/explanation"
+            else -> return null
+        }
+        return optional { get(path, com.devalfie.tradingai.explain.Explanation.serializer()) }
+    }
+
     private inner class Controls(private val token: String) : EngineControls {
         override suspend fun pause(reason: String) =
             post("control/pause", token, PauseBody.serializer(), PauseBody(reason), StatusDto.serializer())

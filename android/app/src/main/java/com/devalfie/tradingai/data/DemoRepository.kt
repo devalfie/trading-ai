@@ -32,7 +32,7 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
     init {
         val now = clock()
         log(now.minus(95, ChronoUnit.MINUTES), "signal", "info", "BUY signal AAPL (confidence 0.71)", "AAPL")
-        log(now.minus(94, ChronoUnit.MINUTES), "order", "info", "Filled BUY 50 AAPL @ 228.10", "AAPL")
+        activity.add(0, ActivityEntry(nextActivityId++, now.minus(94, ChronoUnit.MINUTES).toString(), "order", "info", "Filled BUY 50 AAPL @ 228.10", "AAPL", explanationId = "tai-demo-aapl"))
         log(now.minus(60, ChronoUnit.MINUTES), "blocked", "warning", "Blocked BUY 300 TSLA: order value 120,000.00 exceeds 25,000.00", "TSLA")
         log(now.minus(20, ChronoUnit.MINUTES), "order", "info", "Take-profit set for MSFT at 480.00", "MSFT")
         transfers += Transfer(
@@ -138,6 +138,11 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
 
     override suspend fun status(): StatusDto = status
 
+    override suspend fun explanation(tradeId: String?, orderId: String?): com.devalfie.tradingai.explain.Explanation? {
+        delay(250)
+        return com.devalfie.tradingai.explain.DemoExplanations.find(tradeId ?: orderId ?: return null)
+    }
+
     override suspend fun activity(afterId: Long?, limit: Int): List<ActivityEntry> =
         activity.filter { afterId == null || it.id > afterId }.take(limit)
 
@@ -182,8 +187,8 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
                 PositionDto("SPY", "sell", 25.0, 611.30, 607.90, 15_197.50, 85.00, 0.0056, 622.0, 590.0, "2026-12-18T19:45:00Z"),
             ),
             trades = listOf(
-                TradeDto("t-1004", "NVDA", "buy", 40.0, 141.20, 148.75, "2026-12-16T14:35:00Z", "2026-12-18T16:10:00Z", 298.40, 0.0528, "ensemble"),
-                TradeDto("t-1003", "TSLA", "sell", 15.0, 402.10, 409.80, "2026-12-12T15:00:00Z", "2026-12-13T18:22:00Z", -119.30, -0.0198, "ensemble"),
+                TradeDto("t-1004", "NVDA", "buy", 40.0, 141.20, 148.75, "2026-12-16T14:35:00Z", "2026-12-18T16:10:00Z", 298.40, 0.0528, "ensemble", "tai-demo-nvda"),
+                TradeDto("t-1003", "TSLA", "sell", 15.0, 402.10, 409.80, "2026-12-12T15:00:00Z", "2026-12-13T18:22:00Z", -119.30, -0.0198, "ensemble", "tai-demo-tsla"),
                 TradeDto("t-1002", "AMZN", "buy", 60.0, 214.00, 219.35, "2026-12-08T14:40:00Z", "2026-12-11T20:55:00Z", 316.20, 0.0246, "ensemble"),
             ),
             status = status,
