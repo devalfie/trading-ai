@@ -33,6 +33,7 @@ class MainActivity : FragmentActivity() {
                     state = state,
                     viewModel = viewModel,
                     onUnlockRequest = ::unlock,
+                    authenticate = ::confirmAction,
                 )
             }
         }
@@ -46,6 +47,22 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations && !authInProgress) viewModel.lock()
+    }
+
+    /** Biometric (or PIN) check before a sensitive action, without re-locking the app meanwhile. */
+    private fun confirmAction(title: String, subtitle: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        if (!BiometricGate.canAuthenticate(this)) {
+            onError("Set up a fingerprint, face unlock or screen lock on this phone first.")
+            return
+        }
+        authInProgress = true
+        BiometricGate.prompt(
+            this,
+            onSuccess = { authInProgress = false; onSuccess() },
+            onError = { authInProgress = false; onError(it) },
+            title = title,
+            subtitle = subtitle,
+        )
     }
 
     private fun unlock() {
