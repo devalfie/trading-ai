@@ -544,6 +544,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
     if with_dashboard:
         import threading
+
         from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
         from trading_ai.dashboard.app import run_dashboard
         dash_host = resolve_dashboard_host()

@@ -2,7 +2,6 @@
 
 import pytest
 
-from trading_ai.core import safety
 from trading_ai.core.safety import (
     LIVE_CONFIRM_ENV,
     LIVE_CONFIRM_ENV_VALUE,

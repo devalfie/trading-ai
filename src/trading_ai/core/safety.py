@@ -12,7 +12,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import sys
-from typing import Callable
+from collections.abc import Callable
 
 DEFAULT_DASHBOARD_HOST = "127.0.0.1"
 
