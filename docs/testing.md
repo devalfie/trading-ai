@@ -73,6 +73,12 @@ What the tests cover:
   or re-apply transfers, and restored stops still fire; a kill or pause survives
   restarts until someone resumes (durable engine state); `/healthz` returns 503
   when the loop stops ticking.
+* `test_lease_and_devices.py`: a second engine on the same book is refused
+  (`trading-ai run` exits 75); a crashed engine's lease frees after its TTL and
+  the next engine restores everything without duplicate fills; activity ids keep
+  increasing across restarts so the phone's `after_id` poll has no gaps; a phone
+  paired by QR code works, can't use controls with a read scope, and revoking it
+  takes effect on the next request and survives restarts.
 * `test_soak_smoke.py`: a 60-cycle soak run passes, so the script keeps working.
 
 ### Invariants
