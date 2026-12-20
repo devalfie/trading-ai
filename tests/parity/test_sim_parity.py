@@ -1,8 +1,8 @@
 """
 Backtest / paper / live parity (phase 2 WS2 acceptance check).
 
-The simulator replays the production DecisionEngine through the same cycle
-function as the live loop. On one synthetic tape it must send exactly the
+The simulator replays the production DecisionEngine through the live loop
+itself (TradingService.run_cycle). On one synthetic tape it must send exactly the
 orders the paper loop sends, and every entry must be the order decide() sized.
 """
 
@@ -17,12 +17,12 @@ from trading_ai.core.models import Order, TimeFrame
 from trading_ai.engine.decision_engine import Decision, DecisionEngine, EngineConfig
 from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 from trading_ai.sim import (
-    EngineClockShim,
     FixedSlippage,
     OrderRecord,
     SimClock,
     SimRunner,
-    run_cycle,
+    TapeProvider,
+    sim_service,
 )
 
 SYMBOL = "SYM"
@@ -40,18 +40,18 @@ def _costs() -> tuple[CommissionModel, FixedSlippage]:
     return CommissionModel(pct_fee=0.0005), FixedSlippage(bps=2.0)
 
 
-def _engine(broker, decisions: list[tuple[pd.Timestamp, Decision]] | None = None,
-            clock: SimClock | _BrokerClock | None = None) -> DecisionEngine:
+def _engine(broker, clock, decisions: list[tuple[pd.Timestamp, Decision]] | None = None,
+            ) -> DecisionEngine:
     gen = SignalGenerator(SYMBOL, config=GeneratorConfig(min_composite_score=0.05))
     engine = DecisionEngine(broker, {SYMBOL: gen},
                             config=EngineConfig(primary_timeframe=TimeFrame.D1),
-                            initial_capital=CAPITAL)
-    if decisions is not None and clock is not None:
+                            initial_capital=CAPITAL, clock=clock)
+    if decisions is not None:
         inner = engine.decide
 
         def spy(symbol, df, **kw):
             d = inner(symbol, df, **kw)
-            decisions.append((clock.now(), d))
+            decisions.append((clock(), d))
             return d
 
         engine.decide = spy  # type: ignore[method-assign]
@@ -68,7 +68,7 @@ def _sim(tape, **kw) -> list[OrderRecord]:
 
 
 def _paper_loop(tape) -> list[OrderRecord]:
-    """What `trading-ai run --broker paper` does each cycle, on the same tape."""
+    """`trading-ai run --broker paper`: TradingService over a PaperBroker, same tape."""
     commission, slippage = _costs()
     df = tape[SYMBOL]
     clock = SimClock(df.index[0])
@@ -84,14 +84,13 @@ def _paper_loop(tape) -> list[OrderRecord]:
             orders.append(OrderRecord.from_order(order, clock.now()))
 
     broker.submit_order = recording_submit  # type: ignore[method-assign]
-    engine = _engine(broker)
-    shim = EngineClockShim(engine, clock)
-    for i in range(WARMUP, len(df)):
-        clock.set(df.index[i])
-        window = df.iloc[: i + 1].iloc[-HISTORY:]   # provider.get_bars(start, end=now)
-        shim.before()
-        run_cycle(engine, broker, {SYMBOL: window})
-        shim.after()
+    engine = _engine(broker, clock.now)
+    service = sim_service(engine, TapeProvider(tape, max_bars=HISTORY), clock.now,
+                          TimeFrame.D1, history_days=800)
+    for ts in df.index[WARMUP:]:
+        clock.set(ts)
+        report = service.run_cycle([SYMBOL], now=clock.now())
+        assert all(r.status in ("signal", "no signal") for r in report.results)
     return orders
 
 
@@ -110,7 +109,7 @@ def test_sim_is_deterministic(tape):
 def test_every_entry_is_the_order_decide_sized(tape):
     decisions: list[tuple[pd.Timestamp, Decision]] = []
     commission, slippage = _costs()
-    runner = SimRunner(lambda b: _engine(b, decisions, _BrokerClock(b)),
+    runner = SimRunner(lambda b, c: _engine(b, c, decisions),
                        initial_capital=CAPITAL, commission=commission, slippage=slippage,
                        warmup_bars=WARMUP, max_history=HISTORY)
     result = runner.run(tape)
@@ -120,16 +119,6 @@ def test_every_entry_is_the_order_decide_sized(tape):
     assert entries
     for o in entries:
         assert (o.time, o.side, o.quantity) in sized
-
-
-class _BrokerClock:
-    """Reads the SimBroker's clock (the runner's sim time)."""
-
-    def __init__(self, broker) -> None:
-        self._broker = broker
-
-    def now(self):
-        return self._broker._clock()
 
 
 def test_next_open_fills_use_the_following_bar(tape):
