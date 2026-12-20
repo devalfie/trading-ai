@@ -188,6 +188,21 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
             demo = state.demo,
             pairedAs = state.pairedAs,
             alertsEnabled = state.alertsEnabled,
+            instantOn = viewModel.instantAlertsOn(),
+            // Push is keyed by paired device on the server, so only paired phones get the option.
+            onInstant = if (state.pairedAs != null) { on ->
+                if (!on) {
+                    viewModel.disableInstantAlerts()
+                } else {
+                    val activity = context as? android.app.Activity
+                    if (activity != null) {
+                        org.unifiedpush.android.connector.UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { ok ->
+                            if (ok) viewModel.enableInstantAlerts() else viewModel.showNotice("Install the ntfy app from F-Droid or Play, then try again.")
+                        }
+                    }
+                }
+            } else null,
+            onTestPush = viewModel::sendTestPush,
             onAlerts = { on ->
                 if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Alerts.permitted(context)) {
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)

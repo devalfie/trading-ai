@@ -43,6 +43,15 @@
                 android:resource="@xml/widget_info" />
         </receiver>
 
+        <!-- UnifiedPush: receives encrypted alerts via the ntfy app (no Firebase). Not exported. -->
+        <service
+            android:name=".push.UnifiedPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- Quick Settings tile: engine state; tapping opens the app, never acts. -->
         <service
             android:name=".widget.EngineTileService"

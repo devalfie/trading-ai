@@ -41,7 +41,10 @@ class BackgroundSync(context: Context, params: WorkerParameters) : CoroutineWork
         return try {
             if (prefs.enabled) {
                 val feed = api.activity(afterId = prefs.lastSeenId, limit = 50)
-                AlertRules.newAlerts(feed, prefs.lastSeenId, prefs.minLevel).forEach { Alerts.post(ctx, it) }
+                // With instant push working, the server already sent these: only move the marker on.
+                if (prefs.pushEndpoint == null) {
+                    AlertRules.newAlerts(feed, prefs.lastSeenId, prefs.minLevel).forEach { Alerts.post(ctx, it) }
+                }
                 (Insights.newestActivityId(feed) ?: prefs.lastSeenId ?: newestId(api))?.let { prefs.lastSeenId = it }
             }
             OfflineCache(ctx).save(api.snapshot("1d"))
@@ -83,6 +86,11 @@ class AlertPrefs(context: Context) {
     var minLevel: String
         get() = prefs.getString("min_level", "info") ?: "info"
         set(v) = prefs.edit().putString("min_level", v).apply()
+
+    /** Set while the server holds this phone's UnifiedPush endpoint (instant alerts on). */
+    var pushEndpoint: String?
+        get() = prefs.getString("push_endpoint", null)
+        set(v) = prefs.edit().apply { if (v == null) remove("push_endpoint") else putString("push_endpoint", v) }.apply()
 
     var lastSeenId: Long?
         get() = prefs.getLong("last_seen_id", -1).takeIf { it >= 0 }

@@ -221,6 +221,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(alertsEnabled = enabled, notice = if (enabled) "Alerts on: checked every 15 minutes" else "Alerts off") }
     }
 
+    /** Instant alerts: the UI has picked a UnifiedPush distributor; register with it. */
+    fun enableInstantAlerts() {
+        org.unifiedpush.android.connector.UnifiedPush.register(getApplication())
+        if (!alertPrefs.enabled) setAlerts(true)
+        _state.update { it.copy(notice = "Instant alerts: waiting for the ntfy app to connect…") }
+    }
+
+    fun disableInstantAlerts() {
+        org.unifiedpush.android.connector.UnifiedPush.unregister(getApplication())
+        alertPrefs.pushEndpoint = null
+        _state.update { it.copy(notice = "Instant alerts off; the 15-minute check continues") }
+    }
+
+    fun instantAlertsOn(): Boolean = alertPrefs.pushEndpoint != null
+
+    fun sendTestPush() {
+        val api = com.devalfie.tradingai.push.PushApi.client(getApplication()) ?: return
+        viewModelScope.launch {
+            val msg = runCatching { api.testPush() }.fold(
+                { if (it.delivered) "Test alert sent" else "The push server didn't accept it" },
+                { it.message ?: "Couldn't send a test alert" },
+            )
+            _state.update { it.copy(notice = msg) }
+        }
+    }
+
     private var whyRequest: Pair<String?, String?>? = null
 
     /** Opens the "Why?" sheet for a closed trade ([tradeId]) or an order ([orderId]). */
@@ -256,6 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun tabOpened() = _state.update { it.copy(requestedTab = null) }
 
     fun signOut() {
+        runCatching { org.unifiedpush.android.connector.UnifiedPush.unregister(getApplication()) }
         pollJob?.cancel()
         BackgroundSync.cancel(getApplication())
         alertPrefs.clear()
@@ -267,6 +294,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { UiState(locked = false) }
         viewModelScope.launch { WidgetUpdater.updateAll(getApplication()) }
     }
+
+    fun showNotice(text: String) = _state.update { it.copy(notice = text) }
 
     fun clearNotice() = _state.update { it.copy(notice = null) }
 

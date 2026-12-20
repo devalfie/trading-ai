@@ -74,6 +74,9 @@ fun SettingsDialog(
     pairedAs: String?,
     alertsEnabled: Boolean,
     onAlerts: (Boolean) -> Unit,
+    instantOn: Boolean = false,
+    onInstant: ((Boolean) -> Unit)? = null,
+    onTestPush: (() -> Unit)? = null,
     onDevices: () -> Unit,
     onRePair: () -> Unit,
     hasControls: Boolean,
@@ -113,6 +116,19 @@ fun SettingsDialog(
                         )
                     }
                     Switch(checked = alertsEnabled, onCheckedChange = onAlerts)
+                }
+                if (onInstant != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Instant alerts")
+                            Text(
+                                "Within seconds, via the ntfy app (no Google services). The server encrypts every alert to this phone.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(checked = instantOn, onCheckedChange = onInstant)
+                    }
+                    if (instantOn && onTestPush != null) TextButton(onClick = onTestPush) { Text("Send a test alert") }
                 }
                 OutlinedButton(onClick = onSignOut) { Text(if (demo) "Leave demo mode" else "Disconnect this phone") }
             }
