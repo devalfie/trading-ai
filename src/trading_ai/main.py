@@ -638,15 +638,17 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         from trading_ai.funding import (
             FundingLimits, FundingService, FundingStore, ManualProvider, SimulatedProvider,
         )
-        provider = SimulatedProvider(broker) if broker_name == "paper" else ManualProvider()
+        # NB: not `provider` — that name is the market-data provider used below.
+        funding_provider = (SimulatedProvider(broker) if broker_name == "paper"
+                            else ManualProvider())
         try:
             funding_service = FundingService(
-                FundingStore(recorder.store.engine), provider,
+                FundingStore(recorder.store.engine), funding_provider,
                 available_cash=lambda: broker.get_account().cash,
                 limits=FundingLimits.from_env(),
                 on_flow=lambda amount, t: engine.record_cash_flow(amount, t.transfer_id),
             )
-            info(f"Funding  : {provider.name} transfers")
+            info(f"Funding  : {funding_provider.name} transfers")
         except Exception as exc:
             warn(f"Funding disabled: {exc}")
 

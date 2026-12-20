@@ -10,7 +10,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
-    Boolean, Column, DateTime, Float, MetaData, String, Table, delete, insert, inspect, select,
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    MetaData,
+    String,
+    Table,
+    delete,
+    insert,
+    inspect,
+    select,
     text,
 )
 from sqlalchemy.engine import Engine
