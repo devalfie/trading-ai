@@ -79,6 +79,13 @@ class TradingStore:
     # ── Schema ──────────────────────────────────────────────
 
     def _ensure_schema_version(self) -> None:
+        with self.engine.connect() as conn:
+            current = conn.execute(
+                select(s.schema_info.c.value).where(s.schema_info.c.key == "schema_version")
+            ).scalar_one_or_none()
+        if current is not None and int(current) < s.SCHEMA_VERSION:
+            from trading_ai.storage.money import backup_before_v7
+            backup_before_v7(self.engine, int(current))   # outside the migration transaction
         with self.engine.begin() as conn:
             row = conn.execute(
                 select(s.schema_info.c.value).where(s.schema_info.c.key == "schema_version")

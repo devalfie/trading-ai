@@ -21,6 +21,7 @@ Two ways to run it; pick one:
 | Best for | Linux server with Docker | Linux without Docker, Raspberry Pi |
 | Restarts on crash/reboot | `restart: unless-stopped` | `Restart=always` |
 | Nightly backups | `backup` container | `trading-ai-backup.timer` |
+| Nightly strategy study | host cron, see below | `trading-ai-research.timer` |
 | Sandboxing | read-only root, no capabilities, non-root | `ProtectSystem=strict`, no capabilities, non-root |
 
 Docker Desktop on Mac or Windows works only with **host networking** switched
@@ -142,11 +143,33 @@ sudo chown -R trading:trading data logs models .env && sudo chmod 600 .env
 sudo -u trading .venv/bin/python deploy/check_env.py .env
 
 sudo cp deploy/trading-ai.service deploy/trading-ai-backup.service \
-        deploy/trading-ai-backup.timer /etc/systemd/system/
+        deploy/trading-ai-backup.timer deploy/trading-ai-research.service \
+        deploy/trading-ai-research.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now trading-ai.service trading-ai-backup.timer
+sudo systemctl enable --now trading-ai.service trading-ai-backup.timer \
+        trading-ai-research.timer
 systemctl status trading-ai
 journalctl -u trading-ai -f
+```
+
+### Nightly strategy study
+
+`trading-ai-research.timer` runs `python -m trading_ai.research.nightly` at
+03:30 UTC. It replays every strategy through the live engine on fresh daily
+bars, writes `data/research/nightly/<date>.json` and a `research_runs` row in
+the trading database, and sends one line to your phone through ntfy (when
+`TRADING_NOTIFY_NTFY_TOPIC` is set). It never trades and changes no settings.
+
+It needs real market data, so set `TRADING_AI_DATA_PROVIDER=alpaca` (with your
+Alpaca keys) or `yfinance` in `.env`. On the synthetic provider the summary is
+marked "not evidence". Run it once by hand with
+`sudo systemctl start trading-ai-research` and read the result with
+`journalctl -u trading-ai-research`.
+
+Docker Compose has no scheduler, so on Option A add a host cron entry instead:
+
+```
+30 3 * * *  cd /opt/trading-ai && docker compose run --rm --entrypoint python engine -m trading_ai.research.nightly
 ```
 
 Different paths or user? `sudo systemctl edit trading-ai` and override
