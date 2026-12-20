@@ -96,7 +96,7 @@ backtesting:
 
 # ── Dashboard ────────────────────────────────────────────────
 dashboard:
-  host: 0.0.0.0
+  host: 127.0.0.1
   port: 8050
   refresh_interval_ms: 5000
   debug: false

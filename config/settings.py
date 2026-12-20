@@ -76,7 +76,7 @@ class SentimentConfig(BaseSettings):
 
 class DashboardConfig(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="DASHBOARD_", extra="ignore")
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8050
     refresh_interval_ms: int = 2000
     debug: bool = False
