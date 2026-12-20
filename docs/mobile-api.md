@@ -185,6 +185,33 @@ Contract details: `/mnt/project-files/api/explanations-contract.md` (fields, rul
 * `404 {"detail": "no explanation"}` for unknown ids or trades from before explanations were
   saved: show "No explanation saved for this trade".
 
+## Real-time push (v1.3)
+
+Paired devices only (a legacy shared token gets `400`). Uses Web Push (RFC 8291) via a
+UnifiedPush distributor on the phone, no Firebase. Read scope.
+
+* `PUT /api/v1/devices/me/push` `{"endpoint": "https://…", "p256dh": "…", "auth": "…",
+  "min_level": "info|warning|critical"}` → `{device_id, min_level, vapid_public_key}`.
+  Replaces any earlier subscription for this device.
+* `DELETE /api/v1/devices/me/push` → stop pushes to this phone.
+* `POST /api/v1/devices/me/push/test` → `202 {"delivered": true|false}`.
+
+Revoking a device stops its pushes at once. Polling `/activity` stays the fallback.
+
+## Statements and exports (v1.3)
+
+Read scope; `404` when the server has no database. Files are for downloading or sharing,
+not parsing in the app.
+
+* `GET /api/v1/statements` → `[{month, label, first_day, last_day}]`, newest first.
+* `GET /api/v1/statements/{month}?format=csv|html` (`month` = `yyyy-mm`): the monthly
+  statement (opening/closing equity, deposits, P&L, fees, trades).
+* `GET /api/v1/exports/realised?tax_year=2026-27&rules=uk|fifo&format=csv|html`: realised
+  gains for a tax year (`uk`: HMRC share matching, `tax_year` like `2026-27`; `fifo`:
+  calendar year like `2026`; default: the current year). For information only, not tax advice.
+* `GET /api/v1/exports/{kind}`: raw table export as CSV (`orders`, `fills`, `trades`, …),
+  streamed. Unknown `kind` → `404`.
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

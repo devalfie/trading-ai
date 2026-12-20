@@ -147,6 +147,9 @@ def test_documented_example_fields_exist(schema: dict[str, Any], route: tuple[st
 
 # Redeems a one-time pairing code, so it takes no bearer token (rate limited instead).
 PUBLIC = {("POST", "/api/v1/pair")}
+# Paired devices only: legacy shared tokens get 400 (there is no device to push to).
+DEVICE_ONLY = {("PUT", "/api/v1/devices/me/push"), ("DELETE", "/api/v1/devices/me/push"),
+               ("POST", "/api/v1/devices/me/push/test")}
 
 
 def _power(method: str, path: str) -> str:
@@ -168,7 +171,15 @@ def _call(stack: Stack, method: str, path: str, token: str | None) -> int:
 
 
 def _phone_routes() -> list[tuple[str, str]]:
-    return sorted((documented_routes(DOC) | KNOWN_UNDOCUMENTED) - PUBLIC)
+    return sorted((documented_routes(DOC) | KNOWN_UNDOCUMENTED) - PUBLIC - DEVICE_ONLY)
+
+
+@pytest.mark.parametrize("route", sorted(DEVICE_ONLY), ids=lambda r: f"{r[0]} {r[1]}")
+def test_push_routes_are_for_paired_devices_only(stack: Stack, route: tuple[str, str]) -> None:
+    method, path = route
+    assert _call(stack, method, path, None) in (401, 422)   # 422: body checked first on PUT
+    for token in (READ, CONTROL, FUNDING):
+        assert _call(stack, method, path, token) in (400, 422), token[:1]
 
 
 def test_pair_needs_no_token_but_a_valid_code(stack: Stack) -> None:
