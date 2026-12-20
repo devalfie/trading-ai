@@ -29,6 +29,7 @@ implements the same `.split(X)` generator protocol.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from loguru import logger
@@ -156,12 +157,13 @@ def purged_cv_score(
         logger.debug(f"PurgedKFold fold {fold_i+1}/{n_splits}: "
                      f"train={len(train_idx)} val={len(val_idx)} score={score:.4f}")
 
-    return {
+    result: dict[str, Any] = {
         "mean_score": float(np.mean(scores)),
         "std_score":  float(np.std(scores)),
         "fold_scores": scores,
         "n_folds_run": len(scores),
     }
+    return result
 
 
 def compare_naive_vs_purged(
@@ -197,8 +199,9 @@ def compare_naive_vs_purged(
         f"optimism gap: {gap:+.4f}"
     )
 
-    return {
+    report: dict[str, Any] = {
         "naive":  {"mean_score": naive_mean, "fold_scores": naive_scores},
         "purged": purged,
         "optimism_gap": gap,
     }
+    return report

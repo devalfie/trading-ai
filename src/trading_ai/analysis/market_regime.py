@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -194,7 +195,7 @@ class StatisticalRegimeDetector(AbstractRegimeDetector):
     def __init__(self, n_components: int = 4, lookback: int = 252) -> None:
         self.n_components = n_components
         self.lookback     = lookback
-        self._model = None
+        self._model: Any = None
 
     def _extract_features(self, df: pd.DataFrame) -> np.ndarray:
         """Extract [return, vol, trend] features."""
@@ -209,12 +210,13 @@ class StatisticalRegimeDetector(AbstractRegimeDetector):
         """Fit GMM on historical data."""
         from sklearn.mixture import GaussianMixture  # type: ignore[import]
         X = self._extract_features(df)
-        self._model = GaussianMixture(
+        model = GaussianMixture(
             n_components=self.n_components,
             covariance_type="full",
             random_state=42,
         )
-        self._model.fit(X)
+        model.fit(X)
+        self._model = model
         logger.debug(f"StatisticalRegimeDetector fitted on {len(df)} bars")
 
     def detect(self, df: pd.DataFrame) -> RegimeResult:

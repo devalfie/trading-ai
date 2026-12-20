@@ -78,7 +78,7 @@ class AlpacaDataProvider(DataProvider):
                 from alpaca.data.historical import CryptoHistoricalDataClient
             except ImportError as exc:
                 raise ConfigurationError('alpaca-py not installed: pip install -e ".[alpaca]"') from exc
-            kwargs = ({"api_key": self._api_key, "secret_key": self._secret_key}
+            kwargs: dict[str, Any] = ({"api_key": self._api_key, "secret_key": self._secret_key}
                       if self._api_key and self._secret_key else {})
             self._crypto = CryptoHistoricalDataClient(**kwargs)
         return self._crypto

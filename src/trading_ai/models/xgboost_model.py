@@ -325,7 +325,7 @@ class XGBoostModel(AbstractMLModel):
                        else [f"feat_{i}" for i in range(len(importances))])
         return pd.Series(importances, index=names[:len(importances)]).sort_values(ascending=False)
 
-    def shap_values(self, df: pd.DataFrame) -> dict[str, list[float]] | None:
+    def shap_values(self, df: pd.DataFrame) -> dict[str, float] | None:
         """
         Compute SHAP values for the last bar.
 
@@ -340,7 +340,7 @@ class XGBoostModel(AbstractMLModel):
             # values shape: (n_classes, n_samples, n_features)
             last_vals  = values[self._model.predict(X[-1:])[0]][-1]
             names      = self.feature_engineer.feature_names or [f"f{i}" for i in range(len(last_vals))]
-            result     = dict(zip(names, [float(v) for v in last_vals]))
+            result: dict[str, float] = dict(zip(names, [float(v) for v in last_vals]))
             return dict(sorted(result.items(), key=lambda x: abs(x[1]), reverse=True))
         except ImportError:
             return None
