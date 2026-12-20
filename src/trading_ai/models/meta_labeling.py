@@ -177,9 +177,9 @@ class MetaLabeler:
             )
 
         feature_row = list(pred.raw_scores.values()) if pred.raw_scores else [pred.confidence]
-        feature_row = np.array([feature_row + [pred.confidence, float(pred.direction)]])
+        features = np.array([feature_row + [pred.confidence, float(pred.direction)]])
 
-        p_profitable = float(self._secondary.predict_proba(feature_row)[0][1])
+        p_profitable = float(self._secondary.predict_proba(features)[0][1])
         take_trade   = p_profitable >= self.min_probability
 
         # Size multiplier: scale smoothly from min_probability→1.0 maps to 0→1,
