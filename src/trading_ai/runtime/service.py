@@ -1,0 +1,345 @@
+"""
+trading_ai.runtime.service
+==========================
+``TradingService``: the engine as a long-running, schedule-driven service.
+
+It holds the body of the old ``trading-ai run`` loop, in the same order:
+
+    heartbeat → for each due symbol: fetch bars (with a deadline) → paper price
+    → ``engine.on_bar`` (= ``DecisionEngine.decide()`` + breaker, pre-trade gate
+    and submission) → protective exits → recorder sync → funding refresh →
+    transfer matcher (every ``match_every`` s) → reconcile → circuit breaker.
+
+``run_cycle()`` is one pass and is what tests, the soak script and simulations
+drive. ``run_forever()`` lets :class:`BarScheduler` decide when a pass is due,
+keeps the heartbeat fresh while it waits (markets can be shut for days, and
+``/healthz`` must not call that a hang), and does light housekeeping (history
+sync, funding, reconciliation) while every market is closed.
+
+Execution deliberately goes through ``engine.on_bar`` rather than acting on a
+``Decision`` here: the breaker, pre-trade gate and trading-enabled switch live
+there, so a caller can't skip them by accident (see ``DecisionEngine.decide``).
+
+Nothing in this module prints; ``on_cycle`` gets a :class:`CycleReport` for
+the CLI to show.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pandas as pd
+from loguru import logger
+
+from trading_ai.core.models import Signal, TimeFrame
+from trading_ai.runtime.calendar import MarketCalendar
+from trading_ai.runtime.scheduler import BarScheduler, ScheduleConfig
+
+_INTRADAY_HISTORY = (TimeFrame.M1, TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1)
+
+
+@dataclass(frozen=True)
+class ServiceConfig:
+    timeframe: TimeFrame = TimeFrame.H1
+    fetch_deadline: float | None = 30.0
+    """Seconds to wait for one symbol's bars before giving up on it this cycle
+    (None = wait forever, inline: used by deterministic tests)."""
+    history_days: int | None = None
+    """Bars requested per fetch (None: 60 days intraday, 365 days otherwise)."""
+    max_bar_age: timedelta | None = None
+    """Skip a symbol whose newest bar is older than this (None: 2 bars
+    intraday, 4 days for daily bars, which covers long weekends)."""
+    stale_guard: bool = True
+    heartbeat_max_age: float = 900.0
+    """``/healthz`` fails when no heartbeat for this long."""
+    max_sleep: float = 30.0
+    """Longest single wait, so the heartbeat stays fresh and stop() is quick."""
+    housekeeping_every: float = 300.0
+    """While no symbol is due: history sync, funding, reconcile this often."""
+    match_every: float = 600.0
+    """Transfer auto-settle (Alpaca cash activity) at most this often."""
+    max_consecutive_failures: int = 3
+    """run_forever re-raises after this many failed cycles in a row, so the
+    supervisor (systemd/Docker) restarts the process."""
+    schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
+
+    def bar_history(self) -> timedelta:
+        days = self.history_days or (60 if self.timeframe in _INTRADAY_HISTORY else 365)
+        return timedelta(days=days)
+
+    def stale_after(self) -> timedelta:
+        if self.max_bar_age is not None:
+            return self.max_bar_age
+        if self.timeframe.seconds >= TimeFrame.D1.seconds:
+            return timedelta(days=4)
+        return timedelta(seconds=2 * self.timeframe.seconds)
+
+
+@dataclass
+class SymbolResult:
+    symbol: str
+    status: str                  # signal | no signal | no data | stale | timeout | error
+    signal: Signal | None = None
+    detail: str | None = None
+
+
+@dataclass
+class CycleReport:
+    started_at: datetime
+    finished_at: datetime | None = None
+    results: list[SymbolResult] = field(default_factory=list)
+    exits: list[str] = field(default_factory=list)
+    breaker: str | None = None
+
+    @property
+    def signals(self) -> list[Signal]:
+        return [r.signal for r in self.results if r.signal is not None]
+
+    @property
+    def duration(self) -> float:
+        end = self.finished_at or self.started_at
+        return (end - self.started_at).total_seconds()
+
+
+class TradingService:
+    """
+    Parameters
+    ----------
+    engine    : a wired DecisionEngine
+    provider  : market data provider (``get_bars(symbol, tf, start=, end=)``)
+    symbols   : symbols to trade (default: ``engine.symbols``)
+    calendar  : market calendar (default: NYSE + 24/7 crypto)
+    recorder  : TradeRecorder or None
+    funding   : FundingService or None
+    matcher   : ActivityMatcher or None
+    lease     : EngineLease or None (released by :meth:`close`)
+    on_cycle  : called with each CycleReport (the CLI prints it)
+    clock / monotonic / sleep : injectable for tests
+    """
+
+    def __init__(
+        self,
+        engine: Any,
+        provider: Any,
+        *,
+        config: ServiceConfig | None = None,
+        symbols: Sequence[str] | None = None,
+        calendar: MarketCalendar | None = None,
+        scheduler: BarScheduler | None = None,
+        recorder: Any = None,
+        funding: Any = None,
+        matcher: Any = None,
+        lease: Any = None,
+        on_cycle: Callable[[CycleReport], None] | None = None,
+        clock: Callable[[], datetime] | None = None,
+        monotonic: Callable[[], float] | None = None,
+        sleep: Callable[[float], None] | None = None,
+    ) -> None:
+        self.engine = engine
+        self.provider = provider
+        self.config = config or ServiceConfig()
+        self.symbols = list(symbols if symbols is not None else engine.symbols)
+        self.calendar = calendar or (scheduler.calendar if scheduler else MarketCalendar())
+        self.scheduler = scheduler or BarScheduler(self.config.timeframe, self.calendar,
+                                                   self.config.schedule)
+        self.recorder = recorder
+        self.funding = funding
+        self.matcher = matcher
+        self.lease = lease
+        self.on_cycle = on_cycle
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._monotonic = monotonic or time.monotonic
+        self._stop = threading.Event()
+        self._sleep = sleep or self._stop.wait
+        self._next_match_at = 0.0
+        self._started = False
+        self.last_report: CycleReport | None = None
+
+    # ── lifecycle ────────────────────────────────────────────
+
+    def start(self) -> None:
+        """Plan the first slot per symbol (``run_forever`` calls this)."""
+        self.scheduler.start(self.symbols, self._now())
+        self._started = True
+        self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
+        for sym, at in sorted(self.scheduler.plan().items()):
+            logger.info(f"Schedule: {sym} next at {at:%a %Y-%m-%d %H:%M:%S} UTC")
+
+    def stop(self) -> None:
+        """Ask ``run_forever`` to return after the current step (thread-safe)."""
+        self._stop.set()
+
+    @property
+    def stopping(self) -> bool:
+        return self._stop.is_set()
+
+    def close(self, flatten: bool = False) -> None:
+        """
+        Shut down. Positions stay open (with their saved stop/target levels)
+        unless ``flatten``; then history is closed and the lease released.
+        """
+        if flatten:
+            self.engine.emergency_stop("flatten on exit")
+        if self.recorder is not None:
+            try:
+                self.recorder.stop(self.engine.broker)
+            except Exception as exc:
+                logger.error(f"Could not close trade history cleanly: {exc}")
+        if self.lease is not None:
+            self.lease.release()
+
+    def run_forever(self) -> None:
+        """Run scheduled cycles until :meth:`stop` (or KeyboardInterrupt)."""
+        if not self._started:
+            self.start()
+        failures = 0
+        last_housekeeping = self._monotonic()
+        while not self._stop.is_set():
+            now = self._now()
+            due = self.scheduler.due(now)
+            if due:
+                try:
+                    report = self.run_cycle(due, now=now)
+                    failures = 0
+                except Exception as exc:
+                    failures += 1
+                    logger.exception(f"Cycle failed ({failures} in a row): {exc}")
+                    self.engine.activity.record(
+                        "cycle_error", f"Engine cycle failed: {exc}", level="error")
+                    if failures >= self.config.max_consecutive_failures:
+                        raise
+                else:
+                    if self.on_cycle is not None:
+                        self.on_cycle(report)
+                last_housekeeping = self._monotonic()
+            elif self._monotonic() - last_housekeeping >= self.config.housekeeping_every:
+                self.housekeeping()
+                last_housekeeping = self._monotonic()
+            self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
+            if self._stop.is_set():
+                break
+            self._sleep(self._wait_seconds(self._now()))
+
+    def _wait_seconds(self, now: datetime) -> float:
+        wake = self.scheduler.next_wakeup()
+        wait = self.config.max_sleep if wake is None else (wake - now).total_seconds()
+        return max(0.0, min(wait, self.config.max_sleep))
+
+    # ── one pass ─────────────────────────────────────────────
+
+    def run_cycle(self, symbols: Sequence[str] | None = None,
+                  now: datetime | None = None) -> CycleReport:
+        """
+        One pass of the old loop body. ``symbols`` defaults to every symbol
+        whose market is open at ``now``.
+        """
+        now = now or self._now()
+        self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
+        if symbols is None:
+            symbols = [s for s in self.symbols if self.calendar.is_open(s, now)]
+        report = CycleReport(started_at=now)
+        for sym in symbols:
+            report.results.append(self._process_symbol(sym, now))
+
+        report.exits = list(self.engine.check_exits())
+        self._sync()
+        report.breaker = self.engine.check_risk()
+        if report.breaker:
+            logger.warning(f"Circuit breaker tripped, trading paused: {report.breaker}")
+        report.finished_at = self._now()
+        self.last_report = report
+        return report
+
+    def housekeeping(self) -> None:
+        """Book-keeping that is useful even while every market is shut."""
+        try:
+            self._sync()
+        except Exception as exc:
+            logger.warning(f"Housekeeping failed: {exc}")
+
+    def _sync(self) -> None:
+        if self.recorder is None:
+            return
+        broker = self.engine.broker
+        self.recorder.sync(broker)
+        if self.funding is not None:
+            self.funding.refresh()
+        if self.matcher is not None and self._monotonic() >= self._next_match_at:
+            self.matcher.run_once()   # never raises
+            self._next_match_at = self._monotonic() + self.config.match_every
+        self.engine.reconcile()
+
+    def _process_symbol(self, sym: str, now: datetime) -> SymbolResult:
+        try:
+            df, problem = self._fetch(sym, now)
+            if problem is not None:
+                return problem
+            assert df is not None
+            broker = self.engine.broker
+            if hasattr(broker, "set_price"):   # paper broker marks to the latest close
+                broker.set_price(sym, float(df["close"].iloc[-1]))
+            signal = self.engine.on_bar(sym, df)
+            return SymbolResult(sym, "signal" if signal else "no signal", signal)
+        except Exception as exc:
+            logger.warning(f"{sym}: {exc}")
+            return SymbolResult(sym, "error", detail=str(exc))
+
+    def _fetch(self, sym: str, now: datetime) -> tuple[pd.DataFrame | None, SymbolResult | None]:
+        end = now.astimezone(UTC).replace(tzinfo=None)   # providers take naive UTC
+        start = end - self.config.bar_history()
+        tf = self.config.timeframe
+
+        def get() -> pd.DataFrame:
+            return self.provider.get_bars(sym, tf, start=start, end=end)
+
+        deadline = self.config.fetch_deadline
+        if deadline is None:
+            df = get()
+        else:
+            box: dict[str, Any] = {}
+
+            def work() -> None:
+                try:
+                    box["df"] = get()
+                except BaseException as exc:   # surfaced below, in the cycle thread
+                    box["err"] = exc
+
+            worker = threading.Thread(target=work, name=f"bars-{sym}", daemon=True)
+            worker.start()
+            worker.join(deadline)
+            if worker.is_alive():
+                msg = f"{sym}: no market data within {deadline:g}s; skipped this cycle"
+                logger.warning(msg)
+                self.engine.activity.record("data_timeout", msg, level="warning", symbol=sym)
+                return None, SymbolResult(sym, "timeout", detail=msg)
+            if "err" in box:
+                raise box["err"]
+            df = box["df"]
+
+        if df is None or df.empty:
+            logger.warning(f"{sym}: no data")
+            return None, SymbolResult(sym, "no data")
+        stale = self._stale(df, now)
+        if stale is not None:
+            msg = f"{sym}: newest bar is {stale} old; skipped (stale data)"
+            logger.warning(msg)
+            self.engine.activity.record("stale_data", msg, level="warning", symbol=sym)
+            return None, SymbolResult(sym, "stale", detail=msg)
+        return df, None
+
+    def _stale(self, df: pd.DataFrame, now: datetime) -> timedelta | None:
+        if not self.config.stale_guard or not isinstance(df.index, pd.DatetimeIndex):
+            return None
+        last = df.index[-1]
+        last = last.tz_localize(UTC) if last.tzinfo is None else last.tz_convert(UTC)
+        age = now - last.to_pydatetime()
+        return age if age > self.config.stale_after() else None
+
+    def _now(self) -> datetime:
+        now = self._clock()
+        return now if now.tzinfo else now.replace(tzinfo=UTC)
