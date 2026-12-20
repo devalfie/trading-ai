@@ -15,7 +15,9 @@ the app ignores unknown keys.
 | `GET /api/v1/trades?limit=50&cursor=…` | read | Closed trades, newest first |
 | `GET /api/v1/status` | read | Whether the engine is paused or risk-halted |
 | `POST /api/v1/control/pause` | control | Stop placing **new** orders. Open positions are left alone. |
-| `POST /api/v1/control/resume` | control | Allow orders again |
+| `GET /api/v1/risk` | read | Hard limits, orders used this minute/day, gross exposure, circuit breaker state, last 50 blocked orders |
+| `POST /api/v1/control/resume` | control | Allow orders again. Also clears a circuit-breaker trip or a kill, and re-bases the loss limits at current equity |
+| `POST /api/v1/control/kill` | control | Kill switch: pause, block new trades and close **every** position. Body must be `{"confirm": "KILL"}` |
 
 There is no endpoint that places orders, changes settings, or moves money
 (no deposits or withdrawals). A test fails if one is ever added by accident.
@@ -69,3 +71,26 @@ encrypts it), and the app expects HTTPS, so `tailscale serve` is preferred.
 - **No rate limit on wrong tokens.** That is acceptable behind Tailscale, and
   a token is 43 random characters, but worth adding if the API is ever exposed
   more widely.
+
+## Hard limits and circuit breaker
+
+Every order passes a final pre-trade gate (`src/trading_ai/risk/limits.py`)
+after the strategy's own risk checks and before the broker. Orders that only
+shrink a position are always allowed, so the system can always get out.
+Set limits in `.env` (defaults shown):
+
+| Variable | Default | Blocks an order when |
+|---|---|---|
+| `TRADING_LIMIT_MAX_ORDER_VALUE` | 25000 | the order's value is larger |
+| `TRADING_LIMIT_MAX_POSITION_VALUE` | 50000 | the symbol's position would be larger |
+| `TRADING_LIMIT_MAX_GROSS_EXPOSURE` | 1.0 | all positions together would exceed this multiple of equity |
+| `TRADING_LIMIT_MAX_ORDERS_PER_MINUTE` | 10 | that many orders already went out in 60 s |
+| `TRADING_LIMIT_MAX_ORDERS_PER_DAY` | 200 | that many orders already went out today (UTC) |
+| `TRADING_LIMIT_PRICE_BAND_PCT` | 0.05 | a limit/stop price is this far from the last price |
+| `TRADING_LIMIT_ALLOWED_SYMBOLS` | (any) | the symbol isn't in this comma-separated list |
+
+The circuit breaker checks equity every cycle and **pauses the engine** when
+equity falls `TRADING_LIMIT_DAILY_LOSS_LIMIT_PCT` (default 0.03) below the
+day's starting equity, or `TRADING_LIMIT_MAX_DRAWDOWN_PCT` (default 0.10)
+below its peak. It stays paused until you resume, which accepts the losses
+so far and protects against further losses from that point.

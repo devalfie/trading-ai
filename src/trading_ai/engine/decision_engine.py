@@ -34,6 +34,7 @@ from trading_ai.core.models import (
 )
 from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
+from trading_ai.risk.limits import CircuitBreaker, PreTradeGate, TradingLimits
 from trading_ai.risk.risk_manager import RiskCheckStatus, RiskManager
 
 
@@ -138,6 +139,7 @@ class DecisionEngine:
         event_bus:         EventBus | None              = None,
         config:            EngineConfig | None          = None,
         initial_capital:   float                        = 100_000.0,
+        limits:            TradingLimits | None         = None,
     ) -> None:
         self._broker    = broker
         self._generators = signal_generators
@@ -146,6 +148,9 @@ class DecisionEngine:
         self._risk      = RiskManager(params=risk_params, event_bus=self._bus)
         self._explainer = TradeExplainer()
         self._portfolio = _PortfolioTracker(initial_capital)
+        self._limits    = limits or TradingLimits()
+        self._gate      = PreTradeGate(self._limits)
+        self._breaker   = CircuitBreaker(self._limits)
         self._lock      = threading.Lock()
         self._running   = False
         self._paused    = False
@@ -256,8 +261,18 @@ class DecisionEngine:
             logger.info("Trading disabled — signal generated but order submission skipped.")
             return signal
 
+        # ── Account circuit breaker + hard per-order limits ───
+        if self._check_breaker(portfolio):
+            return signal
+        decision = self._gate.check(order, signal.entry_price or self._safe_price(symbol), portfolio)
+        if not decision.allowed:
+            logger.warning(f"Pre-trade gate blocked {order.side.value} {order.quantity} "
+                           f"{symbol}: {decision.reason}")
+            return signal
+
         try:
             submitted = self._broker.submit_order(order)
+            self._gate.record_submission()
             self._bus.publish(OrderEvent(order=submitted, action="created"))
             self._last_signal[symbol]           = datetime.now(timezone.utc)
             self._signal_count_today[symbol]    = self._signal_count_today.get(symbol, 0) + 1
@@ -274,6 +289,16 @@ class DecisionEngine:
         df = self._bars.get(bar.symbol)
         if df is not None:
             self.on_bar(bar.symbol, df)
+
+    def check_risk(self) -> str | None:
+        """Run the account circuit breaker. Call once per cycle, even with no signals."""
+        snap = self._portfolio.snapshot(self._broker)
+        return self._breaker_reason if self._check_breaker(snap) else None
+
+    def kill(self, reason: str = "kill switch") -> None:
+        """Kill switch: pause, block new trades and flatten every position."""
+        self.pause(f"KILL: {reason}")
+        self.emergency_stop(reason)
 
     def emergency_stop(self, reason: str = "manual") -> None:
         """Halt all trading and close all positions."""
@@ -300,7 +325,18 @@ class DecisionEngine:
         logger.warning(f"Engine PAUSED: {reason}")
 
     def resume(self) -> None:
-        """Allow order placement again after pause()."""
+        """
+        Allow order placement again after pause(), a circuit-breaker trip or
+        a kill. Re-bases the breaker at current equity: losses so far are
+        accepted and the limits protect against further losses from here.
+        """
+        equity = None
+        try:
+            equity = self._broker.get_account().equity
+        except Exception as exc:
+            logger.warning(f"Resume: could not read equity to re-base breaker: {exc}")
+        self._breaker.reset(equity)
+        self._risk.clear_emergency_stop()
         with self._lock:
             self._paused       = False
             self._pause_reason = None
@@ -335,6 +371,18 @@ class DecisionEngine:
     def risk_halted(self) -> bool:
         return self._risk.is_halted
 
+    @property
+    def limits(self) -> TradingLimits:
+        return self._limits
+
+    @property
+    def gate(self) -> PreTradeGate:
+        return self._gate
+
+    @property
+    def breaker(self) -> CircuitBreaker:
+        return self._breaker
+
     def portfolio_snapshot(self) -> PortfolioSnapshot:
         """Current account + positions snapshot with P&L and drawdown."""
         return self._portfolio.snapshot(self._broker)
@@ -350,6 +398,25 @@ class DecisionEngine:
                 logger.info(f"Closed {symbol} position: {reason}")
         except Exception as exc:
             logger.error(f"Failed to close {symbol}: {exc}")
+
+    # ── Hard limits ───────────────────────────────────────────
+
+    _breaker_reason: str | None = None
+
+    def _check_breaker(self, snap: PortfolioSnapshot) -> bool:
+        """Feed equity to the breaker; pause the engine if it trips. True = blocked."""
+        reason = self._breaker.update(snap.equity)
+        if reason:
+            self._breaker_reason = reason
+            logger.critical(f"CIRCUIT BREAKER TRIPPED: {reason}")
+            self.pause(f"circuit breaker: {reason}")
+        return self._breaker.tripped
+
+    def _safe_price(self, symbol: str) -> float | None:
+        try:
+            return self._broker.get_latest_price(symbol)
+        except Exception:
+            return None
 
     # ── Rate limiting ─────────────────────────────────────────
 
@@ -396,4 +463,6 @@ class DecisionEngine:
             "pause_reason":    self._pause_reason,
             "risk_halted":     self._risk.is_halted,
             "risk_status":     self._risk.status_report(),
+            "circuit_breaker": self._breaker.state(),
+            "gate_usage":      self._gate.usage(),
         }
