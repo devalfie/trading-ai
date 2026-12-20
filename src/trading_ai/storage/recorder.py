@@ -191,6 +191,7 @@ class TradeRecorder:
                 "signal_id": order.signal_id or (prev["signal_id"] if prev else None),
                 "notes": order.notes or (prev["notes"] if prev else ""),
                 "client_id": order.client_id or (prev["client_id"] if prev else None),
+                "strategy_id": order.strategy_id or (prev.get("strategy_id") if prev else None),
                 "submitted_at": utc(order.submitted_at),
                 "filled_at": utc(order.filled_at),
                 "created_at": prev["created_at"] if prev else now,
@@ -220,6 +221,7 @@ class TradeRecorder:
                 "quantity": delta,
                 "price": price,
                 "commission": max((order.commission or 0.0) - prev_comm, 0.0),
+                "strategy_id": order.strategy_id or (prev.get("strategy_id") if prev else None),
                 "timestamp": utc(order.filled_at) or now,
             }
             self.store.insert_fill(conn, fill)

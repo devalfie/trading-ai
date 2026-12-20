@@ -33,6 +33,7 @@ import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import click
 from loguru import logger
@@ -591,10 +592,24 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             warn(f"Trade history disabled — database unavailable: {exc}")
             recorder = None
 
-    generators = {
-        sym: SignalGenerator(sym, config=GeneratorConfig(min_composite_score=0.15))
-        for sym in symbol_list
-    }
+    # Strategies come from config/strategies.yaml (TRADING_AI_STRATEGIES_FILE).
+    # The shipped file runs the composite generator live at 0.15, exactly as
+    # before; the MA-cross and RSI baselines run in shadow (logged only).
+    from trading_ai.strategies.registry import DEFAULT_CONFIG_PATH, default_registry
+    from trading_ai.strategies.router import build_routers
+    strategies_path = os.environ.get("TRADING_AI_STRATEGIES_FILE") or DEFAULT_CONFIG_PATH
+    generators: dict[str, Any]
+    try:
+        reg = default_registry()
+        generators = dict(build_routers(reg, reg.load(strategies_path), symbol_list,
+                                        account_mode="paper" if paper_mode else "live"))
+        info(f"Strategy : {strategies_path}")
+    except Exception as exc:
+        warn(f"Strategies file unusable ({exc}); using the built-in composite signal.")
+        generators = {
+            sym: SignalGenerator(sym, config=GeneratorConfig(min_composite_score=0.15))
+            for sym in symbol_list
+        }
 
     engine = DecisionEngine(
         broker=broker,
@@ -612,7 +627,23 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         exits=ExitManager(ExitConfig.from_env()),
     )
 
+    lease = None
     if recorder is not None:
+        # One engine per book: a second copy on the same account exits (75)
+        # instead of double-trading. systemd: RestartPreventExitStatus=75.
+        from trading_ai.runtime.lease import EXIT_LEASE_HELD, EngineLease, LeaseHeldError
+        lease = EngineLease(recorder.store.engine, recorder.book)
+        try:
+            lease.acquire()
+        except LeaseHeldError as exc:
+            error(str(exc))
+            recorder.stop(broker)
+            raise SystemExit(EXIT_LEASE_HELD) from None
+        lease.start_heartbeat(on_lost=lambda why: engine.pause(f"engine lease lost: {why}"))
+        # Durable activity history (before alerts, so reloaded events aren't re-pushed).
+        from trading_ai.storage.events import EventStore
+        engine.activity.attach_store(EventStore(recorder.store.engine, recorder.book))
+
         from trading_ai.engine.reconciliation import Reconciler
         reconciler = Reconciler(
             broker,
@@ -813,6 +844,8 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             info("Open positions are kept (use the kill switch to close everything).")
         if recorder is not None:
             recorder.stop(broker)
+        if lease is not None:
+            lease.release()
         broker.print_summary()
         success("Stopped cleanly.")
 
@@ -963,6 +996,10 @@ def mobile_token(control: bool, funding: bool) -> None:
 from trading_ai.cli.funding import funding as _funding_group  # noqa: E402
 
 cli.add_command(_funding_group)
+
+from trading_ai.cli.audit import audit as _audit_group  # noqa: E402
+
+cli.add_command(_audit_group)
 
 
 
