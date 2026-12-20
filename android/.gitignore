@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+*.jks
+*.keystore
+
+# The repo root ignores data/ (runtime files); Kotlin packages named data are source code.
+!data/
