@@ -1,5 +1,7 @@
 package com.devalfie.tradingai.data
 
+import com.devalfie.tradingai.pairing.DeviceInfo
+import com.devalfie.tradingai.pairing.PairResponse
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -143,6 +145,16 @@ class ContractSnapshotTest {
 
     private fun optionalSnapshot(name: String): String? =
         javaClass.classLoader!!.getResource("contract/$name.json")?.let { snapshot(name) }
+
+    @Test fun pair() {
+        val p = check("pair", PairResponse.serializer())
+        assertTrue(p.token.isNotBlank() && "read" in p.scopes)
+    }
+
+    @Test fun devices() {
+        val list = check("devices", ListSerializer(DeviceInfo.serializer()))
+        assertTrue("the calling device is marked current", list.any { it.current })
+    }
 
     @Test fun errorBodyBecomesApiException() {
         val snap = json.parseToJsonElement(snapshot("error_confirmation_mismatch")).jsonObject
