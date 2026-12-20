@@ -142,7 +142,10 @@ def create_app(
                                 f"broker unavailable ({what})") from exc
 
     def _status() -> StatusOut:
+        recon = engine.reconciliation_state() or {}
         return StatusOut(
+            reconciliation_ok=recon.get("ok"),
+            reconciliation_issues=recon.get("issues", []),
             paused=engine.is_paused,
             pause_reason=engine.pause_reason,
             paused_at=engine.paused_at,

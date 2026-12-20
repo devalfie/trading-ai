@@ -32,8 +32,10 @@ from trading_ai.core.models import (
     Order, OrderSide, OrderStatus, PortfolioSnapshot, RiskParameters,
     Signal, SignalDirection, TimeFrame,
 )
+from trading_ai.engine.reconciliation import Reconciler
 from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
+from trading_ai.core.ids import new_client_id
 from trading_ai.risk.limits import CircuitBreaker, PreTradeGate, TradingLimits
 from trading_ai.risk.risk_manager import RiskCheckStatus, RiskManager
 
@@ -151,6 +153,7 @@ class DecisionEngine:
         self._limits    = limits or TradingLimits()
         self._gate      = PreTradeGate(self._limits)
         self._breaker   = CircuitBreaker(self._limits)
+        self._reconciler: Reconciler | None = None
         self._lock      = threading.Lock()
         self._running   = False
         self._paused    = False
@@ -270,6 +273,10 @@ class DecisionEngine:
                            f"{symbol}: {decision.reason}")
             return signal
 
+        # Stable idempotency key: a retried or ambiguous submit can never
+        # create a second order at the broker.
+        order.client_id = order.client_id or new_client_id()
+
         try:
             submitted = self._broker.submit_order(order)
             self._gate.record_submission()
@@ -337,6 +344,8 @@ class DecisionEngine:
             logger.warning(f"Resume: could not read equity to re-base breaker: {exc}")
         self._breaker.reset(equity)
         self._risk.clear_emergency_stop()
+        if self._reconciler is not None:
+            self._reconciler.accept_current()
         with self._lock:
             self._paused       = False
             self._pause_reason = None
@@ -370,6 +379,17 @@ class DecisionEngine:
     @property
     def risk_halted(self) -> bool:
         return self._risk.is_halted
+
+    def attach_reconciler(self, reconciler: Reconciler) -> None:
+        self._reconciler = reconciler
+
+    def reconcile(self) -> None:
+        """Compare our records with the broker; pauses on a confirmed mismatch."""
+        if self._reconciler is not None:
+            self._reconciler.check()
+
+    def reconciliation_state(self) -> dict[str, Any] | None:
+        return None if self._reconciler is None else self._reconciler.state()
 
     @property
     def limits(self) -> TradingLimits:
@@ -465,4 +485,5 @@ class DecisionEngine:
             "risk_status":     self._risk.status_report(),
             "circuit_breaker": self._breaker.state(),
             "gate_usage":      self._gate.usage(),
+            "reconciliation":  self.reconciliation_state(),
         }

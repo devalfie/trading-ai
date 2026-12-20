@@ -127,6 +127,19 @@ class PaperBroker(AbstractBroker):
     def is_connected(self) -> bool:
         return self._connected
 
+    def restore_state(self, cash: float, positions: list[Position]) -> None:
+        """
+        Continue a saved paper account: replace cash and positions with the
+        values from the database (see ``trading-ai run --paper-book``).
+        """
+        with self._lock:
+            self._capital = float(cash)
+            self._positions = {p.symbol: p for p in positions if p.quantity > 0}
+            for p in self._positions.values():
+                if p.last_price:
+                    self._prices.setdefault(p.symbol, p.last_price)
+        logger.info(f"PaperBroker restored — cash={cash:,.2f}, positions={len(positions)}")
+
     # ── Price Management ─────────────────────────────────────
 
     def set_price(self, symbol: str, price: float) -> None:

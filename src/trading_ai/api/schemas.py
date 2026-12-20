@@ -143,6 +143,9 @@ class StatusOut(_UtcModel):
     symbols: list[str]
     controls_enabled: bool
     as_of: datetime
+    # None = no reconciliation running (e.g. --no-db)
+    reconciliation_ok: bool | None = None
+    reconciliation_issues: list[str] = []
 
 
 class PauseIn(BaseModel):

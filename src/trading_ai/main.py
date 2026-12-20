@@ -473,10 +473,13 @@ def backtest(
                    "[default: sqlite:///data/trading.db, env TRADING_AI_DATABASE_URL]")
 @click.option("--no-db", is_flag=True, default=False,
               help="Don't save trades and balances to the database")
+@click.option("--paper-book", default=None, metavar="NAME", envvar="TRADING_AI_PAPER_BOOK",
+              help="Keep a persistent paper account under this name: cash and positions "
+                   "are restored from the database on every start (paper broker only)")
 def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         capital: float, timeframe: str, with_dashboard: bool, confirm_live: bool,
         with_api: bool, api_host: str | None, api_port: int | None,
-        db_url: str | None, no_db: bool) -> None:
+        db_url: str | None, no_db: bool, paper_book: str | None) -> None:
     """
     🚀 Start the live trading engine (paper or live).
 
@@ -558,13 +561,23 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     broker = broker_instance
 
     recorder = None
+    if paper_book and (no_db or broker_name != "paper"):
+        warn("--paper-book only works with the paper broker and a database; ignoring it.")
+        paper_book = None
     if not no_db:
-        from trading_ai.storage import TradeRecorder, TradingStore
+        from trading_ai.storage import TradeRecorder, TradingStore, restore_paper_account
         try:
             store = TradingStore(db_url)
             book = None
             if broker_name != "paper":
                 book = f"{broker_name}:{broker.get_account().account_id}"
+            elif paper_book:
+                book = f"paper:{paper_book}"
+                if restore_paper_account(store, book, broker):
+                    info(f"Paper    : continuing saved account '{paper_book}'")
+                else:
+                    info(f"Paper    : new saved account '{paper_book}' "
+                         f"with ${capital:,.0f}")
             recorder = TradeRecorder(store, broker_name=broker_name,
                                      mode="paper" if paper_mode else "live", book=book)
             recorder.start(symbol_list, capital, event_bus)
@@ -592,6 +605,22 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         initial_capital=capital,
         limits=TradingLimits.from_env(),
     )
+
+    if recorder is not None:
+        from trading_ai.engine.reconciliation import Reconciler
+        reconciler = Reconciler(
+            broker,
+            expected=recorder.expected_positions,
+            adopt_order=recorder.record_order,
+            known_order=recorder.knows_order,
+            on_mismatch=lambda reason: engine.pause(reason),
+        )
+        startup = reconciler.startup()
+        if not startup.ok:
+            warn("Positions differ from recorded history (accepted as starting point):")
+            for issue in startup.issues():
+                console.print(f"    [muted]{issue}[/muted]")
+        engine.attach_reconciler(reconciler)
 
     if with_dashboard:
         import threading
@@ -663,6 +692,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
             if recorder is not None:
                 recorder.sync(broker)
+                engine.reconcile()
             tripped = engine.check_risk()
             if tripped:
                 warn(f"Circuit breaker tripped, trading paused: {tripped}")

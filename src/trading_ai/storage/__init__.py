@@ -1,6 +1,6 @@
 """Persistent trade history: orders, fills, trades, positions and balances."""
 
-from trading_ai.storage.recorder import TradeLedger, TradeRecorder
+from trading_ai.storage.recorder import TradeLedger, TradeRecorder, restore_paper_account
 from trading_ai.storage.store import (
     DATABASE_URL_ENV,
     DEFAULT_DATABASE_URL,
@@ -17,4 +17,5 @@ __all__ = [
     "TradeRecorder",
     "TradingStore",
     "resolve_database_url",
+    "restore_paper_account",
 ]

@@ -94,3 +94,30 @@ equity falls `TRADING_LIMIT_DAILY_LOSS_LIMIT_PCT` (default 0.03) below the
 day's starting equity, or `TRADING_LIMIT_MAX_DRAWDOWN_PCT` (default 0.10)
 below its peak. It stays paused until you resume, which accepts the losses
 so far and protects against further losses from that point.
+
+## Reconciliation and persistent paper accounts
+
+The broker is the source of truth. On start, `trading-ai run` saves any open
+broker orders the database didn't know about and compares the positions
+implied by recorded fills with the broker's real positions. Differences at
+start (positions opened before the database existed, trades made by hand
+while the engine was off) are shown and accepted as the starting point.
+
+Every cycle after that the comparison repeats. A **new** difference that
+lasts two cycles in a row means a fill happened that the engine didn't
+record, so the engine pauses itself. `GET /api/v1/status` shows
+`reconciliation_ok` and `reconciliation_issues`. Resuming accepts the
+broker's positions as correct.
+
+Every order carries a unique client order id (`tai-…`). Alpaca uses it as an
+idempotency key: if a submit times out after Alpaca accepted the order, the
+engine finds the order by that id instead of sending a duplicate.
+
+Paper runs normally start from fresh capital. To keep one simulated account
+across restarts, give it a name:
+
+```bash
+trading-ai run --paper-book main     # or TRADING_AI_PAPER_BOOK=main in .env
+```
+
+Cash and positions are restored from the database on every start.
