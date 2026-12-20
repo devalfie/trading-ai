@@ -658,7 +658,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
     # Push alerts to the phone via ntfy (TRADING_NOTIFY_NTFY_TOPIC enables it).
     from trading_ai.notify.subscriber import (
-        attach_funding_notifier, attach_notifier, notifier_from_env,
+        attach_funding_notifier,
+        attach_notifier,
+        notifier_from_env,
     )
     try:
         notifier = notifier_from_env()
