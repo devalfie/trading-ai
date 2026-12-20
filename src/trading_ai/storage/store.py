@@ -27,6 +27,7 @@ from sqlalchemy.engine import Connection, Engine, make_url
 
 from trading_ai.core.models import OrderSide, Trade
 from trading_ai.storage import schema as s
+from trading_ai.storage.migrations import migrate
 
 DEFAULT_DATABASE_URL = "sqlite:///data/trading.db"
 DATABASE_URL_ENV = "TRADING_AI_DATABASE_URL"
@@ -90,6 +91,11 @@ class TradingStore:
                     f"Database schema v{row} is newer than this code (v{s.SCHEMA_VERSION}). "
                     "Upgrade trading-ai before using this database."
                 )
+            elif int(row) < s.SCHEMA_VERSION:
+                migrate(conn, int(row), s.SCHEMA_VERSION)
+                conn.execute(update(s.schema_info)
+                             .where(s.schema_info.c.key == "schema_version")
+                             .values(value=str(s.SCHEMA_VERSION)))
 
     def dispose(self) -> None:
         self.engine.dispose()

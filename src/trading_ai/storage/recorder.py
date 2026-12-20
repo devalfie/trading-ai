@@ -189,6 +189,7 @@ class TradeRecorder:
                 # Orders re-read from the broker don't carry our metadata.
                 "signal_id": order.signal_id or (prev["signal_id"] if prev else None),
                 "notes": order.notes or (prev["notes"] if prev else ""),
+                "client_id": order.client_id or (prev["client_id"] if prev else None),
                 "submitted_at": utc(order.submitted_at),
                 "filled_at": utc(order.filled_at),
                 "created_at": prev["created_at"] if prev else now,
