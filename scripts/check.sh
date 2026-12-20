@@ -156,6 +156,8 @@ step "Tests"
 SUITES=(tests/unit tests/e2e)
 [[ -d tests/contract ]] && SUITES+=(tests/contract)
 [[ -d tests/parity ]] && SUITES+=(tests/parity)
+# --full: the real `run --with-api` soak (tests/e2e/test_run_with_api.py) runs longer.
+[[ $FULL == 1 ]] && export TRADING_E2E_RUN_CYCLES="${TRADING_E2E_RUN_CYCLES:-300}"
 run "pytest (${SUITES[*]})" "$PY" -m pytest -q --no-cov --disable-warnings -p no:cacheprovider "${SUITES[@]}"
 
 if [[ -f scripts/export_openapi.py ]]; then
