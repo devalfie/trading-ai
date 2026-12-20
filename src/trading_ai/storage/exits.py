@@ -9,7 +9,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Column, DateTime, Float, MetaData, String, Table, delete, insert, select
+from sqlalchemy import (
+    Boolean, Column, DateTime, Float, MetaData, String, Table, delete, insert, inspect, select,
+    text,
+)
 from sqlalchemy.engine import Engine
 
 metadata = MetaData()
@@ -23,6 +26,7 @@ protective_exits = Table(
     Column("take_profit", Float(precision=53)),
     Column("trail_pct", Float(precision=53)),
     Column("best_price", Float(precision=53)),           # high-water mark for trailing
+    Column("broker_managed", Boolean, default=False),    # bracket legs at the broker hold them
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
@@ -32,6 +36,10 @@ class ExitStore:
         self.engine = engine
         self.book = book
         metadata.create_all(engine)
+        cols = {c["name"] for c in inspect(engine).get_columns("protective_exits")}
+        if "broker_managed" not in cols:  # table created before this column existed
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE protective_exits ADD COLUMN broker_managed BOOLEAN"))
 
     def load(self) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:
