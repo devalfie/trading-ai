@@ -49,3 +49,32 @@ def test_disagreement_lowers_confidence():
     a, b = on.generate(df), off.generate(df)
     if a is not None and b is not None:
         assert a.confidence <= b.confidence + 1e-12
+
+
+def test_flip_cooldown_suppresses_quick_reversals():
+    import pandas as pd
+
+    from trading_ai.core.models import SignalDirection
+
+    up = make_trending_ohlcv(300, "up")
+    gen = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.01,
+                                                      flip_cooldown_bars=10,
+                                                      enable_adaptive_weights=False))
+    first = gen.generate(up)
+    assert first is not None and first.direction == SignalDirection.LONG
+    # Append a sharp 3-bar crash: the opposite signal must be held back
+    idx = pd.date_range(up.index[-1] + pd.Timedelta(days=1), periods=3, freq="B")
+    last = float(up["close"].iloc[-1])
+    crash = pd.DataFrame({"open": [last * f for f in (0.9, 0.8, 0.7)],
+                          "high": [last * f for f in (0.91, 0.81, 0.71)],
+                          "low": [last * f for f in (0.85, 0.75, 0.65)],
+                          "close": [last * f for f in (0.86, 0.76, 0.66)],
+                          "volume": 3e6}, index=idx)
+    df2 = pd.concat([up, crash])
+    sig = gen.generate(df2)
+    assert sig is None or sig.direction == SignalDirection.LONG
+    # Without cooldown the same generator logic is free to flip
+    free = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.01,
+                                                       enable_adaptive_weights=False))
+    free.generate(up)
+    free.generate(df2)  # no assertion on direction; must simply not raise

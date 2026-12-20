@@ -96,6 +96,10 @@ class GeneratorConfig:
     # Long-term trend filter: no longs below the N-bar SMA, no shorts above it.
     trend_filter:            bool           = False
     trend_filter_period:     int            = 200
+    # Anti-churn: after a signal, ignore OPPOSITE-direction signals for this many
+    # bars (same-direction signals still pass). 0 = off. Cuts whipsaw trades
+    # that pay spread and commission twice for no edge.
+    flip_cooldown_bars:      int            = 0
     # Stop / target distances in ATRs, per regime. Trends get room to run;
     # ranges take profits quickly; high volatility widens the stop.
     regime_exits: dict[str, tuple[float, float]] = field(default_factory=lambda: {
@@ -141,6 +145,7 @@ class SignalGenerator:
         self._resolved_signal_ids: set[str] = set()
         # bar timestamp → (close at that bar, per-source scores) awaiting outcome
         self._pending_outcomes: dict[Any, tuple[float, dict[str, float]]] = {}
+        self._last_emit: tuple[SignalDirection, Any] | None = None
 
     def generate(
         self,
@@ -394,6 +399,19 @@ class SignalGenerator:
         else:
             return None
 
+        # Anti-churn cooldown (counted in bars of df_primary, so it works
+        # identically in backtests and live)
+        if self.config.flip_cooldown_bars > 0 and self._last_emit is not None:
+            last_dir, last_ts = self._last_emit
+            if final_direction != last_dir:
+                idx = df_primary.index
+                pos = idx.searchsorted(last_ts)
+                bars_since = len(idx) - 1 - pos if pos < len(idx) and idx[pos] == last_ts else None
+                if bars_since is not None and bars_since < self.config.flip_cooldown_bars:
+                    logger.debug(f"{self.symbol}: flip to {final_direction.value} suppressed "
+                                 f"({bars_since} < {self.config.flip_cooldown_bars} bars)")
+                    return None
+
         # Confidence: scale [min_score, 1] → [0, 1]
         confidence = min(1.0, (abs(composite) - self.config.min_composite_score)
                          / (1.0 - self.config.min_composite_score))
@@ -441,6 +459,7 @@ class SignalGenerator:
             },
         )
 
+        self._last_emit = (final_direction, df_primary.index[-1])
         self._signal_history.append(signal)
         if len(self._signal_history) > 100:
             self._signal_history.pop(0)
