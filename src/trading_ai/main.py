@@ -629,6 +629,11 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         engine.attach_reconciler(reconciler)
         from trading_ai.storage.exits import ExitStore
         engine.exits.attach_store(ExitStore(recorder.store.engine, recorder.book))
+        from trading_ai.storage.engine_state import EngineStateStore
+        engine.attach_state_store(EngineStateStore(recorder.store.engine, recorder.book))
+        if engine.is_paused:
+            warn(f"Engine starts PAUSED ({engine.pause_reason}). Resume from the phone "
+                 "or API when you're ready.")
 
     # Deposits / withdrawals. Paper: simulated, only for a named --paper-book
     # (an unnamed paper run is thrown away on exit). Real broker: manual —
@@ -734,6 +739,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
     try:
         while True:
+            engine.heartbeat(max_age_seconds=interval * 3 + 300)
             section(f"Bar update  {datetime.utcnow().strftime('%H:%M:%S UTC')}")
             for sym in symbol_list:
                 try:
