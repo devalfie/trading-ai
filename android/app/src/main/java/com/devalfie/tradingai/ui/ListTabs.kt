@@ -13,6 +13,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -31,7 +32,7 @@ fun LazyListScope.positionItems(snapshot: Snapshot) {
     items(snapshot.positions, key = { "pos-" + it.symbol + it.side }) { PositionRow(it, c) }
 }
 
-fun LazyListScope.historyItems(snapshot: Snapshot, showDaily: Boolean, onToggle: (Boolean) -> Unit) {
+fun LazyListScope.historyItems(snapshot: Snapshot, showDaily: Boolean, onToggle: (Boolean) -> Unit, onWhy: (TradeDto) -> Unit = {}) {
     val c = snapshot.account.currency
     val daily = snapshot.dailyPnl
     if (daily != null) {
@@ -51,11 +52,11 @@ fun LazyListScope.historyItems(snapshot: Snapshot, showDaily: Boolean, onToggle:
         items(daily, key = { "day-" + it.date }) { DailyRow(it, c) }
     } else {
         if (snapshot.trades.isEmpty()) item { Text("No closed trades yet.") }
-        items(snapshot.trades, key = { "trade-" + it.tradeId }) { TradeRow(it, c) }
+        items(snapshot.trades, key = { "trade-" + it.tradeId }) { TradeRow(it, c, onWhy) }
     }
 }
 
-fun LazyListScope.activityItems(feed: List<ActivityEntry>) {
+fun LazyListScope.activityItems(feed: List<ActivityEntry>, onWhy: (ActivityEntry) -> Unit = {}) {
     item(key = "activity-hint") {
         Text(
             "Live: new entries appear every 15 seconds while the app is open.",
@@ -64,7 +65,7 @@ fun LazyListScope.activityItems(feed: List<ActivityEntry>) {
         )
     }
     if (feed.isEmpty()) item { Text("No activity yet.") }
-    items(feed, key = { "act-" + it.id }) { ActivityRow(it) }
+    items(feed, key = { "act-" + it.id }) { ActivityRow(it, onWhy) }
 }
 
 @Composable
@@ -87,7 +88,7 @@ private fun PositionRow(p: PositionDto, currency: String) {
 }
 
 @Composable
-private fun TradeRow(t: TradeDto, currency: String) {
+private fun TradeRow(t: TradeDto, currency: String, onWhy: (TradeDto) -> Unit) {
     SectionCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("${t.symbol} · ${if (t.side == "sell") "Short" else "Long"} ${Format.quantity(t.quantity)}", fontWeight = FontWeight.SemiBold)
@@ -96,6 +97,7 @@ private fun TradeRow(t: TradeDto, currency: String) {
         LabelValue("In / out", "${Format.money(t.entryPrice, currency)} → ${Format.money(t.exitPrice, currency)}")
         LabelValue("Closed", Format.timestamp(t.exitTime))
         t.strategy?.let { LabelValue("Strategy", it) }
+        if (t.explanationId != null) TextButton(onClick = { onWhy(t) }) { Text("Why?") }
     }
 }
 
@@ -118,7 +120,7 @@ private fun DailyRow(d: DailyPnl, currency: String) {
 }
 
 @Composable
-private fun ActivityRow(a: ActivityEntry) {
+private fun ActivityRow(a: ActivityEntry, onWhy: (ActivityEntry) -> Unit) {
     val color = when (a.level) {
         "critical" -> MaterialTheme.colorScheme.error
         "warning" -> MaterialTheme.colorScheme.tertiary
@@ -131,6 +133,7 @@ private fun ActivityRow(a: ActivityEntry) {
                 Text(Format.timestamp(a.at), style = MaterialTheme.typography.bodySmall)
             }
             Text(a.message, style = MaterialTheme.typography.bodyMedium)
+            if (a.explanationId != null) TextButton(onClick = { onWhy(a) }) { Text("Why?") }
         }
     }
 }

@@ -57,6 +57,8 @@ data class TradeDto(
     @SerialName("net_pnl") val netPnl: Double,
     @SerialName("pnl_pct") val pnlPct: Double,
     val strategy: String? = null,
+    // v1.3: set when the server saved why this trade was made; shows the "Why?" button.
+    @SerialName("explanation_id") val explanationId: String? = null,
 )
 
 @Serializable
@@ -143,6 +145,8 @@ data class ActivityEntry(
     val level: String = "info", // info|warning|critical
     val message: String,
     val symbol: String? = null,
+    // v1.3: for order entries, the order's client id; GET /orders/{id}/explanation.
+    @SerialName("explanation_id") val explanationId: String? = null,
 )
 
 @Serializable

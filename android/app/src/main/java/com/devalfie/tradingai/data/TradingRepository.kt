@@ -12,6 +12,12 @@ interface TradingRepository {
 
     suspend fun status(): StatusDto
 
+    /**
+     * Why a trade or order happened. Give [tradeId] for a closed trade, or [orderId] (an
+     * activity entry's explanation_id) for an order. Null when none was saved (404).
+     */
+    suspend fun explanation(tradeId: String? = null, orderId: String? = null): com.devalfie.tradingai.explain.Explanation?
+
     /** Engine controls, or null when no control token is stored on this phone. */
     val controls: EngineControls?
 
