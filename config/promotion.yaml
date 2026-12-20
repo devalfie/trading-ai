@@ -1,0 +1,65 @@
+# Promotion gates, capital ramp and automatic demotion (read by trading_ai.governance).
+#
+# A strategy moves up one stage at a time: research -> shadow -> paper -> live_small -> live_full.
+# Each step needs (1) every gate below for the TARGET stage to pass on the strategy's own record
+# since it entered its current stage, (2) a promotion request, and (3) an approval from a device
+# with the control scope that types the confirmation phrase. Everything is audit-logged.
+#
+# Promotion to a live stage never turns live trading on: the account stays paper until the owner
+# runs the server with --live after signing off docs/go-live.md.
+#
+# Gate keys (leave one out to skip that gate for the stage):
+#   min_days          calendar days in the current stage
+#   min_trades        fills by this strategy in the current stage
+#   min_sharpe        annualised Sharpe of daily returns (out of sample: only days after the
+#                     strategy entered its current stage count)
+#   min_psr           probabilistic Sharpe ratio vs a Sharpe of 0 (0-1; 0.95 = 95% confident)
+#   max_drawdown      worst peak-to-trough fall of the strategy's own equity (0.10 = 10%)
+#   max_tracking_error  annualised std of (paper daily return - sim daily return); needs a sim record
+#   max_cost_bps      commissions per traded notional, in basis points
+
+request_ttl_hours: 24          # an unapproved request expires after this
+live_small_cap: 0.05           # live_small may use at most this share of equity (owner-set)
+
+gates:
+  shadow: {}                   # research -> shadow: no record yet; approval only
+  paper:
+    min_days: 5                # a week of shadow intents before paper orders
+  live_small:
+    min_days: 28
+    min_trades: 30
+    min_sharpe: 0.75
+    min_psr: 0.90
+    max_drawdown: 0.10
+    max_tracking_error: 0.05
+    max_cost_bps: 10
+  live_full:
+    min_days: 56
+    min_trades: 60
+    min_sharpe: 1.0
+    min_psr: 0.95
+    max_drawdown: 0.08
+    max_tracking_error: 0.05
+    max_cost_bps: 10
+
+# Automatic demotion, checked every engine cycle that calls GovernanceService.check_breaches().
+# Breach at a stage -> the strategy drops to `to`, immediately, audited, with a phone alert.
+#   max_drawdown       drawdown of the strategy's record in its current stage
+#   max_daily_loss     loss on any single day as a share of the strategy's capital
+#   max_tracking_error as above, only once min_days_for_tracking days are in the record
+demotion:
+  paper:
+    to: shadow
+    max_drawdown: 0.20
+  live_small:
+    to: paper
+    max_drawdown: 0.12
+    max_daily_loss: 0.03
+    max_tracking_error: 0.10
+    min_days_for_tracking: 10
+  live_full:
+    to: live_small
+    max_drawdown: 0.10
+    max_daily_loss: 0.03
+    max_tracking_error: 0.10
+    min_days_for_tracking: 10
