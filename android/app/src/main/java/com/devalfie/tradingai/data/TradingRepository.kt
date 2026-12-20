@@ -1,6 +1,36 @@
 package com.devalfie.tradingai.data
 
-/** Read-only source of account data. There are deliberately no write methods. */
+/** Read-only source of account data, used with the read token. */
 interface TradingRepository {
-    suspend fun snapshot(): Snapshot
+    /** Account, positions and trades are required; the optional parts come back null on 404. */
+    suspend fun snapshot(equityRange: String = "1m"): Snapshot
+
+    suspend fun equity(range: String): EquityCurve?
+
+    /** Newest first. With [afterId], only entries newer than that id. */
+    suspend fun activity(afterId: Long? = null, limit: Int = 50): List<ActivityEntry>
+
+    suspend fun status(): StatusDto
+
+    /** Engine controls, or null when no control token is stored on this phone. */
+    val controls: EngineControls?
+
+    /** Deposits and withdrawals, or null when no funding token is stored on this phone. */
+    val funding: FundingActions?
+}
+
+/** Needs the control token. Every call returns the engine status after the action. */
+interface EngineControls {
+    suspend fun pause(reason: String): StatusDto
+    suspend fun resume(): StatusDto
+
+    /** Pauses and closes every position. [confirm] must be exactly "KILL". */
+    suspend fun kill(confirm: String, reason: String): StatusDto
+}
+
+/** Needs the funding token. Amounts are decimal strings, never floats. */
+interface FundingActions {
+    suspend fun requestTransfer(direction: String, amount: String, bankAccountId: String, idempotencyKey: String): TransferCreated
+    suspend fun confirmTransfer(transferId: String, challenge: String, amount: String): Transfer
+    suspend fun cancelTransfer(transferId: String): Transfer
 }

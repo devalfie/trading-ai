@@ -1,165 +1,192 @@
 package com.devalfie.tradingai.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
-import com.devalfie.tradingai.data.AccountSummary
 import com.devalfie.tradingai.data.Format
-import com.devalfie.tradingai.data.PositionDto
-import com.devalfie.tradingai.data.TradeDto
-import com.devalfie.tradingai.ui.theme.pnlColor
+import com.devalfie.tradingai.data.Insights
 
-private enum class Tab(val label: String) { Overview("Overview"), Positions("Positions"), Trades("Trades") }
+/** Asks for biometrics (or the phone's PIN) before a sensitive action. */
+typealias Authenticate = (title: String, subtitle: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit
+
+private enum class Tab(val label: String) { Overview("Overview"), Positions("Positions"), History("History"), Activity("Activity"), Money("Money") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DashboardScreen(state: UiState, onRefresh: () -> Unit, onSignOut: () -> Unit) {
+fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authenticate) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var showDaily by rememberSaveable { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) } // "pause" | "kill" | "settings"
+    val snackbar = remember { SnackbarHostState() }
+    val uriHandler = LocalUriHandler.current
+
+    LaunchedEffect(state.notice) {
+        state.notice?.let {
+            snackbar.showSnackbar(it)
+            viewModel.clearNotice()
+        }
+    }
+
+    // The Money tab only exists when the server has funding set up (404 hides it).
+    val tabs = Tab.entries.filter { it != Tab.Money || state.snapshot?.funding != null }
+    val current = tabs.getOrElse(tab) { Tab.Overview }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(if (state.demo) "Trading AI · demo data" else "Trading AI") },
-                actions = { SignOutButton(onSignOut) },
+                actions = { TextButton(onClick = { dialog = "settings" }) { Text("Settings") } },
             )
         },
         bottomBar = {
             NavigationBar {
-                Tab.entries.forEachIndexed { i, t ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = {}, label = { Text(t.label) })
+                tabs.forEachIndexed { i, t ->
+                    NavigationBarItem(selected = current == t, onClick = { tab = i }, icon = {}, label = { Text(t.label) })
                 }
             }
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = state.loading,
-            onRefresh = onRefresh,
+            onRefresh = viewModel::refresh,
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             val snapshot = state.snapshot
-            val currency = snapshot?.account?.currency ?: "USD"
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 state.error?.let { err ->
-                    item {
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text(err, color = MaterialTheme.colorScheme.error)
-                                TextButton(onClick = onRefresh) { Text("Try again") }
+                    item(key = "error") {
+                        SectionCard(container = MaterialTheme.colorScheme.errorContainer) {
+                            Text(err, color = MaterialTheme.colorScheme.onErrorContainer)
+                            if (state.offline && snapshot?.fetchedAt != null) {
+                                Text(
+                                    "Showing saved data from ${Format.timestamp(snapshot.fetchedAt)}.",
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
                             }
+                            TextButton(onClick = viewModel::refresh) { Text("Try again") }
                         }
+                    }
+                }
+                Insights.banner(snapshot?.status, snapshot?.risk)?.let { banner ->
+                    item(key = "banner") {
+                        SectionCard(
+                            container = if (banner.critical) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                        ) { Text(banner.text) }
+                    }
+                }
+                snapshot?.warnings?.takeIf { it.isNotEmpty() }?.let { warnings ->
+                    item(key = "warnings") {
+                        Text(
+                            "Some parts didn't load: " + warnings.joinToString("; "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 if (snapshot == null) {
                     if (!state.loading && state.error == null) item { Text("No data yet. Pull down to refresh.") }
                     return@LazyColumn
                 }
-                when (Tab.entries[tab]) {
-                    Tab.Overview -> item { OverviewCard(snapshot.account, snapshot.positions.size) }
-                    Tab.Positions -> {
-                        if (snapshot.positions.isEmpty()) item { Text("No open positions.") }
-                        items(snapshot.positions, key = { it.symbol + it.side }) { PositionRow(it, currency) }
-                    }
-                    Tab.Trades -> {
-                        if (snapshot.trades.isEmpty()) item { Text("No closed trades yet.") }
-                        items(snapshot.trades, key = { it.tradeId }) { TradeRow(it, currency) }
+                when (current) {
+                    Tab.Overview -> overviewItems(
+                        snapshot, state.equityRange, viewModel::setEquityRange, state.hasControls, state.busyAction,
+                        ControlCallbacks(
+                            onPause = { dialog = "pause" },
+                            onResume = {
+                                authenticate("Resume trading", "Confirm it's you to let the engine trade again", viewModel::resume) {}
+                            },
+                            onKill = { dialog = "kill" },
+                        ),
+                    )
+                    Tab.Positions -> positionItems(snapshot)
+                    Tab.History -> historyItems(snapshot, showDaily) { showDaily = it }
+                    Tab.Activity -> activityItems(state.activity)
+                    Tab.Money -> moneyItems(
+                        snapshot, state.hasFunding,
+                        onDeposit = { viewModel.startTransfer("deposit") },
+                        onWithdraw = { viewModel.startTransfer("withdrawal") },
+                        onCancel = viewModel::cancelTransfer,
+                    )
+                }
+                if (state.offline) {
+                    item(key = "offline") {
+                        Text(
+                            "Offline copy. Pull down to refresh.",
+                            Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun OverviewCard(account: AccountSummary, openPositions: Int) {
-    val c = account.currency
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Equity", style = MaterialTheme.typography.labelLarge)
-            Text(Format.money(account.equity, c), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Today ${Format.signedMoney(account.dailyPnl, c)}",
-                color = pnlColor(account.dailyPnl),
-            )
-            LabelValue("Cash", Format.money(account.cash, c))
-            LabelValue("Buying power", Format.money(account.buyingPower, c))
-            LabelValue("Total P&L", Format.signedMoney(account.totalPnl, c), pnlColor(account.totalPnl))
-            LabelValue("Drawdown from peak", Format.percent(-account.currentDrawdown))
-            LabelValue("Open positions", openPositions.toString())
-            LabelValue("Mode", account.mode.replaceFirstChar { it.uppercase() })
-            Text("As of ${Format.timestamp(account.asOf)}", style = MaterialTheme.typography.bodySmall)
-        }
+    when (dialog) {
+        "pause" -> PauseDialog(onConfirm = { dialog = null; viewModel.pause() }, onDismiss = { dialog = null })
+        "kill" -> KillDialog(
+            onConfirm = { typed ->
+                dialog = null
+                authenticate("Kill switch", "Confirm it's you to close every position", { viewModel.kill(typed) }) {}
+            },
+            onDismiss = { dialog = null },
+        )
+        "settings" -> SettingsDialog(
+            demo = state.demo,
+            hasControls = state.hasControls,
+            hasFunding = state.hasFunding,
+            onSave = viewModel::updateTokens,
+            onSignOut = { dialog = null; viewModel.signOut() },
+            onDismiss = { dialog = null },
+        )
     }
-}
 
-@Composable
-private fun PositionRow(p: PositionDto, currency: String) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${p.symbol} · ${if (p.side == "sell") "Short" else "Long"} ${Format.quantity(p.quantity)}", fontWeight = FontWeight.SemiBold)
-                Text(Format.signedMoney(p.unrealisedPnl, currency), color = pnlColor(p.unrealisedPnl))
-            }
-            LabelValue("Entry", Format.money(p.avgEntryPrice, currency))
-            p.lastPrice?.let { LabelValue("Last", Format.money(it, currency)) }
-            LabelValue("Value", Format.money(p.marketValue, currency))
-            if (p.stopLoss != null || p.takeProfit != null) {
-                LabelValue(
-                    "Stop / target",
-                    "${p.stopLoss?.let { Format.money(it, currency) } ?: "—"} / ${p.takeProfit?.let { Format.money(it, currency) } ?: "—"}",
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TradeRow(t: TradeDto, currency: String) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${t.symbol} · ${if (t.side == "sell") "Short" else "Long"} ${Format.quantity(t.quantity)}", fontWeight = FontWeight.SemiBold)
-                Text("${Format.signedMoney(t.netPnl, currency)} (${Format.percent(t.pnlPct)})", color = pnlColor(t.netPnl))
-            }
-            LabelValue("In / out", "${Format.money(t.entryPrice, currency)} → ${Format.money(t.exitPrice, currency)}")
-            LabelValue("Closed", Format.timestamp(t.exitTime))
-            t.strategy?.let { LabelValue("Strategy", it) }
-        }
-    }
-}
-
-@Composable
-private fun LabelValue(label: String, value: String, color: androidx.compose.ui.graphics.Color? = null) {
-    Box(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = color ?: MaterialTheme.colorScheme.onSurface)
-        }
+    state.transfer?.let { flow ->
+        TransferDialog(
+            flow = flow,
+            funding = state.snapshot?.funding,
+            onAmount = { viewModel.editTransfer(amount = it) },
+            onAccount = { viewModel.editTransfer(accountId = it) },
+            onSubmit = viewModel::submitTransferRequest,
+            onAuthenticate = { ok, err ->
+                val verb = if (flow.direction == "deposit") "deposit" else "withdrawal"
+                authenticate("Approve $verb", "Confirm it's you to move money", ok, err)
+            },
+            onBiometricPassed = viewModel::onTransferBiometricPassed,
+            onBiometricFailed = viewModel::onTransferBiometricFailed,
+            onConfirmTyped = viewModel::editConfirmation,
+            onConfirm = viewModel::confirmTransfer,
+            onOpenManual = { url -> runCatching { uriHandler.openUri(url) } },
+            onDismiss = viewModel::dismissTransfer,
+        )
     }
 }

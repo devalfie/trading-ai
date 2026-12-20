@@ -25,4 +25,10 @@ class FormatTest {
         assertEquals("not-a-date", Format.timestamp("not-a-date", ZoneOffset.UTC))
         assertEquals("—", Format.timestamp(null, ZoneOffset.UTC))
     }
+
+    @Test fun activityKindsIncludeExitAndFunding() {
+        assertEquals("Stop / target hit", Format.activityKind("exit"))
+        assertEquals("Money", Format.activityKind("funding"))
+        assertEquals("Something new", Format.activityKind("something_new"))
+    }
 }
