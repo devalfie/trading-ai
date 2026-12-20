@@ -1,0 +1,93 @@
+# Alert rules for trading-ai. Route them to ntfy (Alertmanager webhook →
+# ntfy, or Grafana contact point "ntfy") so they reach the phone.
+groups:
+  - name: trading-ai
+    rules:
+      - alert: TradingAIDown
+        expr: up{job="trading-ai"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "trading-ai API is not answering /metrics"
+          description: "The engine or its API is down. Check `systemctl status trading-ai` or `docker compose ps`."
+
+      - alert: TradingLoopStalled
+        expr: trading_ai_engine_alive == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Trading loop heartbeat is stale"
+          description: "No cycle within the heartbeat limit; /healthz is failing too, so the supervisor should restart it."
+
+      - alert: TradingPausedLong
+        expr: trading_ai_engine_paused == 1
+        for: 2h
+        labels: {severity: warning}
+        annotations:
+          summary: "Trading has been paused for over 2 hours"
+
+      - alert: CircuitBreakerTripped
+        expr: trading_ai_circuit_breaker_tripped == 1
+        labels: {severity: critical}
+        annotations:
+          summary: "Daily-loss / drawdown circuit breaker tripped"
+
+      - alert: ReconciliationMismatch
+        expr: trading_ai_reconciliation_mismatch == 1
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Our records disagree with the broker"
+
+      - alert: BrokerStatusUnavailable
+        expr: trading_ai_engine_status_ok == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Engine status / broker account can't be read"
+
+      - alert: OrderRejectionsHigh
+        expr: sum(increase(trading_ai_orders_total{status="rejected"}[1h])) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 3 orders rejected in the last hour"
+
+      - alert: ApiErrors
+        expr: sum(rate(trading_ai_http_requests_total{status=~"5.."}[10m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "The phone API is returning server errors"
+
+      - alert: ApiSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(trading_ai_http_request_duration_seconds_bucket[10m]))) > 2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "95th percentile API latency above 2 s"
+
+      - alert: BackupMissing
+        expr: time() - trading_ai_backup_last_timestamp_seconds > 30 * 3600
+        labels: {severity: critical}
+        annotations:
+          summary: "No new backup for more than 30 hours"
+
+      - alert: NoBackups
+        expr: trading_ai_backups == 0
+        for: 1h
+        labels: {severity: critical}
+        annotations:
+          summary: "The backup folder is empty"
+
+      - alert: DrDrillFailed
+        expr: trading_ai_dr_drill_success == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The last disaster-recovery drill failed"
+          description: "See data/backups/drills/last.json and docs/disaster-recovery.md."
+
+      - alert: DrDrillOverdue
+        expr: time() - trading_ai_dr_drill_last_success_timestamp_seconds > 35 * 86400
+        labels: {severity: warning}
+        annotations:
+          summary: "No passing disaster-recovery drill in 35 days"
