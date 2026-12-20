@@ -72,9 +72,59 @@ Maps to `Trade` (closed trades), newest first.
 }
 ```
 
+## v1.1 additions (server side shipped; app support in v0.2)
+
+All read-token GETs. Analytics endpoints return `404` when the server runs
+without a database (`--no-db`); the app should hide those screens then.
+
+### `GET /api/v1/equity?range=1m&points=500`
+`range` is `1d|1w|1m|3m|1y|all`. Oldest point first.
+```json
+{"range": "1m", "points": [{"t": "2026-12-01T15:00:00Z", "equity": 100000.0, "cash": 82000.0}],
+ "as_of": "2026-12-20T10:00:00Z"}
+```
+
+### `GET /api/v1/pnl/daily?days=30`
+Newest day first. `pnl` excludes deposits/withdrawals (`net_flows`).
+```json
+[{"date": "2026-12-19", "start_equity": 101200.0, "end_equity": 101650.0, "net_flows": 0.0,
+  "pnl": 450.0, "pnl_pct": 0.0044, "realised_pnl": 310.0, "trades": 2}]
+```
+
+### `GET /api/v1/performance?range=all`
+```json
+{"range": "all", "start_equity": 100000.0, "end_equity": 101650.0, "net_deposits": 0.0,
+ "total_pnl": 1650.0, "total_return": 0.0165, "realised_pnl": 1400.0, "trades": 23,
+ "win_rate": 0.57, "avg_win": 210.0, "avg_loss": 140.0, "profit_factor": 1.9,
+ "expectancy": 61.0, "best_trade": 620.0, "worst_trade": -330.0, "max_drawdown": 0.031,
+ "sharpe": 1.4, "sortino": 2.1, "days": 19,
+ "exposure": [{"symbol": "AAPL", "market_value": 12000.0, "pct_of_equity": 0.118}],
+ "as_of": "2026-12-20T10:00:00Z"}
+```
+`profit_factor`, `sharpe`, `sortino`, `best_trade`, `worst_trade`, `start_equity`,
+`end_equity` may be `null` (not enough data).
+
+### `GET /api/v1/activity?limit=50&after_id=<int>`
+Newest first. Poll with the highest `id` seen as `after_id` to get only new entries.
+`kind`: `signal|order|blocked|pause|resume|kill|breaker|reconciliation|error`;
+`level`: `info|warning|critical`.
+```json
+[{"id": 42, "at": "2026-12-20T09:59:00Z", "kind": "blocked", "level": "warning",
+  "message": "Blocked BUY 300 TSLA: order value 120,000.00 exceeds 25,000.00", "symbol": "TSLA"}]
+```
+
+### `GET /api/v1/risk`
+Limits, `orders_last_minute`, `orders_today`, `gross_exposure`, `circuit_breaker`
+(`tripped`, `reason`, `daily_loss_pct`, `drawdown_pct`, …) and `recent_rejections`.
+
+### `GET /api/v1/status` new fields
+`reconciliation_ok` (`true|false|null`) and `reconciliation_issues` (list of strings).
+
+### Controls (control token)
+`POST /api/v1/control/kill` with `{"confirm": "KILL", "reason": "…"}`: pause and close
+every position. `POST /api/v1/control/resume` also clears a breaker trip or kill.
+
 ## Open questions
 
-- Where the server keeps trade history (today the engine holds it in memory only, so it is
-  lost on restart; a small SQLite store would fix that).
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).
 - Whether to add certificate pinning in the app once the server's certificate is settled.

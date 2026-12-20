@@ -10,6 +10,7 @@ import threading
 
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
+from trading_ai.api.history import HistorySource
 from trading_ai.api.trades import TradeSource
 from trading_ai.engine.decision_engine import DecisionEngine
 
@@ -18,10 +19,11 @@ def start_api_thread(
     engine: DecisionEngine,
     settings: ApiSettings,
     trade_source: TradeSource | None = None,
+    history: HistorySource | None = None,
 ) -> threading.Thread:
     import uvicorn
 
-    app = create_app(engine, settings, trade_source)
+    app = create_app(engine, settings, trade_source, history)
     config = uvicorn.Config(
         app,
         host=settings.host,

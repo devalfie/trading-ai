@@ -60,9 +60,6 @@ def _load_env_file(env_path: Path | str = ".env") -> None:
             os.environ[key] = value
 
 
-# ── Logging ┒─────────────────────────────────────────────────
-
-
 # ── Logging ──────────────────────────────────────────────────
 
 def _configure_logging(log_level: str = "WARNING", log_file: str | None = None) -> None:
@@ -75,7 +72,11 @@ def _configure_logging(log_level: str = "WARNING", log_file: str | None = None) 
         colorize=True,
     )
     if log_file:
-        logger.add(log_file, level="DEBUG", rotation="10 MB", retention="7 days", compression="gz")
+        # TRADING_AI_LOG_JSON=1 writes one JSON object per line, ready for a
+        # log shipper (Loki, Vector, journald) on a server.
+        json_logs = os.environ.get("TRADING_AI_LOG_JSON", "").strip().lower() in ("1", "true", "yes")
+        logger.add(log_file, level="DEBUG", rotation="10 MB", retention="7 days",
+                   compression="gz", serialize=json_logs)
 
 
 # ── Root group ────────────────────────────────────────────────
@@ -647,12 +648,17 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             error(f"Phone API not started: {exc}")
             return
         trade_source = None
+        history = None
         if recorder is not None:
+            from trading_ai.api.history import HistorySource
             from trading_ai.storage import StoredTradeSource
-            # Paper runs each get their own book; show the phone all of them.
+            # Unnamed paper runs each get their own book; show the phone all
+            # of their trades. Equity always follows the current account.
+            shared = broker_name == "paper" and not paper_book
             trade_source = StoredTradeSource(
-                recorder.store, book=None if broker_name == "paper" else recorder.book)
-        start_api_thread(engine, api_settings, trade_source)
+                recorder.store, book=None if shared else recorder.book)
+            history = HistorySource(recorder.store, book=recorder.book)
+        start_api_thread(engine, api_settings, trade_source, history)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):

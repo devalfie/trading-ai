@@ -32,6 +32,7 @@ from trading_ai.core.models import (
     Order, OrderSide, OrderStatus, PortfolioSnapshot, RiskParameters,
     Signal, SignalDirection, TimeFrame,
 )
+from trading_ai.engine.activity import ActivityLog
 from trading_ai.engine.reconciliation import Reconciler
 from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
@@ -154,6 +155,8 @@ class DecisionEngine:
         self._gate      = PreTradeGate(self._limits)
         self._breaker   = CircuitBreaker(self._limits)
         self._reconciler: Reconciler | None = None
+        self._activity  = ActivityLog()
+        self._activity.attach(self._bus)
         self._lock      = threading.Lock()
         self._running   = False
         self._paused    = False
@@ -271,6 +274,9 @@ class DecisionEngine:
         if not decision.allowed:
             logger.warning(f"Pre-trade gate blocked {order.side.value} {order.quantity} "
                            f"{symbol}: {decision.reason}")
+            self._activity.record("blocked", f"Blocked {order.side.value.upper()} "
+                                  f"{order.quantity:g} {symbol}: {decision.reason}",
+                                  level="warning", symbol=symbol, check=decision.check)
             return signal
 
         # Stable idempotency key: a retried or ambiguous submit can never
@@ -305,6 +311,8 @@ class DecisionEngine:
     def kill(self, reason: str = "kill switch") -> None:
         """Kill switch: pause, block new trades and flatten every position."""
         self.pause(f"KILL: {reason}")
+        self._activity.record("kill", f"Kill switch: closing all positions ({reason})",
+                              level="critical")
         self.emergency_stop(reason)
 
     def emergency_stop(self, reason: str = "manual") -> None:
@@ -330,6 +338,7 @@ class DecisionEngine:
             self._paused       = True
             self._pause_reason = reason
         logger.warning(f"Engine PAUSED: {reason}")
+        self._activity.record("pause", f"Trading paused: {reason}", level="warning")
 
     def resume(self) -> None:
         """
@@ -351,6 +360,7 @@ class DecisionEngine:
             self._pause_reason = None
             self._paused_at    = None
         logger.warning("Engine RESUMED")
+        self._activity.record("resume", "Trading resumed")
 
     @property
     def is_paused(self) -> bool:
@@ -392,6 +402,10 @@ class DecisionEngine:
         return None if self._reconciler is None else self._reconciler.state()
 
     @property
+    def activity(self) -> ActivityLog:
+        return self._activity
+
+    @property
     def limits(self) -> TradingLimits:
         return self._limits
 
@@ -429,6 +443,8 @@ class DecisionEngine:
         if reason:
             self._breaker_reason = reason
             logger.critical(f"CIRCUIT BREAKER TRIPPED: {reason}")
+            self._activity.record("breaker", f"Circuit breaker tripped: {reason}",
+                                  level="critical")
             self.pause(f"circuit breaker: {reason}")
         return self._breaker.tripped
 
