@@ -305,7 +305,8 @@ class DecisionEngine:
         self._risk.emergency_stop(reason)
         logger.critical(f"Emergency stop — closing all positions: {reason}")
         try:
-            self._broker.close_all_positions()
+            for order in self._broker.close_all_positions():
+                self._bus.publish(OrderEvent(order=order, action="created"))
         except Exception as exc:
             logger.error(f"Failed to close positions during emergency stop: {exc}")
 

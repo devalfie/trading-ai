@@ -11,6 +11,7 @@ Commands
   analyse   Instant signal analysis for any symbol
   backtest  Full historical backtest with optional ML training
   run       Live / paper trading engine
+  history   Saved trades, positions and balances
   dashboard Launch the monitoring dashboard (standalone)
   mobile-token  Generate a token for the private phone API
 
@@ -455,9 +456,15 @@ def backtest(
               help="API bind address: 127.0.0.1 (default) or your 100.x Tailscale IP")
 @click.option("--api-port", default=None, type=int, metavar="PORT",
               help="API port (default 8765)")
+@click.option("--db", "db_url", default=None, envvar="TRADING_AI_DATABASE_URL",
+              help="Database URL for trade history "
+                   "[default: sqlite:///data/trading.db, env TRADING_AI_DATABASE_URL]")
+@click.option("--no-db", is_flag=True, default=False,
+              help="Don't save trades and balances to the database")
 def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         capital: float, timeframe: str, with_dashboard: bool, confirm_live: bool,
-        with_api: bool, api_host: str | None, api_port: int | None) -> None:
+        with_api: bool, api_host: str | None, api_port: int | None,
+        db_url: str | None, no_db: bool) -> None:
     """
     🚀 Start the live trading engine (paper or live).
 
@@ -535,7 +542,24 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         error(f"Broker connection failed: {exc}")
         return
 
+    broker_name = broker
     broker = broker_instance
+
+    recorder = None
+    if not no_db:
+        from trading_ai.storage import TradeRecorder, TradingStore
+        try:
+            store = TradingStore(db_url)
+            book = None
+            if broker_name != "paper":
+                book = f"{broker_name}:{broker.get_account().account_id}"
+            recorder = TradeRecorder(store, broker_name=broker_name,
+                                     mode="paper" if paper_mode else "live", book=book)
+            recorder.start(symbol_list, capital, event_bus)
+            info(f"History  : saving to {store.dialect} database (run {recorder.run_id[:8]})")
+        except Exception as exc:
+            warn(f"Trade history disabled — database unavailable: {exc}")
+            recorder = None
 
     generators = {
         sym: SignalGenerator(sym, config=GeneratorConfig(min_composite_score=0.15))
@@ -581,7 +605,13 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         except ApiConfigError as exc:
             error(f"Phone API not started: {exc}")
             return
-        start_api_thread(engine, api_settings)
+        trade_source = None
+        if recorder is not None:
+            from trading_ai.storage import StoredTradeSource
+            # Paper runs each get their own book; show the phone all of them.
+            trade_source = StoredTradeSource(
+                recorder.store, book=None if broker_name == "paper" else recorder.book)
+        start_api_thread(engine, api_settings, trade_source)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
@@ -619,6 +649,8 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
                 except Exception as exc:
                     warn(f"{sym}: {exc}")
 
+            if recorder is not None:
+                recorder.sync(broker)
             tripped = engine.check_risk()
             if tripped:
                 warn(f"Circuit breaker tripped, trading paused: {tripped}")
@@ -648,8 +680,70 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         console.print()
         warn("Stopping engine …")
         engine.emergency_stop("user interrupt")
+        if recorder is not None:
+            recorder.stop(broker)
         broker.print_summary()
         success("Stopped cleanly.")
+
+
+# ══════════════════════════════════════════════════════════════
+#  HISTORY
+# ══════════════════════════════════════════════════════════════
+
+@cli.command()
+@click.option("--db", "db_url", default=None, envvar="TRADING_AI_DATABASE_URL",
+              help="Database URL [default: sqlite:///data/trading.db]")
+@click.option("--limit", default=20, show_default=True, help="Rows to show")
+@click.option("--symbol", default=None, help="Only trades for this symbol")
+def history(db_url: str | None, limit: int, symbol: str | None) -> None:
+    """
+    📒 Show saved trades, open positions and the latest balance.
+
+    \b
+    Examples:
+      trading-ai history
+      trading-ai history --symbol AAPL --limit 50
+    """
+    from rich.table import Table
+
+    from trading_ai.storage import TradingStore
+
+    store = TradingStore(db_url)
+    print_banner("Trade History")
+
+    bal = store.latest_balance()
+    if bal:
+        info(f"Latest balance ({bal['timestamp']:%Y-%m-%d %H:%M} UTC, {bal['broker']}): "
+             f"cash ${bal['cash']:,.2f}  equity ${bal['equity']:,.2f}")
+    summary = store.trade_summary()
+    info(f"Closed trades: {summary['trades']}  win rate {summary['win_rate']:.0%}  "
+         f"realised P&L ${summary['realised_pnl']:+,.2f}")
+
+    positions = store.current_positions()
+    if positions:
+        table = Table(title="Open positions")
+        for col in ("Book", "Symbol", "Side", "Qty", "Avg entry", "Last", "Unrealised"):
+            table.add_column(col)
+        for p in positions:
+            table.add_row(p["book"], p["symbol"], p["side"], f"{p['quantity']:g}",
+                          f"{p['avg_entry_price']:.2f}", f"{p['last_price'] or 0:.2f}",
+                          f"{p['unrealised_pnl'] or 0:+.2f}")
+        console.print(table)
+
+    trades = store.recent_trades(limit=limit, symbol=symbol)
+    if not trades:
+        tip("No closed trades saved yet. Run `trading-ai run` to start recording.")
+        return
+    table = Table(title=f"Last {len(trades)} closed trades")
+    for col in ("Exit (UTC)", "Symbol", "Side", "Qty", "Entry", "Exit", "Net P&L"):
+        table.add_column(col)
+    for tr in trades:
+        colour = "green" if tr["net_pnl"] >= 0 else "red"
+        table.add_row(f"{tr['exit_time']:%Y-%m-%d %H:%M}", tr["symbol"],
+                      "long" if tr["side"] == "buy" else "short", f"{tr['quantity']:g}",
+                      f"{tr['entry_price']:.2f}", f"{tr['exit_price']:.2f}",
+                      f"[{colour}]{tr['net_pnl']:+,.2f}[/{colour}]")
+    console.print(table)
 
 
 # ══════════════════════════════════════════════════════════════
