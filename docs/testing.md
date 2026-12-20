@@ -128,8 +128,5 @@ report.json`, `--db path.db` (keep the database to inspect it), `--verbose`
 
 ## Known issues found by these tests
 
-* **Pause reason grows on every restart** (`test_pause_reason_does_not_grow_across_restarts`,
-  marked `xfail(strict=True)`). Each restart wraps the saved reason in another
-  "still paused from before restart: " prefix. Remove the marker once fixed.
-
-Fixed since: paper shorts (PR 23); `test_paper_short_is_a_real_position` now passes.
+None open. Fixed since: paper shorts (PR 23), pause reason growing on every
+restart (PR 26).
