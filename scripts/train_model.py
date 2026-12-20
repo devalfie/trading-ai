@@ -42,7 +42,8 @@ from trading_ai.models.xgboost_model import XGBoostModel  # noqa: E402
 @click.option("--labels", type=click.Choice(["fixed_pct", "atr_relative", "triple_barrier"]),
               default="atr_relative", show_default=True)
 @click.option("--cv", type=click.Choice(["naive", "purged"]), default="purged", show_default=True)
-@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="vol_target", show_default=True)
+@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="risk", show_default=True,
+              help="risk = the live engine's sizing (live-engine replay); vol_target = legacy simulator only")
 @click.option("--registry", default="models/registry", show_default=True)
 @click.option("--no-promote", is_flag=True, help="Register only")
 def main(symbol: str, start: str, train_pct: float, labels: str, cv: str, sizing: str,
@@ -60,7 +61,7 @@ def main(symbol: str, start: str, train_pct: float, labels: str, cv: str, sizing
 
     ens = ModelEnsemble([model], strategy=WeightingStrategy.CONFIDENCE)
     ens._trained = True
-    cfg = BacktestConfig(sizing_mode=sizing)
+    cfg = BacktestConfig(engine="legacy" if sizing == "vol_target" else "live", sizing_mode=sizing)
     gcfg = GeneratorConfig(min_composite_score=0.15)
     with_ml = Backtester(SignalGenerator(sym, ml_ensemble=ens, config=gcfg), cfg).run(df, sym, trade_start=split)
     no_ml = Backtester(SignalGenerator(sym, config=gcfg), cfg).run(df, sym, trade_start=split)

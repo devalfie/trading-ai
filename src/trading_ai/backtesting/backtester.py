@@ -83,6 +83,10 @@ class BacktestConfig:
     # Exits (mirror engine/exits.py so backtests match live behaviour)
     trailing_stop_pct: float | None = None  # stop follows best price since entry, never loosens
     max_holding_bars:  int | None   = None  # time stop: exit at the open after N bars
+    # "live" = replay through the production engine (trading_ai.sim): risk
+    # manager, pre-trade gate, cooldown, daily cap and exits exactly as live.
+    # "legacy" = this module's own simplified simulator.
+    engine:            str          = "live"
 
 
 # ══════════════════════════════════════════════════════════════
@@ -161,6 +165,9 @@ class Backtester:
         """
         symbol = symbol or self._generator.symbol
         cfg    = self.config
+        if cfg.engine == "live":
+            from trading_ai.sim.backtest import live_backtest
+            return live_backtest(self._generator, df, symbol, cfg, trade_start)
         start  = max(cfg.warmup_bars, trade_start or 0)
         if start >= len(df) - 1:
             raise ValueError(

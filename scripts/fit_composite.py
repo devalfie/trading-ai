@@ -38,12 +38,13 @@ BASELINE = {"min_composite_score": 0.15, "flip_cooldown_bars": 0}
 @click.option("--thresholds", default="0.15,0.25,0.35", show_default=True)
 @click.option("--cooldowns", default="0,10", show_default=True)
 @click.option("--folds", default=3, show_default=True)
-@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="vol_target", show_default=True)
+@click.option("--sizing", type=click.Choice(["risk", "vol_target"]), default="risk", show_default=True,
+              help="risk = the live engine's sizing (live-engine replay); vol_target = legacy simulator only")
 def main(symbols: str, start: str, end: str | None, thresholds: str, cooldowns: str,
          folds: int, sizing: str) -> None:
     grid = [{"min_composite_score": float(t), "flip_cooldown_bars": int(c)}
             for t, c in itertools.product(thresholds.split(","), cooldowns.split(","))]
-    cfg = BacktestConfig(sizing_mode=sizing)
+    cfg = BacktestConfig(engine="legacy" if sizing == "vol_target" else "live", sizing_mode=sizing)
     provider = default_provider(cache_ttl_seconds=3600, disk_cache=True)
 
     def make(sym: str):

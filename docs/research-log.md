@@ -162,3 +162,18 @@ strategy better. At 20%, TSMOM's drawdown tripped the 10% circuit breaker in one
 20% collides with the existing safety limits. The cap is the owner's decision; the
 evidence says to settle it on real-data Sharpe first (synthetic numbers are not evidence),
 because if the edge is ~0 a larger cap only scales the losses.
+
+## R8-00 — The legacy Backtester now delegates to the live engine, 2026-12-20
+
+`BacktestConfig.engine` defaults to `"live"`: `Backtester.run` (and everything built on it,
+including `walk_forward`, `run_research`, `walk_forward_optimize`, `train_model.py`, the
+`backtest` CLI and the demo) replays the bars through `trading_ai.sim` (`TradingService.run_cycle`
+→ `DecisionEngine`). It keeps the same `PerformanceReport`, with round-trip trades rebuilt from
+the fills. `engine="legacy"` keeps the old simplified simulator for its accounting tests and for
+comparisons. Results logged before R7 came from the legacy simulator and should be re-run before
+anyone relies on them. Example (synthetic, seed 7, 240 bars scored): legacy made 23 trades,
+live made 6.
+Known differences: with next-open fills the last bar can't trade, and the live engine's own
+limits apply (55% confidence floor, $25k/order and $50k/position, cooldown). The legacy-only
+settings `sizing_mode="vol_target"`, `trailing_stop_pct` and `max_holding_bars` have no effect
+on the live engine until they exist in the engine itself.
