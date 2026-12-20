@@ -145,6 +145,21 @@ your topic, and set the same topic on the server.
 
 Titles get a `[paper] ` prefix when the engine is in paper mode.
 
+## Web dashboard
+
+`trading-ai dashboard` (or `run --with-dashboard`) serves a password-protected page.
+Nothing, including Dash callbacks and assets, is served before login.
+
+| Variable | Purpose |
+|---|---|
+| `TRADING_DASHBOARD_PASSWORD` | Login secret, 12+ characters. Unset: falls back to `TRADING_API_TOKEN`, else a one-time password is printed at startup. |
+| `TRADING_DASHBOARD_SECURE_COOKIE` | Set `1` when served over HTTPS so the session cookie is `Secure`. |
+| `TRADING_DASHBOARD_BOOK` | Which book to show (`alpaca:<account>`, `paper:NAME`); default is the latest run's book. Same as `--book`. |
+| `TRADING_DASHBOARD_API_URL` | Optional URL of the engine's API (e.g. `http://127.0.0.1:8765`) for live state. |
+
+Keep it on `127.0.0.1` and reach it through `tailscale serve`, like the phone API.
+Binding elsewhere prints a warning; debug mode on a non-loopback address is refused.
+
 ## Rotating a token
 
 ```python
