@@ -50,6 +50,8 @@ from trading_ai.explainability.explainer import TradeExplainer
 from trading_ai.risk.limits import CircuitBreaker, PreTradeGate, TradingLimits
 from trading_ai.risk.risk_manager import RiskManager
 
+_RESTART_PREFIX = "still paused from before restart: "
+
 # ══════════════════════════════════════════════════════════════
 #  Engine configuration
 # ══════════════════════════════════════════════════════════════
@@ -471,13 +473,22 @@ class DecisionEngine:
         if saved and saved.get("halted"):
             self._risk.emergency_stop(saved.get("reason") or "kill switch (before restart)")
         if saved and (saved.get("paused") or saved.get("halted")):
-            self.pause(f"still paused from before restart: {saved.get('reason') or 'paused'}")
+            reason = saved.get("reason") or "paused"
+            while reason.startswith(_RESTART_PREFIX):  # older builds saved it wrapped
+                reason = reason[len(_RESTART_PREFIX):]
+            self.pause(reason)
+            # Show the restart on screen, but save the original reason so it
+            # doesn't grow another prefix on every restart.
+            self._pause_reason = _RESTART_PREFIX + reason
 
     def _save_state(self) -> None:
         if self._state_store is None:
             return
         try:
-            self._state_store.save(self._paused, self._risk.is_halted, self._pause_reason)
+            reason = self._pause_reason
+            if reason and reason.startswith(_RESTART_PREFIX):
+                reason = reason[len(_RESTART_PREFIX):]
+            self._state_store.save(self._paused, self._risk.is_halted, reason)
         except Exception as exc:
             logger.error(f"Could not save engine state: {exc}")
 

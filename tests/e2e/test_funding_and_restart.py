@@ -204,9 +204,6 @@ def test_pause_survives_repeated_restarts(system: Checked, feed: PriceFeed) -> N
     assert s.get("/api/v1/status")["paused"] is False
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG reported to conductor: each restart wraps the saved pause reason in another "
-    "'still paused from before restart: ' prefix, so the phone's reason grows forever."))
 def test_pause_reason_does_not_grow_across_restarts(system: Checked, feed: PriceFeed) -> None:
     system.pause()
     for _ in range(3):
