@@ -154,3 +154,23 @@ def test_submit_long_signal_with_trading_enabled() -> None:
 
     assert len(broker.submitted_orders) == 1
     assert broker.submitted_orders[0].side == OrderSide.BUY
+
+
+def test_paused_engine_places_no_orders() -> None:
+    broker = DummyBroker(shortable=False)
+    engine = DecisionEngine(
+        broker=broker,
+        signal_generators={"AAPL": DummyGenerator(_make_signal(SignalDirection.LONG))},
+        risk_params=RiskParameters(),
+        config=EngineConfig(paper_mode=True, trading_enabled=True, allow_short=True),
+        initial_capital=100_000.0,
+    )
+    df = pd.DataFrame({"close": [150.0]})
+
+    engine.pause("test")
+    assert engine.on_bar("AAPL", df) is not None
+    assert broker.submitted_orders == []
+
+    engine.resume()
+    engine.on_bar("AAPL", df)
+    assert len(broker.submitted_orders) == 1

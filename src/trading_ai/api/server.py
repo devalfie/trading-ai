@@ -1,0 +1,37 @@
+"""
+trading_ai.api.server
+=====================
+Run the API with uvicorn in a background thread next to the engine loop.
+"""
+
+from __future__ import annotations
+
+import threading
+
+from trading_ai.api.app import create_app
+from trading_ai.api.config import ApiSettings
+from trading_ai.api.trades import TradeSource
+from trading_ai.engine.decision_engine import DecisionEngine
+
+
+def start_api_thread(
+    engine: DecisionEngine,
+    settings: ApiSettings,
+    trade_source: TradeSource | None = None,
+) -> threading.Thread:
+    import uvicorn
+
+    app = create_app(engine, settings, trade_source)
+    config = uvicorn.Config(
+        app,
+        host=settings.host,
+        port=settings.port,
+        log_level="warning",
+        access_log=False,      # don't write tokens/paths to stdout
+        server_header=False,
+        proxy_headers=False,   # never trust X-Forwarded-For for the allow-list
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, name="trading-api", daemon=True)
+    thread.start()
+    return thread

@@ -12,6 +12,7 @@ Commands
   backtest  Full historical backtest with optional ML training
   run       Live / paper trading engine
   dashboard Launch the monitoring dashboard (standalone)
+  mobile-token  Generate a token for the private phone API
 
 Examples
 --------
@@ -440,8 +441,15 @@ def backtest(
               help="Trading timeframe")
 @click.option("--with-dashboard", is_flag=True, default=False,
               help="Launch dashboard at http://localhost:8050")
+@click.option("--with-api", is_flag=True, default=False,
+              help="Start the private phone API (needs TRADING_API_TOKEN)")
+@click.option("--api-host", default=None, metavar="HOST",
+              help="API bind address: 127.0.0.1 (default) or your 100.x Tailscale IP")
+@click.option("--api-port", default=None, type=int, metavar="PORT",
+              help="API port (default 8765)")
 def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
-        capital: float, timeframe: str, with_dashboard: bool) -> None:
+        capital: float, timeframe: str, with_dashboard: bool,
+        with_api: bool, api_host: str | None, api_port: int | None) -> None:
     """
     🚀 Start the live trading engine (paper or live).
 
@@ -543,6 +551,21 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         ).start()
         success("Dashboard → [highlight]http://localhost:8050[/highlight]")
 
+    if with_api:
+        from trading_ai.api.config import ApiConfigError, ApiSettings
+        from trading_ai.api.server import start_api_thread
+        try:
+            api_settings = ApiSettings.from_env(host=api_host, port=api_port)
+        except ApiConfigError as exc:
+            error(f"Phone API not started: {exc}")
+            return
+        start_api_thread(engine, api_settings)
+        success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
+                f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
+        if api_settings.host in ("127.0.0.1", "localhost", "::1"):
+            tip(f"Expose it to your phone over HTTPS with: "
+                f"[highlight]tailscale serve --bg {api_settings.port}[/highlight]")
+
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
 
     try:
@@ -626,6 +649,31 @@ def dashboard(port: int, debug: bool) -> None:
     from trading_ai.dashboard.app import run_dashboard
     success(f"Dashboard → [highlight]http://localhost:{port}[/highlight]  [muted](Ctrl+C to stop)[/muted]")
     run_dashboard(port=port, debug=debug)
+
+
+# ══════════════════════════════════════════════════════════════
+#  MOBILE TOKEN
+# ══════════════════════════════════════════════════════════════
+
+@cli.command("mobile-token")
+@click.option("--control", is_flag=True, default=False,
+              help="Generate a pause/resume control token instead of a read token")
+def mobile_token(control: bool) -> None:
+    """
+    🔑 Generate a random token for the private phone API.
+
+    \b
+    Put it in .env, restart the engine, and enter it in the phone app.
+    To revoke a token, replace it in .env and restart.
+
+    \b
+    Examples:
+      trading-ai mobile-token            # read-only token for the app
+      trading-ai mobile-token --control  # separate token for pause/resume
+    """
+    from trading_ai.api.config import CONTROL_TOKEN_ENV_VAR, TOKEN_ENV_VAR, generate_token
+    var = CONTROL_TOKEN_ENV_VAR if control else TOKEN_ENV_VAR
+    console.print(f"{var}={generate_token()}")
 
 
 # ══════════════════════════════════════════════════════════════
