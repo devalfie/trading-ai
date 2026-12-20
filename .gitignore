@@ -15,7 +15,7 @@ build/
 venv/
 env/
 
-# Project artifacts
+# Project artifacts (anchored to repo root so src/trading_ai/data/ is NOT ignored)
 /logs/
 /models/saved/
 /data/

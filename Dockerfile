@@ -63,4 +63,5 @@ ENV PYTHONPATH=/app/src \
     PYTHONDONTWRITEBYTECODE=1
 
 # Default: start dashboard; override for backtest / live
-CMD ["python", "-m", "trading_ai.main", "dashboard"]
+# Listens on all interfaces *inside* the container; publish with -p 127.0.0.1:8050:8050
+CMD ["python", "-m", "trading_ai.main", "dashboard", "--host", "0.0.0.0"]

@@ -72,6 +72,7 @@ class _PortfolioTracker:
     def __init__(self, initial_capital: float) -> None:
         self.initial_capital = initial_capital
         self.peak_equity     = initial_capital
+        self.max_drawdown    = 0.0
         self._daily_pnl_start: float | None = None
         self._weekly_pnl_start: float | None = None
 
@@ -90,6 +91,7 @@ class _PortfolioTracker:
         equity = getattr(account, "equity", 0.0)
         self.peak_equity = max(self.peak_equity, equity)
         current_dd = (self.peak_equity - equity) / self.peak_equity if self.peak_equity > 0 else 0.0
+        self.max_drawdown = max(self.max_drawdown, current_dd)
 
         if self._daily_pnl_start is None:
             self._daily_pnl_start = equity
@@ -105,7 +107,7 @@ class _PortfolioTracker:
             total_pnl       = equity - self.initial_capital,
             daily_pnl       = equity - (self._daily_pnl_start or equity),
             weekly_pnl      = equity - (self._weekly_pnl_start or equity),
-            max_drawdown    = 0.0,
+            max_drawdown    = self.max_drawdown,
             current_drawdown = current_dd,
         )
 
@@ -146,6 +148,9 @@ class DecisionEngine:
         self._portfolio = _PortfolioTracker(initial_capital)
         self._lock      = threading.Lock()
         self._running   = False
+        self._paused    = False
+        self._pause_reason: str | None = None
+        self._paused_at: datetime | None = None
 
         # Per-symbol state
         self._bars:          dict[str, pd.DataFrame]        = {}
@@ -190,6 +195,12 @@ class DecisionEngine:
 
         # Publish signal event for dashboard
         self._bus.publish(SignalEvent(signal=signal))
+
+        # ── Paused: keep analysing, but place no orders at all ──
+        # (this also skips reversal closes; open positions are left as-is)
+        if self._paused:
+            logger.info(f"Engine paused — {symbol} signal recorded, no orders placed.")
+            return signal
 
         # ── Handle close signals ──────────────────────────────
         current_pos = self._broker.get_position(symbol)
@@ -269,9 +280,64 @@ class DecisionEngine:
         self._risk.emergency_stop(reason)
         logger.critical(f"Emergency stop — closing all positions: {reason}")
         try:
-            self._broker.close_all_positions()
+            for order in self._broker.close_all_positions():
+                self._bus.publish(OrderEvent(order=order, action="created"))
         except Exception as exc:
             logger.error(f"Failed to close positions during emergency stop: {exc}")
+
+    # ── Pause / resume ────────────────────────────────────────
+
+    def pause(self, reason: str = "manual") -> None:
+        """
+        Stop placing new orders. Signals are still generated and published,
+        open positions are NOT closed (use emergency_stop for that).
+        """
+        with self._lock:
+            if not self._paused:
+                self._paused_at = datetime.now(timezone.utc)
+            self._paused       = True
+            self._pause_reason = reason
+        logger.warning(f"Engine PAUSED: {reason}")
+
+    def resume(self) -> None:
+        """Allow order placement again after pause()."""
+        with self._lock:
+            self._paused       = False
+            self._pause_reason = None
+            self._paused_at    = None
+        logger.warning("Engine RESUMED")
+
+    @property
+    def is_paused(self) -> bool:
+        return self._paused
+
+    @property
+    def pause_reason(self) -> str | None:
+        return self._pause_reason
+
+    @property
+    def paused_at(self) -> datetime | None:
+        return self._paused_at
+
+    @property
+    def broker(self) -> AbstractBroker:
+        return self._broker
+
+    @property
+    def paper_mode(self) -> bool:
+        return self._config.paper_mode
+
+    @property
+    def symbols(self) -> list[str]:
+        return list(self._generators.keys())
+
+    @property
+    def risk_halted(self) -> bool:
+        return self._risk.is_halted
+
+    def portfolio_snapshot(self) -> PortfolioSnapshot:
+        """Current account + positions snapshot with P&L and drawdown."""
+        return self._portfolio.snapshot(self._broker)
 
     # ── Position management ───────────────────────────────────
 
@@ -326,6 +392,8 @@ class DecisionEngine:
             "equity":          portfolio.equity,
             "open_positions":  portfolio.position_count,
             "daily_pnl":       portfolio.daily_pnl,
+            "paused":          self._paused,
+            "pause_reason":    self._pause_reason,
             "risk_halted":     self._risk.is_halted,
             "risk_status":     self._risk.status_report(),
         }
