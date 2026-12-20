@@ -840,6 +840,72 @@
         "title": "PositionOut",
         "type": "object"
       },
+      "PushIn": {
+        "properties": {
+          "auth": {
+            "maxLength": 64,
+            "title": "Auth",
+            "type": "string"
+          },
+          "endpoint": {
+            "maxLength": 2048,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "min_level": {
+            "default": "info",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Min Level",
+            "type": "string"
+          },
+          "p256dh": {
+            "maxLength": 128,
+            "title": "P256Dh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "p256dh",
+          "auth"
+        ],
+        "title": "PushIn",
+        "type": "object"
+      },
+      "PushOut": {
+        "properties": {
+          "device_id": {
+            "title": "Device Id",
+            "type": "string"
+          },
+          "min_level": {
+            "title": "Min Level",
+            "type": "string"
+          },
+          "vapid_public_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vapid Public Key"
+          }
+        },
+        "required": [
+          "device_id",
+          "min_level",
+          "vapid_public_key"
+        ],
+        "title": "PushOut",
+        "type": "object"
+      },
       "ReasonOut": {
         "properties": {
           "direction": {
@@ -907,6 +973,36 @@
           "reason"
         ],
         "title": "RejectionOut",
+        "type": "object"
+      },
+      "StatementMonthOut": {
+        "properties": {
+          "first_day": {
+            "format": "date",
+            "title": "First Day",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_day": {
+            "format": "date",
+            "title": "Last Day",
+            "type": "string"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "label",
+          "first_day",
+          "last_day"
+        ],
+        "title": "StatementMonthOut",
         "type": "object"
       },
       "StatusOut": {
@@ -1522,6 +1618,75 @@
         "summary": "List Devices"
       }
     },
+    "/api/v1/devices/me/push": {
+      "delete": {
+        "operationId": "unregister_api_v1_devices_me_push_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Unregister"
+      },
+      "put": {
+        "operationId": "register_api_v1_devices_me_push_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register"
+      }
+    },
+    "/api/v1/devices/me/push/test": {
+      "post": {
+        "operationId": "test_api_v1_devices_me_push_test_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Test Api V1 Devices Me Push Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test"
+      }
+    },
     "/api/v1/devices/{device_id}": {
       "delete": {
         "operationId": "revoke_device_api_v1_devices__device_id__delete",
@@ -1604,6 +1769,123 @@
           }
         },
         "summary": "Equity"
+      }
+    },
+    "/api/v1/exports/realised": {
+      "get": {
+        "operationId": "realised_api_v1_exports_realised_get",
+        "parameters": [
+          {
+            "description": "UK '2026-27' or a calendar year '2026' (default: the current one)",
+            "in": "query",
+            "name": "tax_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "UK '2026-27' or a calendar year '2026' (default: the current one)",
+              "title": "Tax Year"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rules",
+            "required": false,
+            "schema": {
+              "default": "uk",
+              "enum": [
+                "uk",
+                "fifo"
+              ],
+              "title": "Rules",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "enum": [
+                "csv",
+                "html"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Realised",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/exports/{kind}": {
+      "get": {
+        "operationId": "export_api_v1_exports__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export",
+        "tags": [
+          "reports"
+        ]
       }
     },
     "/api/v1/funding": {
@@ -2000,6 +2282,85 @@
           }
         },
         "summary": "Risk"
+      }
+    },
+    "/api/v1/statements": {
+      "get": {
+        "operationId": "statements_api_v1_statements_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StatementMonthOut"
+                  },
+                  "title": "Response Statements Api V1 Statements Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Statements",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/statements/{month}": {
+      "get": {
+        "operationId": "statement_api_v1_statements__month__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "enum": [
+                "csv",
+                "html"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Statement",
+        "tags": [
+          "reports"
+        ]
       }
     },
     "/api/v1/status": {

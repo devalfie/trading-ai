@@ -28,11 +28,15 @@ def start_api_thread(
     audit: AuditLog | None = None,
     devices: Any | None = None,
     notifier: Any | None = None,
+    explanations: Any | None = None,
+    reports: Any | None = None,
+    push: Any | None = None,
 ) -> threading.Thread:
     import uvicorn
 
     app = create_app(engine, settings, trade_source, history, funding, audit,
-                     devices=devices, notifier=notifier)
+                     devices=devices, notifier=notifier, explanations=explanations,
+                     reports=reports, push=push)
     # Brute-force lockout, write rate limits and body size cap (TRADING_API_* env).
     install_security(app, settings)
     config = uvicorn.Config(

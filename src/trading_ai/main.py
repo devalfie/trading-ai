@@ -709,6 +709,28 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     except Exception as exc:
         warn(f"Phone alerts disabled: {exc}")
         notifier = None
+
+    # Paired phones (QR) and their real-time push subscriptions (Web Push,
+    # no Firebase). Push is on once a phone registers; TRADING_PUSH_DISABLED=1 stops it.
+    devices = None
+    push_store = None
+    webpush = None
+    if recorder is not None:
+        from trading_ai.api.devices import DeviceRegistry
+        devices = DeviceRegistry(recorder.store.engine)
+        try:
+            from trading_ai.notify.background import BackgroundNotifier
+            from trading_ai.notify.webpush import PushStore, WebPushNotifier, combine
+            push_store = PushStore(recorder.store.engine)
+            push_store.create_tables()
+            registry = devices
+            webpush = WebPushNotifier.from_env(
+                push_store,
+                is_active=lambda d: (x := registry.get(d)) is not None and x.active)
+            notifier = combine(notifier, BackgroundNotifier(webpush, name="webpush")
+                               if webpush else None)
+        except Exception as exc:
+            warn(f"Phone push disabled: {exc}")
     if notifier is not None:
         attach_notifier(engine, notifier)
         if funding_service is not None:
@@ -774,14 +796,12 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         if recorder is not None:
             from trading_ai.storage.audit import AuditLog
             audit_log = AuditLog(recorder.store.engine)
-        devices = None
-        if recorder is not None:
-            from trading_ai.api.devices import DeviceRegistry
-            devices = DeviceRegistry(recorder.store.engine)   # phones paired by QR
         from trading_ai.api.devices import warn_legacy_tokens
         warn_legacy_tokens(api_settings)
         start_api_thread(engine, api_settings, trade_source, history, funding_service, audit_log,
-                         devices=devices, notifier=notifier, explanations=explanations)
+                         devices=devices, notifier=notifier, explanations=explanations,
+                         push=(push_store, webpush) if push_store is not None else None,
+                         reports=(recorder.store.engine, recorder.book) if recorder else None)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
