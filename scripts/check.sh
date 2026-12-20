@@ -7,6 +7,7 @@
 #   scripts/check.sh --full      # lint and type-check the whole repo, longer soak
 #   scripts/check.sh --notify    # send an ntfy alert if the gate fails (nightly)
 #   scripts/check.sh --no-install  # use the current Python env as-is
+#   scripts/check.sh --android   # also run the Android app's unit tests (needs SDK + gradle)
 #
 # Steps: secrets scan (gitleaks: history + working tree) → lockfiles current →
 # ruff + mypy on changed Python files → unit, e2e and contract tests →
@@ -29,13 +30,14 @@ CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/trading-ai"
 VENV="${CHECK_VENV:-$ROOT/.venv}"
 BASE_REF="${CHECK_BASE:-origin/main}"
 
-QUICK=0 FULL=0 NOTIFY=0 INSTALL=1
+QUICK=0 FULL=0 NOTIFY=0 INSTALL=1 ANDROID=0
 for arg in "$@"; do
   case $arg in
     --quick) QUICK=1 ;;
     --full) FULL=1 ;;
     --notify) NOTIFY=1 ;;
     --no-install) INSTALL=0 ;;
+    --android) ANDROID=1 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -144,6 +146,15 @@ run "pytest (${SUITES[*]})" "$PY" -m pytest -q --no-cov --disable-warnings -p no
 if [[ -f scripts/export_openapi.py ]]; then
   step "OpenAPI + Android contract snapshots current"
   run "openapi snapshots" "$PY" scripts/export_openapi.py --check
+fi
+
+if [[ $ANDROID == 1 ]]; then
+  step "Android unit tests (incl. contract snapshots)"
+  if have gradle && { [[ -f android/local.properties ]] || [[ -n ${ANDROID_HOME:-} ]]; }; then
+    run "android unit tests" bash -c "cd android && gradle -q testDebugUnitTest"
+  else
+    fail "android unit tests: needs gradle and an Android SDK (see memory/android docs)"
+  fi
 fi
 
 if [[ $QUICK == 0 ]]; then
