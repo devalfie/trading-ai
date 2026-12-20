@@ -106,6 +106,38 @@ class ApiClient(
 
     override suspend fun status(): StatusDto = get("status", StatusDto.serializer())
 
+    // ── push registration (W2; paired devices only) ──
+
+    @kotlinx.serialization.Serializable
+    internal data class PushBody(val endpoint: String, val p256dh: String, val auth: String, @kotlinx.serialization.SerialName("min_level") val minLevel: String)
+
+    @kotlinx.serialization.Serializable
+    data class PushRegistered(
+        @kotlinx.serialization.SerialName("device_id") val deviceId: String,
+        @kotlinx.serialization.SerialName("min_level") val minLevel: String,
+        @kotlinx.serialization.SerialName("vapid_public_key") val vapidPublicKey: String? = null,
+    )
+
+    @kotlinx.serialization.Serializable
+    data class PushTest(val delivered: Boolean = false)
+
+    /** PUT /api/v1/devices/me/push: where and how (keys) the server sends this phone's alerts. */
+    suspend fun registerPush(endpoint: String, p256dh: String, auth: String, minLevel: String): PushRegistered {
+        val body = json.encodeToString(PushBody.serializer(), PushBody(endpoint, p256dh, auth, minLevel)).toRequestBody(JSON_MEDIA)
+        return execute(request("devices/me/push", readToken).put(body).build(), PushRegistered.serializer())
+    }
+
+    suspend fun unregisterPush() {
+        withContext(Dispatchers.IO) {
+            http.newCall(request("devices/me/push", readToken).delete().build()).execute().use { r ->
+                if (!r.isSuccessful && r.code != 404) throw errorFor(r.code, r.body?.string(), r.header("Retry-After"))
+            }
+        }
+    }
+
+    suspend fun testPush(): PushTest =
+        execute(request("devices/me/push/test", readToken).post("{}".toRequestBody(JSON_MEDIA)).build(), PushTest.serializer())
+
     override suspend fun explanation(tradeId: String?, orderId: String?): com.devalfie.tradingai.explain.Explanation? {
         val path = when {
             tradeId != null -> "trades/${encode(tradeId)}/explanation"

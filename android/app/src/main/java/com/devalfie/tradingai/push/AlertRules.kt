@@ -67,6 +67,22 @@ object AlertRules {
         return feed.filter { it.id > lastSeenId }.sortedBy { it.id }.mapNotNull { plan(it, minLevel) }.takeLast(max)
     }
 
+    /**
+     * A decrypted web push from the server: {"title","message","level","kind","activity_id"?}.
+     * Uses the same channels and redacted lock-screen text as the polled alerts.
+     */
+    fun planPush(json: String): PlannedAlert? {
+        val obj = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(json) as? kotlinx.serialization.json.JsonObject }
+            .getOrNull() ?: return null
+        fun str(k: String) = (obj[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        val message = str("message") ?: return null
+        val id = (obj["activity_id"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()
+            ?: (message.hashCode().toLong() and 0x7fffffff)
+        val entry = ActivityEntry(id, "", str("kind") ?: "info", str("level") ?: "info", message)
+        val planned = plan(entry) ?: return null
+        return planned.copy(title = str("title") ?: planned.title)
+    }
+
     fun rank(level: String): Int = when (level) {
         "critical" -> 2
         "warning" -> 1

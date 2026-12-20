@@ -45,4 +45,19 @@ class AlertRulesTest {
         assertEquals(listOf(4L, 5L), AlertRules.newAlerts(feed, lastSeenId = 3).map { it.activityId })
         assertEquals(listOf(5L), AlertRules.newAlerts(feed, lastSeenId = 3, max = 1).map { it.activityId })
     }
+
+    @Test fun decryptedPushUsesSameChannelsAndRedaction() {
+        val p = AlertRules.planPush("""{"title":"Circuit breaker tripped","message":"Daily loss 3.1% on AAPL","level":"critical","kind":"breaker","activity_id":42}""")!!
+        assertEquals(AlertChannel.Critical, p.channel)
+        assertEquals("Circuit breaker tripped", p.title)
+        assertEquals(42L, p.activityId)
+        assertFalse(p.publicText.contains("AAPL"))
+        assertEquals(AlertChannel.Money, AlertRules.planPush("""{"title":"t","message":"Deposit settled","level":"info","kind":"funding"}""")!!.channel)
+    }
+
+    @Test fun malformedPushIsIgnored() {
+        assertNull(AlertRules.planPush("not json"))
+        assertNull(AlertRules.planPush("""{"title":"no message"}"""))
+        assertNull(AlertRules.planPush("""{"message":"routine","kind":"signal","level":"info"}"""))
+    }
 }
