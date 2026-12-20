@@ -1,0 +1,5 @@
+# Reviewed false positives (gitleaks fingerprints). Never add a real secret here:
+# rotate it instead. See docs/supply-chain.md.
+# check_env.py line 74 is a warning message about an empty funding token, not a key.
+551ed4182c93fbb88bb849d70923e62781871783:deploy/check_env.py:generic-api-key:74
+deploy/check_env.py:generic-api-key:74

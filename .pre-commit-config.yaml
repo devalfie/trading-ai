@@ -1,0 +1,48 @@
+# Local hooks (GitHub Actions is blocked, so these and scripts/check.sh are the gate).
+#   .venv/bin/pre-commit install --hook-type pre-commit --hook-type pre-push
+# Ruff and mypy run from the project venv (versions pinned in requirements/dev.lock),
+# so the hooks and scripts/check.sh always agree.
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+        exclude: ^android/.*\.(apk|aab)$
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        files: ^(tests/e2e|tests/contract|scripts|requirements|docs)/
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (changed files)
+        entry: .venv/bin/ruff check --force-exclude
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy (changed files)
+        entry: .venv/bin/mypy --follow-imports=silent
+        language: system
+        types: [python]
+        exclude: ^(android|deploy)/
+      - id: lockfiles
+        name: lockfiles match pyproject.toml
+        entry: requirements/update.sh
+        language: system
+        files: ^pyproject\.toml$
+        pass_filenames: false
+      - id: unit-tests
+        name: fast unit tests
+        entry: .venv/bin/python -m pytest -q --no-cov --disable-warnings -x tests/unit
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
