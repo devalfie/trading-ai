@@ -15,6 +15,11 @@ the app ignores unknown keys.
 | `GET /api/v1/trades?limit=50&cursor=…` | read | Closed trades, newest first |
 | `GET /api/v1/status` | read | Whether the engine is paused or risk-halted |
 | `POST /api/v1/control/pause` | control | Stop placing **new** orders. Open positions are left alone. |
+| `GET /api/v1/equity?range=1m` | read | Equity curve from saved balance snapshots |
+| `GET /api/v1/pnl/daily?days=30` | read | P&L per day, deposits/withdrawals excluded |
+| `GET /api/v1/performance` | read | Win rate, profit factor, Sharpe/Sortino, drawdown, exposure by symbol |
+| `GET /api/v1/activity` | read | Engine activity feed (signals, orders, blocked orders, pauses) |
+| `GET /healthz`, `GET /readyz` | none | Liveness, and whether the broker is connected (private network only) |
 | `GET /api/v1/risk` | read | Hard limits, orders used this minute/day, gross exposure, circuit breaker state, last 50 blocked orders |
 | `POST /api/v1/control/resume` | control | Allow orders again. Also clears a circuit-breaker trip or a kill, and re-bases the loss limits at current equity |
 | `POST /api/v1/control/kill` | control | Kill switch: pause, block new trades and close **every** position. Body must be `{"confirm": "KILL"}` |
