@@ -35,6 +35,7 @@ from trading_ai.strategies.baselines import (
     RSIReversionStrategy,
 )
 from trading_ai.strategies.composite import COMPOSITE_PARAMS, composite_factory
+from trading_ai.strategies.tsmom import TSMOMParams, TSMOMStrategy
 
 DEFAULT_CONFIG_PATH = Path("config/strategies.yaml")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")   # fits orders.strategy_id VARCHAR(64)
@@ -169,7 +170,7 @@ def _params_of(cls: type) -> frozenset[str]:
 
 def default_registry(ml_ensemble: Any | None = None,
                      sentiment_analyser: Any | None = None) -> StrategyRegistry:
-    """Registry with the built-in kinds: ``composite``, ``ma_cross``, ``rsi_reversion``."""
+    """Registry with the built-in kinds: ``composite``, ``ma_cross``, ``rsi_reversion``, ``tsmom``."""
     reg = StrategyRegistry()
     reg.register("composite", composite_factory(ml_ensemble, sentiment_analyser), COMPOSITE_PARAMS)
     reg.register("ma_cross",
@@ -178,4 +179,7 @@ def default_registry(ml_ensemble: Any | None = None,
     reg.register("rsi_reversion",
                  lambda _sym, p: RSIReversionStrategy(RSIReversionParams(**dict(p))),
                  _params_of(RSIReversionParams))
+    reg.register("tsmom",
+                 lambda _sym, p: TSMOMStrategy(TSMOMParams(**dict(p))),
+                 _params_of(TSMOMParams))
     return reg
