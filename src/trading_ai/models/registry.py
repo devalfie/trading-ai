@@ -106,21 +106,21 @@ class ModelRegistry:
         path = self.root / sym / version
         model.save_portable(path)
         files = {p.name: _sha256(p) for p in sorted(path.iterdir()) if p.is_file()}
-        manifest = {
+        scores = {k: float(v) for k, v in metrics.items() if isinstance(v, (int, float))}
+        manifest: dict[str, Any] = {
             "symbol": sym,
             "version": version,
             "created_at": datetime.now(UTC).isoformat(),
             "model_class": type(model).__name__,
             "score_metric": self.score_metric,
-            "metrics": {k: float(v) for k, v in metrics.items()
-                        if isinstance(v, (int, float))},
+            "metrics": scores,
             "data": data_info or {},
             "notes": notes,
             "files": files,
         }
         _atomic_write(path / "manifest.json", json.dumps(manifest, indent=2, default=str))
         logger.info(f"Registered model {sym}/{version} ({self.score_metric}="
-                    f"{manifest['metrics'].get(self.score_metric)})")
+                    f"{scores.get(self.score_metric)})")
         return ModelVersion(sym, version, path, manifest)
 
     def promote(self, symbol: str, version: str, force: bool = False) -> bool:

@@ -447,7 +447,7 @@ def backtest(
 @cli.command()
 @click.option("--symbols",  default="AAPL,MSFT",  show_default=True,
               help="Comma-separated list of tickers")
-@click.option("--broker", type=click.Choice(["paper","alpaca"]), default="paper",
+@click.option("--broker", "broker_name", type=click.Choice(["paper","alpaca"]), default="paper",
               help="Broker to use for live trading")
 @click.option("--paper/--live", default=True,
               help="Use paper trading mode (default) or live mode")
@@ -480,7 +480,7 @@ def backtest(
                    "are restored from the database on every start (paper broker only)")
 @click.option("--flatten-on-exit", is_flag=True, default=False,
               help="Close every position when the engine stops (default: keep them)")
-def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
+def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: bool,
         capital: float, timeframe: str, with_dashboard: bool, confirm_live: bool,
         with_api: bool, api_host: str | None, api_port: int | None,
         db_url: str | None, no_db: bool, paper_book: str | None,
@@ -501,6 +501,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     """
 
     from trading_ai.brokers.alpaca import AlpacaBroker
+    from trading_ai.brokers.base import AbstractBroker
     from trading_ai.brokers.paper import PaperBroker
     from trading_ai.core.events import EventBus
     from trading_ai.core.models import RiskParameters, TimeFrame
@@ -515,17 +516,17 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
                    "4h": TimeFrame.H4,   "1d": TimeFrame.D1}
     tf          = tf_map.get(timeframe, TimeFrame.H1)
     interval    = tf.seconds
-    paper_mode  = broker == "paper" or paper
+    paper_mode  = broker_name == "paper" or paper
 
-    print_banner(f"{broker.upper()} Trading Engine")
+    print_banner(f"{broker_name.upper()} Trading Engine")
     rule()
-    info(f"Broker   : {broker}")
+    info(f"Broker   : {broker_name}")
     info(f"Symbols  : {', '.join(symbol_list)}")
     info(f"Capital  : ${capital:,.0f}")
     info(f"Timeframe: {timeframe}  (refresh every {interval}s)")
     info(f"Trading  : {'enabled' if trade else 'disabled'}")
     info(f"Shorting : {'enabled' if allow_short else 'disabled'}")
-    if broker == "alpaca":
+    if broker_name == "alpaca":
         if paper_mode:
             success("Mode: [green]ALPACA PAPER TRADING[/green]")
         else:
@@ -542,14 +543,14 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
     event_bus  = EventBus()
     provider   = default_provider(cache_ttl_seconds=60)
-    if broker == "alpaca":
+    if broker_name == "alpaca":
         alpaca_base_url = (
             "https://paper-api.alpaca.markets"
             if paper_mode
             else "https://api.alpaca.markets"
         )
         try:
-            broker_instance = AlpacaBroker(base_url=alpaca_base_url)
+            broker_instance: AbstractBroker = AlpacaBroker(base_url=alpaca_base_url)
         except Exception as exc:
             error(f"Alpaca broker setup failed: {exc}")
             return
@@ -562,8 +563,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         error(f"Broker connection failed: {exc}")
         return
 
-    broker_name = broker
-    broker = broker_instance
+    broker: AbstractBroker = broker_instance
 
     recorder = None
     if paper_book and (no_db or broker_name != "paper"):

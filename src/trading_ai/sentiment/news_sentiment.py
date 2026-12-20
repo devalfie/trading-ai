@@ -157,7 +157,7 @@ class NewsAPIClient:
         except ImportError as exc:
             raise ImportError("requests library required for NewsAPI") from exc
 
-        params = {
+        params: dict[str, str | int] = {
             "q":        query,
             "from":     from_dt.strftime("%Y-%m-%dT%H:%M:%S"),
             "language": language,

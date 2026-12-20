@@ -48,7 +48,7 @@ def test_trading_service_matches_the_run_loop(tmp_path: Path) -> None:
     # Separate databases: funding transfers aren't per book, so two books in one
     # database would see each other's deposits.
     runs = []
-    for name, cfg in (("loop", StackConfig()), ("service", StackConfig(use_service=True))):
+    for name, cfg in (("loop", StackConfig(use_service=False)), ("service", StackConfig())):
         system = Checked(f"sqlite:///{tmp_path / name}.db", cfg)
         try:
             runs.append(_session(system))

@@ -108,3 +108,37 @@ synthetic tape, and every entry is the order `decide()` sized. Synthetic GBM, 70
    submit raises, a filled position has no stop and no cooldown stamp.
 4. The engine adds to a position on every same-direction signal, up to the $50k gate
    (pyramiding). Intended or not, it should be a decision.
+
+## R7-01 — First tournament through the live engine (sim core), 2026-12-20
+
+`scripts/sim_tournament.py`: each contender trades through `TradingService.run_cycle` →
+`DecisionEngine`, with the live risk manager, gate, cooldown, daily cap, exits and costs
+(5 bps commission + 2 bps slippage, next-open fills). The composite threshold is picked
+in-sample (2018-01 → 2020-06) and every contender is scored out-of-sample (2020-07 → 2022-12).
+4 synthetic symbols (SPY, QQQ, GLD, TLT names, synthetic provider), DSR charged for 7 trials.
+
+| strategy (OOS) | return | Sharpe | DSR | max DD | orders |
+|---|---|---|---|---|---|
+| ma_cross_20_50 | +1.5% | 1.19 | 0.83 | −0.4% | 7 |
+| tsmom_12_1 | +2.9% | 0.61 | 0.44 | −3.2% | 20 |
+| composite 0.15 (live setting) | +1.4% | 0.50 | 0.38 | −1.0% | 33 |
+| composite 0.10 (in-sample pick) | +1.1% | 0.37 | 0.30 | −1.4% | 38 |
+| rsi_reversion | 0.0% | — | — | 0% | 0 |
+| equal-weight buy & hold | +42.4% | | | | |
+
+**Read.** Synthetic, so not evidence. Even so:
+- The in-sample threshold pick (0.10) did worse out-of-sample than the live 0.15. In-sample
+  Sharpe across thresholds ranged −0.68 to +0.48 with no pattern. There is no case for moving
+  the live threshold, so it stays.
+- No contender's DSR clears 0.95. The simple MA cross matches or beats the composite again (as in R5).
+- Every strategy captures a tiny fraction of the market's move. The live engine is mostly
+  flat or small: 5% notional per trade, 55% confidence floor, 3-bar cooldown, no pyramiding.
+  Returns are bounded by risk appetite more than by signal quality. That is Alfie's call (the
+  5% cap) and needs real-data evidence first.
+- rsi_reversion never clears the risk manager's 55% confidence floor (its conviction is lower),
+  so it can't trade live at all as configured.
+- Bug found and fixed: `SimRunner` trimmed the whole tape to `max_history` bars, so long replays
+  ran on only the last 400 bars. A regression test now covers it.
+
+**Next.** Run this on real data (alpaca/yfinance on the deployment box). Calibrate strategy
+conviction so baselines can clear the confidence floor. Walk-forward the PR 48 portfolio defaults.

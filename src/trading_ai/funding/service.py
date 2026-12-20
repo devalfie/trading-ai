@@ -146,7 +146,8 @@ class FundingService:
             existing = self.store.transfer_by_key(idempotency_key, conn)
             if existing is not None:
                 same = (existing["direction"] == d.value and existing["amount_cents"] == cents
-                        and existing["bank_account_id"] == bank.account_id)
+                        and existing["bank_account_id"] == bank.account_id
+                        and (self.store.book is None or existing.get("book") == self.store.book))
                 if not same:
                     raise FundingError("idempotency_conflict",
                                        "this idempotency_key was used for a different transfer", 409)
