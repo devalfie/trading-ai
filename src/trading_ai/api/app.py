@@ -18,6 +18,11 @@ Endpoints (all under /api/v1, all need `Authorization: Bearer <token>`):
   GET  /activity         engine activity feed, newest first (?after_id= for polling)
   POST /control/pause    stop placing new orders   (control token only)
   POST /control/resume   allow orders again; clears breaker and kill (control token only)
+  GET  /funding          balances, limits, saved bank accounts            [read]
+  GET  /funding/transfers recent deposits and withdrawals                 [read]
+  POST /funding/transfers request a transfer → challenge               (funding token)
+  POST /funding/transfers/{id}/confirm  challenge + amount typed again (funding token)
+  POST /funding/transfers/{id}/cancel                                  (funding token)
   POST /control/kill     pause + close every position (control token, confirm="KILL")
 """
 
@@ -28,7 +33,7 @@ import binascii
 import json
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -37,9 +42,16 @@ from loguru import logger
 from trading_ai.analytics import performance as perf
 from trading_ai.api.config import ApiSettings
 from trading_ai.api.history import HistorySource
+from trading_ai.funding.models import FundingError
 from trading_ai.api.schemas import (
     AccountOut,
     ActivityOut,
+    BankAccountOut,
+    FundingSummaryOut,
+    TransferConfirmIn,
+    TransferCreatedOut,
+    TransferOut,
+    TransferRequestIn,
     BreakerOut,
     DailyPnlOut,
     EquityOut,
@@ -58,6 +70,9 @@ from trading_ai.api.schemas import (
 from trading_ai.api.trades import BrokerFillsTradeSource, TradeSource
 from trading_ai.core.models import Trade
 from trading_ai.engine.decision_engine import DecisionEngine
+
+if TYPE_CHECKING:
+    from trading_ai.funding.service import FundingService
 
 MAX_PAGE = 200
 
@@ -94,6 +109,7 @@ def create_app(
     settings: ApiSettings,
     trade_source: TradeSource | None = None,
     history: HistorySource | None = None,
+    funding: FundingService | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -124,10 +140,8 @@ def create_app(
 
     def require_read(request: Request) -> None:
         token = _bearer(request)
-        ok = secrets.compare_digest(token, settings.token) or (
-            settings.control_token is not None
-            and secrets.compare_digest(token, settings.control_token)
-        )
+        ok = any(secrets.compare_digest(token, t) for t in
+                 (settings.token, settings.control_token, settings.funding_token) if t)
         if not ok:
             client = request.client.host if request.client else "?"
             logger.warning(f"API: bad token from {client}")
@@ -145,7 +159,23 @@ def create_app(
             logger.warning(f"API: control attempt with wrong token from {client}")
             raise HTTPException(status.HTTP_403_FORBIDDEN, "this token cannot use controls")
 
+    def require_funding(request: Request) -> None:
+        if settings.funding_token is None or funding is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                "deposits and withdrawals are disabled on this server")
+        token = _bearer(request)
+        if not secrets.compare_digest(token, settings.funding_token):
+            client = request.client.host if request.client else "?"
+            logger.warning(f"API: funding attempt with wrong token from {client}")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "this token cannot move money")
+
+    @app.exception_handler(FundingError)
+    async def funding_error(request: Request, exc: FundingError) -> JSONResponse:
+        return JSONResponse({"detail": exc.message, "code": exc.code},
+                            status_code=exc.http_status)
+
     read = [Depends(require_read)]
+    money = [Depends(require_funding)]
     control = [Depends(require_control)]
 
     def _broker_call(fn, what: str):  # type: ignore[no-untyped-def]
@@ -319,5 +349,49 @@ def create_app(
         return [ActivityOut(id=a.id, at=a.at, kind=a.kind, level=a.level,
                             message=a.message, symbol=a.symbol)
                 for a in engine.activity.recent(limit, after_id)]
+
+    # ── funding ──────────────────────────────────────────────
+
+    def _funding() -> FundingService:
+        if funding is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "funding is not set up on this server")
+        return funding
+
+    @app.get("/api/v1/funding", dependencies=read, response_model=FundingSummaryOut)
+    def funding_summary() -> FundingSummaryOut:
+        f = _funding()
+        summary = _db(f.summary, "funding")
+        accounts = [BankAccountOut(account_id=a.account_id, label=a.label, last4=a.last4,
+                                   withdrawals_allowed_from=a.withdrawals_allowed_from)
+                    for a in _db(f.store.list_bank_accounts, "bank accounts")]
+        return FundingSummaryOut(transfers_enabled=settings.funding_token is not None,
+                                 accounts=accounts, as_of=datetime.now(timezone.utc), **summary)
+
+    @app.get("/api/v1/funding/transfers", dependencies=read, response_model=list[TransferOut])
+    def list_transfers(limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50) -> list[TransferOut]:
+        f = _funding()
+        _db(f.expire_stale, "funding")
+        return [TransferOut.build(t) for t in _db(lambda: f.store.list_transfers(limit), "transfers")]
+
+    @app.post("/api/v1/funding/transfers", dependencies=money, status_code=201,
+              response_model=TransferCreatedOut)
+    def request_transfer(body: TransferRequestIn) -> TransferCreatedOut:
+        t, challenge = _funding().request(body.direction, body.amount, body.bank_account_id,
+                                          body.idempotency_key, actor="phone-funding")
+        if not challenge:  # idempotent replay of a transfer that already moved on
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"transfer {t.transfer_id} is already {t.status.value}")
+        return TransferCreatedOut(transfer=TransferOut.build(t), challenge=challenge)
+
+    @app.post("/api/v1/funding/transfers/{transfer_id}/confirm", dependencies=money,
+              response_model=TransferOut)
+    def confirm_transfer(transfer_id: str, body: TransferConfirmIn) -> TransferOut:
+        t = _funding().confirm(transfer_id, body.challenge, body.amount, actor="phone-funding")
+        return TransferOut.build(t)
+
+    @app.post("/api/v1/funding/transfers/{transfer_id}/cancel", dependencies=money,
+              response_model=TransferOut)
+    def cancel_transfer(transfer_id: str) -> TransferOut:
+        return TransferOut.build(_funding().cancel(transfer_id, actor="phone-funding"))
 
     return app
