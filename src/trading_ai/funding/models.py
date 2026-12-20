@@ -133,6 +133,8 @@ class Transfer:
     provider_ref: str | None
     failure_reason: str | None
     requested_via: str
+    settled_by: str | None = None            # manual | auto
+    matched_activity_id: str | None = None   # broker activity that settled it (auto only)
 
     @property
     def signed_cents(self) -> int:

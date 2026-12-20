@@ -30,6 +30,8 @@ class FundingStore:
         self.engine = engine
         s.metadata.create_all(engine)
         chain.ensure_audit_chain_columns(engine)   # v4 on databases made before the chain
+        from trading_ai.funding.matcher import ensure_match_columns  # lazy: import cycle
+        ensure_match_columns(engine)               # v5 on databases made before the matcher
 
     # ── bank accounts ───────────────────────────────────────
 
@@ -132,7 +134,8 @@ class FundingStore:
             updated_at=_utc(r["updated_at"]),  # type: ignore[arg-type]
             challenge_expires_at=_utc(r["challenge_expires_at"]),
             provider=r["provider"], provider_ref=r["provider_ref"],
-            failure_reason=r["failure_reason"], requested_via=r["requested_via"])
+            failure_reason=r["failure_reason"], requested_via=r["requested_via"],
+            settled_by=r.get("settled_by"), matched_activity_id=r.get("matched_activity_id"))
 
     # ── ledger ──────────────────────────────────────────────
 

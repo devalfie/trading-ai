@@ -309,7 +309,48 @@ class FundingService:
     def mark_settled(self, transfer_id: str, actor: str = "cli") -> Transfer:
         """Operator: the manual transfer arrived."""
         t = self._submitted(transfer_id)
-        return self._apply(t, ProviderResult(ProviderState.SETTLED, t.provider_ref), actor=actor)
+        return self._apply(t, ProviderResult(ProviderState.SETTLED, t.provider_ref), actor=actor,
+                           settled_by="manual")
+
+    def settle_from_broker(self, transfer_id: str, activity_id: str,
+                           actor: str = "matcher") -> Transfer:
+        """The broker's cash history shows this transfer arrived (funding/matcher.py)."""
+        t = self._submitted(transfer_id)
+        return self._apply(t, ProviderResult(ProviderState.SETTLED, t.provider_ref), actor=actor,
+                           settled_by="auto", matched_activity_id=activity_id)
+
+    def record_external(self, direction: Direction, cents: int, activity_id: str,
+                        at: datetime, actor: str = "matcher") -> Transfer:
+        """
+        Book cash that moved at the broker without a request in the app, as an
+        already-settled transfer from/to ``bank:external``. ``_sync_flows`` then
+        tells the engine, so the P&L baseline moves (a deposit isn't profit).
+        Idempotent per broker activity.
+        """
+        tid = f"tr_ext_{hashlib.sha256(activity_id.encode()).hexdigest()[:16]}"
+        existing = self.store.get_transfer(tid)
+        if existing is not None:
+            return existing
+        now = self._now()
+        signed = cents if direction == Direction.DEPOSIT else -cents
+        with self.store.engine.begin() as conn:
+            self.store.insert_transfer(conn, {
+                "transfer_id": tid, "direction": direction.value, "amount_cents": cents,
+                "currency": self.currency, "bank_account_id": "external",
+                "status": TransferStatus.SETTLED.value, "idempotency_key": f"ext_{tid}",
+                "confirm_attempts": 0, "provider": "external", "requested_via": "broker",
+                "settled_by": "auto", "matched_activity_id": activity_id,
+                "created_at": at, "updated_at": now,
+            })
+            self.store.post(conn, f"{tid}:external", [("bank:external", -signed),
+                                                      ("cash", signed)], tid, "external cash")
+            self.store.audit(actor, "funding.external", "ok", tid, conn=conn,
+                             activity_id=activity_id, amount=format_cents(cents),
+                             direction=direction.value, settled_by="auto")
+        logger.warning(f"Funding: unrequested {direction.value} of {format_cents(cents)} "
+                       f"recorded from broker activity ({tid})")
+        self._sync_flows()
+        return self.store.get_transfer(tid)  # type: ignore[return-value]
 
     def mark_failed(self, transfer_id: str, reason: str, actor: str = "cli") -> Transfer:
         t = self._submitted(transfer_id)
@@ -428,7 +469,9 @@ class FundingService:
             entries = [("cash", -t.amount_cents), ("transit:withdrawal", t.amount_cents)]
         self.store.post(conn, f"{t.transfer_id}:submit", entries, t.transfer_id, "submitted")
 
-    def _apply(self, t: Transfer, result: ProviderResult, actor: str) -> Transfer:
+    def _apply(self, t: Transfer, result: ProviderResult, actor: str,
+               **extra: Any) -> Transfer:
+        """``extra``: more columns written with a settle (settled_by, matched_activity_id)."""
         if result.state == ProviderState.PENDING:
             if result.ref and result.ref != t.provider_ref:
                 with self.store.engine.begin() as conn:
@@ -443,7 +486,8 @@ class FundingService:
                     conn, t.transfer_id, TransferStatus.SUBMITTED,
                     status=(TransferStatus.SETTLED if settled else TransferStatus.FAILED).value,
                     provider_ref=result.ref or t.provider_ref,
-                    failure_reason=None if settled else (result.reason or "failed")):
+                    failure_reason=None if settled else (result.reason or "failed"),
+                    **(extra if settled else {})):
                 return self.store.get_transfer(t.transfer_id)  # type: ignore[return-value]
             transit = "transit:deposit" if t.direction == Direction.DEPOSIT else "transit:withdrawal"
             if settled:
@@ -455,7 +499,8 @@ class FundingService:
             self.store.post(conn, f"{t.transfer_id}:{'settle' if settled else 'fail'}",
                             entries, t.transfer_id, "settled" if settled else "failed")
             self.store.audit(actor, "funding.settle" if settled else "funding.fail", "ok",
-                             t.transfer_id, conn=conn, reason=result.reason)
+                             t.transfer_id, conn=conn, reason=result.reason,
+                             **(extra if settled else {}))
         final = self.store.get_transfer(t.transfer_id)
         assert final is not None
         logger.warning(f"Funding: {t.direction.value} {format_cents(t.amount_cents)} "

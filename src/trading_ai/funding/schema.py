@@ -46,6 +46,8 @@ transfers = Table(
     Column("provider_ref", String(128)),
     Column("failure_reason", Text),
     Column("requested_via", String(32), nullable=False),
+    Column("settled_by", String(16)),                 # manual | auto (schema v5, funding/matcher.py)
+    Column("matched_activity_id", String(128)),   # broker activity that settled it (unique index: matcher.py)
     _ts("created_at", nullable=False),
     _ts("updated_at", nullable=False),
 )
