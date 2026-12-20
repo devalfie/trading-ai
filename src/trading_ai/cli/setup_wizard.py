@@ -51,7 +51,7 @@ OPTIONAL_DEPS = [
     ("torch",                "Deep learning (LSTM / Transformer)"),
     ("stable_baselines3",    "Reinforcement learning (PPO)"),
     ("lightgbm",             "ML — LightGBM"),
-    ("alpaca_trade_api",     "Alpaca Markets broker"),
+    ("alpaca",               "Alpaca Markets broker"),
     ("vaderSentiment",       "News sentiment analysis"),
     ("shap",                 "ML explainability (SHAP values)"),
     ("optuna",               "Hyperparameter tuning"),
