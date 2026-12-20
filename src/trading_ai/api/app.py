@@ -73,6 +73,7 @@ from trading_ai.engine.decision_engine import DecisionEngine
 
 if TYPE_CHECKING:
     from trading_ai.funding.service import FundingService
+    from trading_ai.storage.audit import AuditLog
 
 MAX_PAGE = 200
 
@@ -110,6 +111,7 @@ def create_app(
     trade_source: TradeSource | None = None,
     history: HistorySource | None = None,
     funding: FundingService | None = None,
+    audit: AuditLog | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -173,6 +175,11 @@ def create_app(
     async def funding_error(request: Request, exc: FundingError) -> JSONResponse:
         return JSONResponse({"detail": exc.message, "code": exc.code},
                             status_code=exc.http_status)
+
+    def _audit(request: Request, action: str, result: str = "ok", **detail: object) -> None:
+        if audit is not None:
+            client = request.client.host if request.client else None
+            audit.record("phone-control", action, result, client=client, **detail)
 
     read = [Depends(require_read)]
     money = [Depends(require_funding)]
@@ -244,15 +251,17 @@ def create_app(
         return _status()
 
     @app.post("/api/v1/control/pause", dependencies=control, response_model=StatusOut)
-    def pause(body: PauseIn | None = None) -> StatusOut:
+    def pause(request: Request, body: PauseIn | None = None) -> StatusOut:
         reason = (body.reason if body else "paused from phone")[:200]
         engine.pause(reason)
+        _audit(request, "control.pause", reason=reason)
         logger.warning(f"API: engine paused via phone ({reason})")
         return _status()
 
     @app.post("/api/v1/control/resume", dependencies=control, response_model=StatusOut)
-    def resume() -> StatusOut:
+    def resume(request: Request) -> StatusOut:
         engine.resume()
+        _audit(request, "control.resume")
         logger.warning("API: engine resumed via phone")
         return _status()
 
@@ -271,10 +280,12 @@ def create_app(
         )
 
     @app.post("/api/v1/control/kill", dependencies=control, response_model=StatusOut)
-    def kill(body: KillIn) -> StatusOut:
+    def kill(request: Request, body: KillIn) -> StatusOut:
         if body.confirm != "KILL":
+            _audit(request, "control.kill", "refused", code="bad_confirm")
             raise HTTPException(status.HTTP_400_BAD_REQUEST, 'confirm must be "KILL"')
         reason = body.reason[:200]
+        _audit(request, "control.kill", reason=reason)
         logger.critical(f"API: KILL SWITCH via phone ({reason})")
         engine.kill(reason)
         return _status()

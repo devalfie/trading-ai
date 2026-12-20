@@ -477,10 +477,13 @@ def backtest(
 @click.option("--paper-book", default=None, metavar="NAME", envvar="TRADING_AI_PAPER_BOOK",
               help="Keep a persistent paper account under this name: cash and positions "
                    "are restored from the database on every start (paper broker only)")
+@click.option("--flatten-on-exit", is_flag=True, default=False,
+              help="Close every position when the engine stops (default: keep them)")
 def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         capital: float, timeframe: str, with_dashboard: bool, confirm_live: bool,
         with_api: bool, api_host: str | None, api_port: int | None,
-        db_url: str | None, no_db: bool, paper_book: str | None) -> None:
+        db_url: str | None, no_db: bool, paper_book: str | None,
+        flatten_on_exit: bool) -> None:
     """
     🚀 Start the live trading engine (paper or live).
 
@@ -684,7 +687,11 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             history = HistorySource(recorder.store, book=recorder.book)
             if funding_service is not None:
                 history.flows = funding_service.flows
-        start_api_thread(engine, api_settings, trade_source, history, funding_service)
+        audit_log = None
+        if recorder is not None:
+            from trading_ai.storage.audit import AuditLog
+            audit_log = AuditLog(recorder.store.engine)
+        start_api_thread(engine, api_settings, trade_source, history, funding_service, audit_log)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
@@ -692,6 +699,16 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
                 f"[highlight]tailscale serve --bg {api_settings.port}[/highlight]")
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
+
+    import signal as _signal
+
+    def _graceful(signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt  # same clean path as Ctrl+C
+
+    try:
+        _signal.signal(_signal.SIGTERM, _graceful)
+    except ValueError:  # not in the main thread (e.g. tests)
+        pass
 
     try:
         while True:
@@ -756,9 +773,16 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             time.sleep(interval)
 
     except KeyboardInterrupt:
+        # Ctrl+C, or SIGTERM from systemd/Docker (mapped below). Stopping the
+        # service must never liquidate the book: positions stay open and keep
+        # their saved stop/target levels for the next start. Flatten
+        # explicitly with the kill switch, or opt in with --flatten-on-exit.
         console.print()
         warn("Stopping engine …")
-        engine.emergency_stop("user interrupt")
+        if flatten_on_exit:
+            engine.emergency_stop("flatten on exit")
+        else:
+            info("Open positions are kept (use the kill switch to close everything).")
         if recorder is not None:
             recorder.stop(broker)
         broker.print_summary()
@@ -866,8 +890,10 @@ def dashboard(host: str | None, port: int, debug: bool) -> None:
 
 @cli.command("mobile-token")
 @click.option("--control", is_flag=True, default=False,
-              help="Generate a pause/resume control token instead of a read token")
-def mobile_token(control: bool) -> None:
+              help="Generate a pause/resume/kill control token instead of a read token")
+@click.option("--funding", is_flag=True, default=False,
+              help="Generate a deposit/withdraw funding token instead of a read token")
+def mobile_token(control: bool, funding: bool) -> None:
     """
     🔑 Generate a random token for the private phone API.
 
@@ -878,10 +904,16 @@ def mobile_token(control: bool) -> None:
     \b
     Examples:
       trading-ai mobile-token            # read-only token for the app
-      trading-ai mobile-token --control  # separate token for pause/resume
+      trading-ai mobile-token --control  # separate token for pause/resume/kill
+      trading-ai mobile-token --funding  # separate token for deposits/withdrawals
     """
-    from trading_ai.api.config import CONTROL_TOKEN_ENV_VAR, TOKEN_ENV_VAR, generate_token
-    var = CONTROL_TOKEN_ENV_VAR if control else TOKEN_ENV_VAR
+    from trading_ai.api.config import (
+        CONTROL_TOKEN_ENV_VAR, FUNDING_TOKEN_ENV_VAR, TOKEN_ENV_VAR, generate_token,
+    )
+    if control and funding:
+        error("Pick one of --control or --funding.")
+        raise SystemExit(2)
+    var = CONTROL_TOKEN_ENV_VAR if control else FUNDING_TOKEN_ENV_VAR if funding else TOKEN_ENV_VAR
     console.print(f"{var}={generate_token()}")
 
 
