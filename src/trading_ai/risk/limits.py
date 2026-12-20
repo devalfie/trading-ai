@@ -28,7 +28,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 from trading_ai.core.models import Order, OrderSide, PortfolioSnapshot, Position
@@ -115,7 +115,7 @@ class PreTradeGate:
                  history: int = 100) -> None:
         self.limits = limits or TradingLimits()
         self._clock = clock
-        self._today = today or (lambda: datetime.now(timezone.utc).date())
+        self._today = today or (lambda: datetime.now(UTC).date())
         self._lock = threading.Lock()
         self._recent: deque[float] = deque()        # submit times in the last minute
         self._day: date | None = None
@@ -130,7 +130,7 @@ class PreTradeGate:
         if not decision.allowed:
             with self._lock:
                 self._rejections.append(Rejection(
-                    at=datetime.now(timezone.utc), symbol=order.symbol,
+                    at=datetime.now(UTC), symbol=order.symbol,
                     side=order.side.value, quantity=order.quantity,
                     check=decision.check, reason=decision.reason,
                 ))
@@ -263,7 +263,7 @@ class CircuitBreaker:
     def __init__(self, limits: TradingLimits | None = None,
                  today: Callable[[], date] | None = None) -> None:
         self.limits = limits or TradingLimits()
-        self._today = today or (lambda: datetime.now(timezone.utc).date())
+        self._today = today or (lambda: datetime.now(UTC).date())
         self._lock = threading.Lock()
         self._s = BreakerState()
 
@@ -293,7 +293,7 @@ class CircuitBreaker:
                           f"{self.limits.max_drawdown_pct:.2%}")
             if reason:
                 s.tripped, s.reason = True, reason
-                s.tripped_at = datetime.now(timezone.utc)
+                s.tripped_at = datetime.now(UTC)
                 s.history = (s.history + [f"{s.tripped_at.isoformat()} {reason}"])[-20:]
             return reason
 

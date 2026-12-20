@@ -9,8 +9,10 @@ Endpoints (all under /api/v1, all need `Authorization: Bearer <token>`):
   GET  /positions        open positions
   GET  /trades           closed trades, newest first, cursor-paginated
   GET  /status           paused / halted state
+  GET  /risk             hard limits, usage, circuit breaker, recent rejections
   POST /control/pause    stop placing new orders   (control token only)
-  POST /control/resume   allow orders again        (control token only)
+  POST /control/resume   allow orders again; clears breaker and kill (control token only)
+  POST /control/kill     pause + close every position (control token, confirm="KILL")
 """
 
 from __future__ import annotations
@@ -29,7 +31,11 @@ from loguru import logger
 from trading_ai.api.config import ApiSettings
 from trading_ai.api.schemas import (
     AccountOut,
+    BreakerOut,
+    KillIn,
     PauseIn,
+    RejectionOut,
+    RiskOut,
     PositionOut,
     StatusOut,
     TradeOut,
@@ -192,6 +198,29 @@ def create_app(
     def resume() -> StatusOut:
         engine.resume()
         logger.warning("API: engine resumed via phone")
+        return _status()
+
+    @app.get("/api/v1/risk", dependencies=read, response_model=RiskOut)
+    def risk() -> RiskOut:
+        snap = _broker_call(engine.portfolio_snapshot, "portfolio")
+        usage = engine.gate.usage()
+        return RiskOut(
+            limits=engine.limits.as_dict(),
+            orders_last_minute=usage["orders_last_minute"],
+            orders_today=usage["orders_today"],
+            gross_exposure=snap.exposure,
+            circuit_breaker=BreakerOut(**engine.breaker.state()),
+            recent_rejections=[RejectionOut(**vars(r)) for r in engine.gate.rejections()],
+            as_of=datetime.now(timezone.utc),
+        )
+
+    @app.post("/api/v1/control/kill", dependencies=control, response_model=StatusOut)
+    def kill(body: KillIn) -> StatusOut:
+        if body.confirm != "KILL":
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, 'confirm must be "KILL"')
+        reason = body.reason[:200]
+        logger.critical(f"API: KILL SWITCH via phone ({reason})")
+        engine.kill(reason)
         return _status()
 
     return app
