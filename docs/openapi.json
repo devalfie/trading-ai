@@ -1,0 +1,1502 @@
+{
+  "components": {
+    "schemas": {
+      "AccountOut": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id"
+          },
+          "as_of": {
+            "title": "As Of"
+          },
+          "buying_power": {
+            "title": "Buying Power"
+          },
+          "cash": {
+            "title": "Cash"
+          },
+          "currency": {
+            "title": "Currency"
+          },
+          "current_drawdown": {
+            "title": "Current Drawdown"
+          },
+          "daily_pnl": {
+            "title": "Daily Pnl"
+          },
+          "equity": {
+            "title": "Equity"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown"
+          },
+          "mode": {
+            "title": "Mode"
+          },
+          "open_positions": {
+            "title": "Open Positions"
+          },
+          "total_pnl": {
+            "title": "Total Pnl"
+          },
+          "unrealised_pnl": {
+            "title": "Unrealised Pnl"
+          },
+          "weekly_pnl": {
+            "title": "Weekly Pnl"
+          }
+        },
+        "required": [
+          "account_id",
+          "currency",
+          "cash",
+          "equity",
+          "buying_power",
+          "total_pnl",
+          "daily_pnl",
+          "weekly_pnl",
+          "unrealised_pnl",
+          "current_drawdown",
+          "max_drawdown",
+          "open_positions",
+          "mode",
+          "as_of"
+        ],
+        "title": "AccountOut",
+        "type": "object"
+      },
+      "ActivityOut": {
+        "properties": {
+          "at": {
+            "title": "At"
+          },
+          "id": {
+            "title": "Id"
+          },
+          "kind": {
+            "title": "Kind"
+          },
+          "level": {
+            "title": "Level"
+          },
+          "message": {
+            "title": "Message"
+          },
+          "symbol": {
+            "title": "Symbol"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "level",
+          "message",
+          "symbol"
+        ],
+        "title": "ActivityOut",
+        "type": "object"
+      },
+      "BankAccountOut": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id"
+          },
+          "label": {
+            "title": "Label"
+          },
+          "last4": {
+            "title": "Last4"
+          },
+          "withdrawals_allowed_from": {
+            "title": "Withdrawals Allowed From"
+          }
+        },
+        "required": [
+          "account_id",
+          "label",
+          "last4",
+          "withdrawals_allowed_from"
+        ],
+        "title": "BankAccountOut",
+        "type": "object"
+      },
+      "BreakerOut": {
+        "properties": {
+          "daily_loss_pct": {
+            "title": "Daily Loss Pct"
+          },
+          "day_start_equity": {
+            "title": "Day Start Equity"
+          },
+          "drawdown_pct": {
+            "title": "Drawdown Pct"
+          },
+          "peak_equity": {
+            "title": "Peak Equity"
+          },
+          "reason": {
+            "title": "Reason"
+          },
+          "tripped": {
+            "title": "Tripped"
+          },
+          "tripped_at": {
+            "title": "Tripped At"
+          }
+        },
+        "required": [
+          "tripped",
+          "reason",
+          "tripped_at",
+          "daily_loss_pct",
+          "drawdown_pct",
+          "day_start_equity",
+          "peak_equity"
+        ],
+        "title": "BreakerOut",
+        "type": "object"
+      },
+      "DailyPnlOut": {
+        "properties": {
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "end_equity": {
+            "title": "End Equity",
+            "type": "number"
+          },
+          "net_flows": {
+            "title": "Net Flows",
+            "type": "number"
+          },
+          "pnl": {
+            "title": "Pnl",
+            "type": "number"
+          },
+          "pnl_pct": {
+            "title": "Pnl Pct",
+            "type": "number"
+          },
+          "realised_pnl": {
+            "title": "Realised Pnl",
+            "type": "number"
+          },
+          "start_equity": {
+            "title": "Start Equity",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "start_equity",
+          "end_equity",
+          "net_flows",
+          "pnl",
+          "pnl_pct",
+          "realised_pnl",
+          "trades"
+        ],
+        "title": "DailyPnlOut",
+        "type": "object"
+      },
+      "EquityOut": {
+        "properties": {
+          "as_of": {
+            "title": "As Of"
+          },
+          "points": {
+            "title": "Points"
+          },
+          "range": {
+            "title": "Range"
+          }
+        },
+        "required": [
+          "range",
+          "points",
+          "as_of"
+        ],
+        "title": "EquityOut",
+        "type": "object"
+      },
+      "EquityPoint": {
+        "properties": {
+          "cash": {
+            "title": "Cash"
+          },
+          "equity": {
+            "title": "Equity"
+          },
+          "t": {
+            "title": "T"
+          }
+        },
+        "required": [
+          "t",
+          "equity",
+          "cash"
+        ],
+        "title": "EquityPoint",
+        "type": "object"
+      },
+      "ExposureOut": {
+        "properties": {
+          "market_value": {
+            "title": "Market Value",
+            "type": "number"
+          },
+          "pct_of_equity": {
+            "title": "Pct Of Equity",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "market_value",
+          "pct_of_equity"
+        ],
+        "title": "ExposureOut",
+        "type": "object"
+      },
+      "FundingSummaryOut": {
+        "properties": {
+          "accounts": {
+            "title": "Accounts"
+          },
+          "as_of": {
+            "title": "As Of"
+          },
+          "available_to_withdraw": {
+            "title": "Available To Withdraw"
+          },
+          "currency": {
+            "title": "Currency"
+          },
+          "limits": {
+            "title": "Limits"
+          },
+          "manual_url": {
+            "title": "Manual Url"
+          },
+          "net_deposited": {
+            "title": "Net Deposited"
+          },
+          "pending_deposits": {
+            "title": "Pending Deposits"
+          },
+          "pending_withdrawals": {
+            "title": "Pending Withdrawals"
+          },
+          "provider": {
+            "title": "Provider"
+          },
+          "transfers_enabled": {
+            "title": "Transfers Enabled"
+          },
+          "withdrawn_today": {
+            "title": "Withdrawn Today"
+          }
+        },
+        "required": [
+          "currency",
+          "provider",
+          "manual_url",
+          "transfers_enabled",
+          "available_to_withdraw",
+          "pending_deposits",
+          "pending_withdrawals",
+          "net_deposited",
+          "withdrawn_today",
+          "limits",
+          "accounts",
+          "as_of"
+        ],
+        "title": "FundingSummaryOut",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "KillIn": {
+        "description": "Kill switch body. `confirm` must be exactly \"KILL\" so a stray tap can't fire it.",
+        "properties": {
+          "confirm": {
+            "title": "Confirm",
+            "type": "string"
+          },
+          "reason": {
+            "default": "kill switch from phone",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "title": "KillIn",
+        "type": "object"
+      },
+      "PauseIn": {
+        "properties": {
+          "reason": {
+            "default": "paused from phone",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "PauseIn",
+        "type": "object"
+      },
+      "PerformanceOut": {
+        "properties": {
+          "as_of": {
+            "title": "As Of"
+          },
+          "avg_loss": {
+            "title": "Avg Loss"
+          },
+          "avg_win": {
+            "title": "Avg Win"
+          },
+          "best_trade": {
+            "title": "Best Trade"
+          },
+          "days": {
+            "title": "Days"
+          },
+          "end_equity": {
+            "title": "End Equity"
+          },
+          "expectancy": {
+            "title": "Expectancy"
+          },
+          "exposure": {
+            "title": "Exposure"
+          },
+          "max_drawdown": {
+            "title": "Max Drawdown"
+          },
+          "net_deposits": {
+            "title": "Net Deposits"
+          },
+          "profit_factor": {
+            "title": "Profit Factor"
+          },
+          "range": {
+            "title": "Range"
+          },
+          "realised_pnl": {
+            "title": "Realised Pnl"
+          },
+          "sharpe": {
+            "title": "Sharpe"
+          },
+          "sortino": {
+            "title": "Sortino"
+          },
+          "start_equity": {
+            "title": "Start Equity"
+          },
+          "total_pnl": {
+            "title": "Total Pnl"
+          },
+          "total_return": {
+            "title": "Total Return"
+          },
+          "trades": {
+            "title": "Trades"
+          },
+          "win_rate": {
+            "title": "Win Rate"
+          },
+          "worst_trade": {
+            "title": "Worst Trade"
+          }
+        },
+        "required": [
+          "range",
+          "start_equity",
+          "end_equity",
+          "net_deposits",
+          "total_pnl",
+          "total_return",
+          "realised_pnl",
+          "trades",
+          "win_rate",
+          "avg_win",
+          "avg_loss",
+          "profit_factor",
+          "expectancy",
+          "best_trade",
+          "worst_trade",
+          "max_drawdown",
+          "sharpe",
+          "sortino",
+          "days",
+          "exposure",
+          "as_of"
+        ],
+        "title": "PerformanceOut",
+        "type": "object"
+      },
+      "PositionOut": {
+        "properties": {
+          "avg_entry_price": {
+            "title": "Avg Entry Price"
+          },
+          "last_price": {
+            "title": "Last Price"
+          },
+          "market_value": {
+            "title": "Market Value"
+          },
+          "opened_at": {
+            "title": "Opened At"
+          },
+          "quantity": {
+            "title": "Quantity"
+          },
+          "side": {
+            "title": "Side"
+          },
+          "stop_loss": {
+            "title": "Stop Loss"
+          },
+          "symbol": {
+            "title": "Symbol"
+          },
+          "take_profit": {
+            "title": "Take Profit"
+          },
+          "unrealised_pnl": {
+            "title": "Unrealised Pnl"
+          },
+          "unrealised_pnl_pct": {
+            "title": "Unrealised Pnl Pct"
+          }
+        },
+        "required": [
+          "symbol",
+          "side",
+          "quantity",
+          "avg_entry_price",
+          "last_price",
+          "market_value",
+          "unrealised_pnl",
+          "unrealised_pnl_pct",
+          "stop_loss",
+          "take_profit",
+          "opened_at"
+        ],
+        "title": "PositionOut",
+        "type": "object"
+      },
+      "RejectionOut": {
+        "properties": {
+          "at": {
+            "title": "At"
+          },
+          "check": {
+            "title": "Check"
+          },
+          "quantity": {
+            "title": "Quantity"
+          },
+          "reason": {
+            "title": "Reason"
+          },
+          "side": {
+            "title": "Side"
+          },
+          "symbol": {
+            "title": "Symbol"
+          }
+        },
+        "required": [
+          "at",
+          "symbol",
+          "side",
+          "quantity",
+          "check",
+          "reason"
+        ],
+        "title": "RejectionOut",
+        "type": "object"
+      },
+      "RiskOut": {
+        "properties": {
+          "as_of": {
+            "title": "As Of"
+          },
+          "circuit_breaker": {},
+          "gross_exposure": {
+            "title": "Gross Exposure"
+          },
+          "limits": {
+            "title": "Limits"
+          },
+          "orders_last_minute": {
+            "title": "Orders Last Minute"
+          },
+          "orders_today": {
+            "title": "Orders Today"
+          },
+          "recent_rejections": {
+            "title": "Recent Rejections"
+          }
+        },
+        "required": [
+          "limits",
+          "orders_last_minute",
+          "orders_today",
+          "gross_exposure",
+          "circuit_breaker",
+          "recent_rejections",
+          "as_of"
+        ],
+        "title": "RiskOut",
+        "type": "object"
+      },
+      "StatusOut": {
+        "properties": {
+          "as_of": {
+            "title": "As Of"
+          },
+          "controls_enabled": {
+            "title": "Controls Enabled"
+          },
+          "mode": {
+            "title": "Mode"
+          },
+          "pause_reason": {
+            "title": "Pause Reason"
+          },
+          "paused": {
+            "title": "Paused"
+          },
+          "paused_at": {
+            "title": "Paused At"
+          },
+          "reconciliation_issues": {
+            "title": "Reconciliation Issues"
+          },
+          "reconciliation_ok": {
+            "title": "Reconciliation Ok"
+          },
+          "risk_halted": {
+            "title": "Risk Halted"
+          },
+          "symbols": {
+            "title": "Symbols"
+          }
+        },
+        "required": [
+          "paused",
+          "pause_reason",
+          "paused_at",
+          "risk_halted",
+          "mode",
+          "symbols",
+          "controls_enabled",
+          "as_of"
+        ],
+        "title": "StatusOut",
+        "type": "object"
+      },
+      "TradeOut": {
+        "properties": {
+          "commission": {
+            "title": "Commission"
+          },
+          "entry_price": {
+            "title": "Entry Price"
+          },
+          "entry_time": {
+            "title": "Entry Time"
+          },
+          "exit_price": {
+            "title": "Exit Price"
+          },
+          "exit_time": {
+            "title": "Exit Time"
+          },
+          "net_pnl": {
+            "title": "Net Pnl"
+          },
+          "pnl_pct": {
+            "title": "Pnl Pct"
+          },
+          "quantity": {
+            "title": "Quantity"
+          },
+          "side": {
+            "title": "Side"
+          },
+          "strategy": {
+            "title": "Strategy"
+          },
+          "symbol": {
+            "title": "Symbol"
+          },
+          "trade_id": {
+            "title": "Trade Id"
+          }
+        },
+        "required": [
+          "trade_id",
+          "symbol",
+          "side",
+          "quantity",
+          "entry_price",
+          "exit_price",
+          "entry_time",
+          "exit_time",
+          "commission",
+          "net_pnl",
+          "pnl_pct",
+          "strategy"
+        ],
+        "title": "TradeOut",
+        "type": "object"
+      },
+      "TradePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TradeOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "TradePage",
+        "type": "object"
+      },
+      "TransferConfirmIn": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "challenge": {
+            "title": "Challenge",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge",
+          "amount"
+        ],
+        "title": "TransferConfirmIn",
+        "type": "object"
+      },
+      "TransferCreatedOut": {
+        "properties": {
+          "challenge": {
+            "title": "Challenge",
+            "type": "string"
+          },
+          "transfer": {
+            "$ref": "#/components/schemas/TransferOut"
+          }
+        },
+        "required": [
+          "transfer",
+          "challenge"
+        ],
+        "title": "TransferCreatedOut",
+        "type": "object"
+      },
+      "TransferOut": {
+        "properties": {
+          "amount": {
+            "title": "Amount"
+          },
+          "bank_account_id": {
+            "title": "Bank Account Id"
+          },
+          "confirm_by": {
+            "title": "Confirm By"
+          },
+          "created_at": {
+            "title": "Created At"
+          },
+          "currency": {
+            "title": "Currency"
+          },
+          "direction": {
+            "title": "Direction"
+          },
+          "failure_reason": {
+            "title": "Failure Reason"
+          },
+          "provider": {
+            "title": "Provider"
+          },
+          "status": {
+            "title": "Status"
+          },
+          "transfer_id": {
+            "title": "Transfer Id"
+          },
+          "updated_at": {
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "transfer_id",
+          "direction",
+          "amount",
+          "currency",
+          "bank_account_id",
+          "status",
+          "created_at",
+          "updated_at",
+          "confirm_by",
+          "provider",
+          "failure_reason"
+        ],
+        "title": "TransferOut",
+        "type": "object"
+      },
+      "TransferRequestIn": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "bank_account_id": {
+            "title": "Bank Account Id",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "deposit",
+              "withdrawal"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "direction",
+          "amount",
+          "bank_account_id",
+          "idempotency_key"
+        ],
+        "title": "TransferRequestIn",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Generated by scripts/export_openapi.py. Do not edit; the server code is the source of truth. The live server does not serve this document.",
+    "title": "trading-ai private API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/account": {
+      "get": {
+        "operationId": "account_api_v1_account_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Account"
+      }
+    },
+    "/api/v1/activity": {
+      "get": {
+        "operationId": "activity_api_v1_activity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActivityOut"
+                  },
+                  "title": "Response Activity Api V1 Activity Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activity"
+      }
+    },
+    "/api/v1/control/kill": {
+      "post": {
+        "operationId": "kill_api_v1_control_kill_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kill"
+      }
+    },
+    "/api/v1/control/pause": {
+      "post": {
+        "operationId": "pause_api_v1_control_pause_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PauseIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause"
+      }
+    },
+    "/api/v1/control/resume": {
+      "post": {
+        "operationId": "resume_api_v1_control_resume_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Resume"
+      }
+    },
+    "/api/v1/equity": {
+      "get": {
+        "operationId": "equity_api_v1_equity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "1m",
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "points",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 2000,
+              "minimum": 10,
+              "title": "Points",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Equity"
+      }
+    },
+    "/api/v1/funding": {
+      "get": {
+        "operationId": "funding_summary_api_v1_funding_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FundingSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Funding Summary"
+      }
+    },
+    "/api/v1/funding/transfers": {
+      "get": {
+        "operationId": "list_transfers_api_v1_funding_transfers_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TransferOut"
+                  },
+                  "title": "Response List Transfers Api V1 Funding Transfers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Transfers"
+      },
+      "post": {
+        "operationId": "request_transfer_api_v1_funding_transfers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Transfer"
+      }
+    },
+    "/api/v1/funding/transfers/{transfer_id}/cancel": {
+      "post": {
+        "operationId": "cancel_transfer_api_v1_funding_transfers__transfer_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Transfer"
+      }
+    },
+    "/api/v1/funding/transfers/{transfer_id}/confirm": {
+      "post": {
+        "operationId": "confirm_transfer_api_v1_funding_transfers__transfer_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transfer_id",
+            "required": true,
+            "schema": {
+              "title": "Transfer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Transfer"
+      }
+    },
+    "/api/v1/performance": {
+      "get": {
+        "operationId": "performance_api_v1_performance_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "Range",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformanceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Performance"
+      }
+    },
+    "/api/v1/pnl/daily": {
+      "get": {
+        "operationId": "pnl_daily_api_v1_pnl_daily_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 366,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DailyPnlOut"
+                  },
+                  "title": "Response Pnl Daily Api V1 Pnl Daily Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pnl Daily"
+      }
+    },
+    "/api/v1/positions": {
+      "get": {
+        "operationId": "positions_api_v1_positions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PositionOut"
+                  },
+                  "title": "Response Positions Api V1 Positions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Positions"
+      }
+    },
+    "/api/v1/risk": {
+      "get": {
+        "operationId": "risk_api_v1_risk_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Risk"
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "get_status_api_v1_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Status"
+      }
+    },
+    "/api/v1/trades": {
+      "get": {
+        "operationId": "trades_api_v1_trades_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TradePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trades"
+      }
+    }
+  }
+}

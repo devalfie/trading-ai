@@ -1,0 +1,12 @@
+{
+  "as_of": "2026-12-20T03:26:45Z",
+  "controls_enabled": true,
+  "mode": "paper",
+  "pause_reason": "contract",
+  "paused": true,
+  "paused_at": "2026-12-20T03:26:45Z",
+  "reconciliation_issues": [],
+  "reconciliation_ok": null,
+  "risk_halted": false,
+  "symbols": []
+}
