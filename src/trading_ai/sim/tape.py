@@ -21,6 +21,11 @@ class TapeProvider:
         self._tape = {sym: _utc_index(df) for sym, df in tape.items()}
         self._max = max_bars
 
+    @property
+    def tape(self) -> dict[str, pd.DataFrame]:
+        """The full normalised tape (UTC index, sorted), without the ``max_bars`` trim."""
+        return dict(self._tape)
+
     def get_bars(self, symbol: str, timeframe: Any = None, start: datetime | None = None,
                  end: datetime | None = None, limit: int | None = None) -> pd.DataFrame:
         df = self._tape.get(symbol)

@@ -115,7 +115,7 @@ class SimRunner:
         if not tape:
             return SimResult()
         provider = TapeProvider(tape, max_bars=self._max_history)
-        tape = {s: provider.get_bars(s) for s in tape}   # normalised (UTC, sorted)
+        tape = provider.tape   # normalised (UTC, sorted), untrimmed
         index = sorted(set().union(*(df.index for df in tape.values())))
         clock = SimClock(index[0])
         result = SimResult()
