@@ -60,7 +60,7 @@ def _transfer(conn, tid, direction, cents_, status, created, updated):
     conn.execute(insert(fs.transfers).values(
         transfer_id=tid, direction=direction, amount_cents=cents_, currency="USD",
         bank_account_id="b1", status=status, idempotency_key=tid, provider="manual",
-        requested_via="cli", created_at=created, updated_at=updated))
+        requested_via="cli", created_at=created, updated_at=updated, book=BOOK))
 
 
 @pytest.fixture

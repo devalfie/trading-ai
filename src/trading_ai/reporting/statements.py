@@ -126,7 +126,7 @@ def build_statement(engine: Engine, book: str, period: Period, *,
 
     # Funding flows, same timing rule the engine and analytics use.
     if include_funding:
-        for t in sources.transfers(engine):
+        for t in sources.transfers(engine, book):
             at = sources.flow_time(t)
             if at is None or not period.contains(at):
                 continue

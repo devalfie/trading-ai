@@ -36,7 +36,6 @@ from pathlib import Path
 from typing import Any
 
 import click
-from loguru import logger
 
 from trading_ai.cli.ui import console, error, info, print_banner, rule, section, success, tip, warn
 
@@ -64,20 +63,10 @@ def _load_env_file(env_path: Path | str = ".env") -> None:
 # ── Logging ──────────────────────────────────────────────────
 
 def _configure_logging(log_level: str = "WARNING", log_file: str | None = None) -> None:
-    logger.remove()
-    logger.add(
-        sys.stderr,
-        level=log_level,
-        format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | "
-               "<cyan>{name}</cyan> — <level>{message}</level>",
-        colorize=True,
-    )
-    if log_file:
-        # TRADING_AI_LOG_JSON=1 writes one JSON object per line, ready for a
-        # log shipper (Loki, Vector, journald) on a server.
-        json_logs = os.environ.get("TRADING_AI_LOG_JSON", "").strip().lower() in ("1", "true", "yes")
-        logger.add(log_file, level="DEBUG", rotation="10 MB", retention="7 days",
-                   compression="gz", serialize=json_logs)
+    # Human-readable console by default; TRADING_AI_LOG_JSON=1 → JSON lines
+    # (console and file) with cycle/order ids for a log shipper.
+    from trading_ai.observability.logging import configure_logging
+    configure_logging(log_level, log_file)
 
 
 # ── Root group ────────────────────────────────────────────────
@@ -689,7 +678,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                             else ManualProvider())
         try:
             funding_service = FundingService(
-                FundingStore(recorder.store.engine), funding_provider,
+                FundingStore(recorder.store.engine, book=recorder.book), funding_provider,
                 available_cash=lambda: broker.get_account().cash,
                 limits=FundingLimits.from_env(),
                 on_flow=lambda amount, t: engine.record_cash_flow(amount, t.transfer_id),
@@ -1072,6 +1061,10 @@ from trading_ai.cli.reports import statement as _statement_cmd  # noqa: E402
 
 for _cmd in (_statement_cmd, _gains_cmd, _export_cmd, _retention_group):
     cli.add_command(_cmd)
+
+from trading_ai.cli.db import db as _db_group  # noqa: E402
+
+cli.add_command(_db_group)
 
 
 

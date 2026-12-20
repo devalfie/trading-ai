@@ -68,7 +68,7 @@ def store(tmp_path):
 def _add_funding(st: TradingStore) -> None:
     fs.metadata.create_all(st.engine)
     base = {"currency": "USD", "bank_account_id": "b1", "provider": "simulated",
-            "requested_via": "phone", "confirm_attempts": 0}
+            "requested_via": "phone", "confirm_attempts": 0, "book": BOOK}
     with st.engine.begin() as conn:
         conn.execute(insert(fs.transfers), [
             {**base, "transfer_id": "d1", "direction": "deposit", "amount_cents": 1_000_000,
@@ -83,8 +83,10 @@ def _add_funding(st: TradingStore) -> None:
              "created_at": NOW - timedelta(hours=4), "updated_at": NOW - timedelta(hours=4)},
         ])
         conn.execute(insert(fs.ledger), [
-            {"txn_id": "x1", "account": "cash", "amount_cents": 1_000_000, "created_at": NOW},
-            {"txn_id": "x1", "account": "bank", "amount_cents": -1_000_000, "created_at": NOW},
+            {"txn_id": "x1", "account": "cash", "amount_cents": 1_000_000, "created_at": NOW,
+             "book": BOOK},
+            {"txn_id": "x1", "account": "bank", "amount_cents": -1_000_000, "created_at": NOW,
+             "book": BOOK},
         ])
         conn.execute(insert(fs.audit_log), [
             {"at": NOW, "actor": "phone-control", "action": "control.pause", "result": "ok",

@@ -122,6 +122,9 @@ class DashboardData:
         stmt = select(t.c.direction, t.c.status, t.c.amount_cents,
                       t.c.created_at, t.c.updated_at).where(
             t.c.status.in_(["settled", "submitted"])).limit(self.max_rows)
+        book = self.default_book()
+        if book is not None:
+            stmt = stmt.where(t.c.book == book)
         out: list[Flow] = []
         with self.store.engine.connect() as conn:
             for r in conn.execute(stmt).mappings():
@@ -270,7 +273,7 @@ class DashboardData:
         if not self._has_table("funding_transfers"):
             return None
         from trading_ai.funding.store import FundingStore
-        fstore = FundingStore(self.store.engine)
+        fstore = FundingStore(self.store.engine, book=self.default_book())
         bal = fstore.balances()
         transfers = [
             {"transfer_id": t.transfer_id, "direction": t.direction.value,

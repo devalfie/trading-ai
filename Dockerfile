@@ -43,6 +43,7 @@ COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 COPY config/ ./config/
 COPY scripts/backup.py ./scripts/backup.py
+COPY scripts/dr_drill.py ./scripts/dr_drill.py
 COPY deploy/run-engine.sh /usr/local/bin/run-engine
 RUN mkdir -p data/backups logs models/saved \
     && chown -R trader:trader /app \
