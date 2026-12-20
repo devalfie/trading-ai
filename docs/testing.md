@@ -1,0 +1,134 @@
+# Testing
+
+trading-ai has three layers of tests. All of them run offline: no market data
+from the internet, no broker account, no real database.
+
+| Layer | Where | What it proves | Time |
+|---|---|---|---|
+| Unit | `tests/unit/` | each module on its own (risk limits, funding rules, API auth, …) | ~1 min |
+| End-to-end | `tests/e2e/` | the whole system wired together behaves correctly | ~5 s |
+| Soak | `scripts/soak.py` | the whole system keeps behaving correctly over thousands of cycles | 5–30 s |
+
+## Setup
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+```
+
+## Running
+
+```bash
+# everything pytest knows about
+.venv/bin/pytest -q --no-cov
+
+# one layer
+.venv/bin/pytest -q --no-cov tests/unit
+.venv/bin/pytest -q --no-cov tests/e2e
+
+# soak (defaults: 500 cycles, 3 symbols, restart every 100 cycles)
+.venv/bin/python scripts/soak.py
+.venv/bin/python scripts/soak.py --cycles 5000 --seed 7 --restart-every 250 --progress 500
+```
+
+Run the e2e tests and a soak run before merging anything that touches the
+engine, broker, storage, funding or API code.
+
+## End-to-end tests
+
+`tests/e2e/harness.py` builds one complete "process" the same way
+`trading-ai run --paper-book NAME --with-api` does (it mirrors `main.run` line
+by line): paper broker, decision engine with its risk manager, pre-trade gate,
+circuit breaker and protective exits, the trade recorder on a temporary SQLite
+file, reconciliation, saved exit levels, funding with the simulated provider,
+the audit log, and the phone API with its security middleware.
+
+Three things are swapped so tests are fast and deterministic:
+
+* **Prices** come from `PriceFeed`: synthetic history, then one bar per cycle.
+  Tests can force a move, e.g. `stack.cycle(feed, moves={"AAPL": -0.08})` is an
+  8% gap down.
+* **Signals** come from `ScriptedGenerator`: `stack.generators["AAPL"].push(LONG)`
+  makes the next bar emit a long signal with a stop and target.
+* **The phone** is FastAPI's `TestClient`, using the real read, control and
+  funding tokens (test-only values).
+
+One `stack.cycle(feed)` is one pass of the run loop: new bar → signals →
+orders → exits → save history → funding refresh → reconcile → circuit breaker.
+To test a restart, stop the stack and build a new one on the same database
+(`Checked.restart()` in `conftest.py`).
+
+What the tests cover:
+
+* `test_trading_flow.py`: a signal becomes an order, a position, an activity
+  entry and an equity point; take-profit and stop-loss exits (including a gap
+  through the stop) record trades that show up in `/trades`, `/performance`
+  and `/pnl/daily`; the pre-trade gate blocks an oversized order; the circuit
+  breaker trips on a gap, pauses trading, and resume re-bases it; controls need
+  the control token, kill needs `"KILL"`, and every control call is audited.
+* `test_funding_and_restart.py`: deposit and withdrawal through the phone flow
+  (request → challenge → confirm) move cash but don't count as profit or trip
+  the breaker; only the funding token can move money; a restart restores cash,
+  positions and stop/target levels, reconciles cleanly, doesn't duplicate fills
+  or re-apply transfers, and restored stops still fire; a kill survives a restart.
+* `test_soak_smoke.py`: a 60-cycle soak run passes, so the script keeps working.
+
+### Invariants
+
+`check_invariants(stack, initial_capital, control_actions)` is called after
+every step. It returns the rules that are broken:
+
+1. **Funding ledger balances**: every ledger transaction sums to zero, so all
+   accounts together sum to zero.
+2. **Positions agree**: positions implied by the recorded fills equal the
+   broker's positions.
+3. **Orders are unique and consistent**: every order has a client id, no two
+   share one, and fills never add up to more than the order.
+4. **Cash is conserved**: broker cash = starting capital + net transfers +
+   sells − buys − commission, from the fills in the database.
+5. **History is current**: the last saved balance equals the broker's equity
+   (checked right after a cycle).
+6. **Control actions are audited**: every pause, resume and kill sent from the
+   phone, including refused ones, is in the audit log.
+
+## Soak test
+
+`scripts/soak.py` runs the same stack for N cycles with no sleeping. Each
+cycle prices move randomly, with occasional shocks and gaps (`--shock-prob`,
+`--max-gap`); signals are random (`--p-signal`); an "operator" randomly
+deposits, withdraws, pauses and kills from the phone, resumes a paused engine
+after `--resume-after` cycles, and the process restarts on the same database
+every `--restart-every` cycles. Invariants are checked after every cycle.
+
+The report lists signals, orders, fills, trades, exits, breaker trips, why the
+engine paused, funding activity, restarts, equity and time per cycle:
+
+```
+Soak test report
+────────────────
+cycles      2000  (seed 2, symbols AAPL, MSFT, NVDA)
+trading     898 signals, 112 orders, 112 fills, 32 closed trades, 29 protective exits
+safety      0 breaker trips, 0 reconciliation pauses, 7 kills, 8 pauses, 14 resumes
+funding     33 deposits, 13 withdrawals, 11 refused, net +89,793.14
+process     7 restarts, 105 price shocks
+equity      100,000.00 → 192,546.22
+timing      per cycle p50 4.79 ms, p95 7.72 ms, max 16.36 ms; total 25.12 s
+result      PASS: no invariant violations
+```
+
+(Equity grows mostly from the random deposits; refused transfers are ones the
+funding limits correctly turned down, such as the daily withdrawal cap.)
+
+It exits with status 1 if any invariant broke, any cycle raised, or the p95
+cycle time is over `--max-cycle-ms`. Useful flags: `--fail-fast`, `--json
+report.json`, `--db path.db` (keep the database to inspect it), `--verbose`
+(engine logs and tracebacks), `--allow-short` (see below).
+
+## Known issues found by these tests
+
+* **Paper shorts are not tracked** (`test_paper_short_is_a_real_position`, marked
+  `xfail`). `PaperBroker` never opens a short position: a sell with no position
+  adds the proceeds to cash and nothing else, so a paper short is free money and
+  the recorded ledger no longer matches the broker (reconciliation pauses the
+  engine). `python scripts/soak.py --allow-short` shows it. The test is
+  `strict`, so it fails as soon as the bug is fixed; then remove the marker.
