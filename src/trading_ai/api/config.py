@@ -26,6 +26,7 @@ DEFAULT_ALLOWED_NETWORKS: tuple[str, ...] = (
 MIN_TOKEN_LENGTH = 32
 TOKEN_ENV_VAR = "TRADING_API_TOKEN"
 CONTROL_TOKEN_ENV_VAR = "TRADING_API_CONTROL_TOKEN"
+FUNDING_TOKEN_ENV_VAR = "TRADING_API_FUNDING_TOKEN"
 
 
 class ApiConfigError(ValueError):
@@ -44,9 +45,12 @@ class ApiSettings:
     control_token  — separate token for pause/resume. If unset, the control
                      endpoints are switched off, so a leaked read token can
                      never change how the engine behaves.
+    funding_token  — separate token for deposit/withdraw requests. If unset,
+                     money can't be moved from the phone at all.
     """
     token: str
     control_token: str | None = None
+    funding_token: str | None = None
     host: str = "127.0.0.1"
     port: int = 8765
     allowed_networks: tuple[str, ...] = DEFAULT_ALLOWED_NETWORKS
@@ -70,6 +74,16 @@ class ApiSettings:
             if secrets.compare_digest(self.control_token, self.token):
                 raise ApiConfigError(
                     f"{CONTROL_TOKEN_ENV_VAR} must be different from {TOKEN_ENV_VAR}."
+                )
+        if self.funding_token is not None:
+            if len(self.funding_token) < MIN_TOKEN_LENGTH:
+                raise ApiConfigError(
+                    f"{FUNDING_TOKEN_ENV_VAR} must be at least {MIN_TOKEN_LENGTH} characters."
+                )
+            others = [self.token] + ([self.control_token] if self.control_token else [])
+            if any(secrets.compare_digest(self.funding_token, o) for o in others):
+                raise ApiConfigError(
+                    f"{FUNDING_TOKEN_ENV_VAR} must be different from the read and control tokens."
                 )
         nets = tuple(ipaddress.ip_network(n, strict=False) for n in self.allowed_networks)
         object.__setattr__(self, "_networks", nets)
@@ -117,6 +131,7 @@ class ApiSettings:
         return cls(
             token=token,
             control_token=os.environ.get(CONTROL_TOKEN_ENV_VAR) or None,
+            funding_token=os.environ.get(FUNDING_TOKEN_ENV_VAR) or None,
             host=host or os.environ.get("TRADING_API_HOST", "127.0.0.1"),
             port=port or int(os.environ.get("TRADING_API_PORT", "8765")),
             allow_any_bind_host=allow_any_bind_host,

@@ -124,6 +124,28 @@ Limits, `orders_last_minute`, `orders_today`, `gross_exposure`, `circuit_breaker
 `POST /api/v1/control/kill` with `{"confirm": "KILL", "reason": "…"}`: pause and close
 every position. `POST /api/v1/control/resume` also clears a breaker trip or kill.
 
+## Funding (v1.1)
+
+Rules and setup: `docs/funding.md`. Money is sent as **decimal strings**, never floats.
+Errors from funding calls return `{"detail": "...", "code": "..."}`; show `detail`.
+
+* `GET /api/v1/funding` (read): `currency`, `provider` (`simulated|manual`), `manual_url`
+  (open this after confirming a manual transfer), `transfers_enabled`,
+  `available_to_withdraw`, `pending_deposits`, `pending_withdrawals`, `net_deposited`,
+  `withdrawn_today`, `limits`, `accounts: [{account_id, label, last4, withdrawals_allowed_from}]`.
+  `404` = funding not set up.
+* `GET /api/v1/funding/transfers?limit=50` (read): `[{transfer_id, direction, amount, currency,
+  bank_account_id, status, created_at, updated_at, confirm_by, provider, failure_reason}]`.
+  `status`: `awaiting_confirmation|submitted|settled|failed|cancelled|expired`.
+* `POST /api/v1/funding/transfers` (**funding token**): body
+  `{"direction": "withdrawal", "amount": "250.00", "bank_account_id": "ba_…",
+  "idempotency_key": "<uuid generated once per user action>"}` → `201`
+  `{"transfer": {...}, "challenge": "…"}`.
+* `POST /api/v1/funding/transfers/{id}/confirm` (**funding token**): after biometric and the
+  user typing the amount again: `{"challenge": "…", "amount": "250.00"}` → transfer.
+  `403 confirmation_mismatch` on a wrong amount; 5 wrong tries cancel it.
+* `POST /api/v1/funding/transfers/{id}/cancel` (**funding token**).
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

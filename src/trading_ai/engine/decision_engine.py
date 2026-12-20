@@ -80,6 +80,14 @@ class _PortfolioTracker:
         self._daily_pnl_start: float | None = None
         self._weekly_pnl_start: float | None = None
 
+    def record_flow(self, amount: float) -> None:
+        self.initial_capital += amount
+        self.peak_equity = max(self.peak_equity + amount, 0.0)
+        if self._daily_pnl_start is not None:
+            self._daily_pnl_start += amount
+        if self._weekly_pnl_start is not None:
+            self._weekly_pnl_start += amount
+
     def snapshot(self, broker: AbstractBroker) -> PortfolioSnapshot:
         """Pull current account state from broker and build a snapshot."""
         try:
@@ -389,6 +397,18 @@ class DecisionEngine:
     @property
     def risk_halted(self) -> bool:
         return self._risk.is_halted
+
+    def record_cash_flow(self, amount: float, note: str = "") -> None:
+        """
+        A deposit (+) or withdrawal (−) settled. Shift every P&L baseline by
+        the same amount so it isn't counted as profit or as a loss (and can't
+        trip the circuit breaker).
+        """
+        self._breaker.record_flow(amount)
+        self._portfolio.record_flow(amount)
+        kind = "deposit" if amount > 0 else "withdrawal"
+        self._activity.record("funding", f"{kind.capitalize()} of {abs(amount):,.2f} settled"
+                              + (f" ({note})" if note else ""), amount=amount)
 
     def attach_reconciler(self, reconciler: Reconciler) -> None:
         self._reconciler = reconciler

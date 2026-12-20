@@ -140,6 +140,14 @@ class PaperBroker(AbstractBroker):
                     self._prices.setdefault(p.symbol, p.last_price)
         logger.info(f"PaperBroker restored — cash={cash:,.2f}, positions={len(positions)}")
 
+    def adjust_cash(self, amount: float) -> None:
+        """Simulated deposit (+) or withdrawal (−). Used by the funding SimulatedProvider."""
+        with self._lock:
+            if self._capital + amount < -1e-9:
+                raise ValueError("withdrawal larger than paper cash")
+            self._capital += amount
+        logger.info(f"PaperBroker cash adjusted by {amount:+,.2f} → {self._capital:,.2f}")
+
     # ── Price Management ─────────────────────────────────────
 
     def set_price(self, symbol: str, price: float) -> None:
