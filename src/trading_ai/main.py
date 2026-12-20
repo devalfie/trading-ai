@@ -623,6 +623,30 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
                 console.print(f"    [muted]{issue}[/muted]")
         engine.attach_reconciler(reconciler)
 
+    # Deposits / withdrawals. Paper: simulated, only for a named --paper-book
+    # (an unnamed paper run is thrown away on exit). Real broker: manual —
+    # confirmed here, completed by you on the broker's website.
+    funding_service = None
+    if recorder is not None and (broker_name != "paper" or paper_book):
+        from trading_ai.funding import (
+            FundingLimits,
+            FundingService,
+            FundingStore,
+            ManualProvider,
+            SimulatedProvider,
+        )
+        provider = SimulatedProvider(broker) if broker_name == "paper" else ManualProvider()
+        try:
+            funding_service = FundingService(
+                FundingStore(recorder.store.engine), provider,
+                available_cash=lambda: broker.get_account().cash,
+                limits=FundingLimits.from_env(),
+                on_flow=lambda amount, t: engine.record_cash_flow(amount, t.transfer_id),
+            )
+            info(f"Funding  : {provider.name} transfers")
+        except Exception as exc:
+            warn(f"Funding disabled: {exc}")
+
     if with_dashboard:
         import threading
 
@@ -658,7 +682,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             trade_source = StoredTradeSource(
                 recorder.store, book=None if shared else recorder.book)
             history = HistorySource(recorder.store, book=recorder.book)
-        start_api_thread(engine, api_settings, trade_source, history)
+            if funding_service is not None:
+                history.flows = funding_service.flows
+        start_api_thread(engine, api_settings, trade_source, history, funding_service)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
@@ -698,6 +724,8 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
             if recorder is not None:
                 recorder.sync(broker)
+                if funding_service is not None:
+                    funding_service.refresh()
                 engine.reconcile()
             tripped = engine.check_risk()
             if tripped:
@@ -857,6 +885,12 @@ def mobile_token(control: bool) -> None:
 # ══════════════════════════════════════════════════════════════
 #  Module entry point
 # ══════════════════════════════════════════════════════════════
+
+# ── Funding admin (bank accounts, manual settlement, audit) ──
+from trading_ai.cli.funding import funding as _funding_group  # noqa: E402
+
+cli.add_command(_funding_group)
+
 
 if __name__ == "__main__":
     cli()

@@ -155,10 +155,21 @@ def test_trades_cursor_pagination(engine: DecisionEngine, broker: PaperBroker) -
     assert c.get("/api/v1/trades", headers=_h(READ), params={"cursor": "!!"}).status_code == 400
 
 
-def test_no_money_moving_or_order_routes(engine: DecisionEngine) -> None:
-    paths = {r.path for r in create_app(engine, ApiSettings(token=READ)).routes}
-    for word in ("deposit", "withdraw", "order", "transfer"):
-        assert not any(word in p for p in paths)
+def test_no_order_routes_and_money_only_under_funding(engine: DecisionEngine) -> None:
+    """Guard rail: the phone can never place orders, and every route that can
+    change anything is on this exact list. Adding one must be deliberate."""
+    routes = create_app(engine, ApiSettings(token=READ)).routes
+    paths = {r.path for r in routes}
+    assert not any("order" in p for p in paths)
+    for p in paths:
+        if any(w in p for w in ("deposit", "withdraw", "transfer")):
+            assert p.startswith("/api/v1/funding/")
+    writes = {r.path for r in routes if set(getattr(r, "methods", ())) - {"GET", "HEAD"}}
+    assert writes == {
+        "/api/v1/control/pause", "/api/v1/control/resume", "/api/v1/control/kill",
+        "/api/v1/funding/transfers", "/api/v1/funding/transfers/{transfer_id}/confirm",
+        "/api/v1/funding/transfers/{transfer_id}/cancel",
+    }
 
 
 # ── pause / resume ───────────────────────────────────────────

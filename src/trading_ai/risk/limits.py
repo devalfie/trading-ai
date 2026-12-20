@@ -306,6 +306,15 @@ class CircuitBreaker:
                 s.peak_equity = equity
                 s.daily_loss_pct = s.drawdown_pct = 0.0
 
+    def record_flow(self, amount: float) -> None:
+        """A deposit (+) or withdrawal (−) moved equity; it isn't a gain or loss."""
+        with self._lock:
+            s = self._s
+            if s.day_start_equity is not None:
+                s.day_start_equity = max(s.day_start_equity + amount, 0.0)
+            if s.peak_equity is not None:
+                s.peak_equity = max(s.peak_equity + amount, 0.0)
+
     @property
     def tripped(self) -> bool:
         return self._s.tripped

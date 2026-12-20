@@ -9,7 +9,7 @@ fields can be added without breaking the app.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, field_serializer
 
@@ -247,3 +247,66 @@ class ActivityOut(_UtcModel):
     level: str
     message: str
     symbol: str | None
+
+
+class BankAccountOut(_UtcModel):
+    account_id: str
+    label: str
+    last4: str
+    withdrawals_allowed_from: datetime
+
+
+class FundingSummaryOut(_UtcModel):
+    currency: str
+    provider: str
+    manual_url: str | None
+    transfers_enabled: bool
+    available_to_withdraw: float
+    pending_deposits: float
+    pending_withdrawals: float
+    net_deposited: float
+    withdrawn_today: float
+    limits: dict[str, float | int]
+    accounts: list[BankAccountOut]
+    as_of: datetime
+
+
+class TransferOut(_UtcModel):
+    transfer_id: str
+    direction: str
+    amount: float
+    currency: str
+    bank_account_id: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    confirm_by: datetime | None
+    provider: str
+    failure_reason: str | None
+
+    @classmethod
+    def build(cls, t: Any) -> TransferOut:
+        return cls(transfer_id=t.transfer_id, direction=t.direction.value,
+                   amount=t.amount_cents / 100.0, currency=t.currency,
+                   bank_account_id=t.bank_account_id, status=t.status.value,
+                   created_at=t.created_at, updated_at=t.updated_at,
+                   confirm_by=t.challenge_expires_at if t.status.value == "awaiting_confirmation"
+                   else None,
+                   provider=t.provider, failure_reason=t.failure_reason)
+
+
+class TransferRequestIn(BaseModel):
+    direction: Literal["deposit", "withdrawal"]
+    amount: str                 # decimal string, e.g. "250.00" (no floats for money)
+    bank_account_id: str
+    idempotency_key: str
+
+
+class TransferCreatedOut(BaseModel):
+    transfer: TransferOut
+    challenge: str              # send back with /confirm; shown once
+
+
+class TransferConfirmIn(BaseModel):
+    challenge: str
+    amount: str                 # the amount typed again by the user
