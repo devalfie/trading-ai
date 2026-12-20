@@ -107,3 +107,21 @@ scripts/android-release.sh --publish     # same, then creates the android-v<vers
   SHA-256, size, certificate) next to the APK. `android/dist/` is git-ignored.
 - `--publish` uses the GitHub CLI (`gh auth login` first). Without `gh`, create a release named
   `android-v<version>` by hand and attach both files from `android/dist/`.
+
+## Trading limits from the phone
+
+Overview → Engine controls → **Trading limits** lists the hard limits the engine checks
+before every order: largest order, largest position, total exposure, orders per day and per
+minute, the daily loss stop and the drawdown stop.
+
+- **Lowering** a limit takes effect on the next order, with no fingerprint (like Pause, it
+  must be quick in an emergency).
+- **Raising** one needs your fingerprint, face or PIN and only takes effect after a waiting
+  period (1 hour by default; `TRADING_CONTROLS_LOOSEN_DELAY_MINUTES`, never under 15). Until
+  then the card shows "Rising to … in N min" with **Cancel the increase**. Lowering the same
+  limit again also cancels it.
+- **The server's `.env` sets the maximum** (`TRADING_LIMIT_*`). The phone can never go above
+  it; raising a maximum needs the server's settings file and a restart.
+- Every change is written to the audit log with the phone that made it
+  (`trading-ai audit verify` checks the chain). Changes survive restarts.
+- Viewing needs the read permission; changing needs the control permission.

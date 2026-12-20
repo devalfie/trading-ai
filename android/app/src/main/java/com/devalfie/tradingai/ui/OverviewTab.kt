@@ -12,6 +12,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +35,7 @@ data class ControlCallbacks(
     val onPause: () -> Unit,
     val onResume: () -> Unit,
     val onKill: () -> Unit,
+    val onLimits: () -> Unit = {},
 )
 
 fun LazyListScope.overviewItems(
@@ -111,6 +113,7 @@ private fun ControlsCard(status: StatusDto?, risk: RiskStatus?, busy: String?, c
                 modifier = Modifier.weight(1f),
             ) { Text("Kill switch") }
         }
+        TextButton(onClick = cb.onLimits) { Text("Trading limits") }
     }
 }
 

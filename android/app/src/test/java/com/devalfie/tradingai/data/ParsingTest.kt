@@ -93,7 +93,7 @@ class ParsingTest {
         assertEquals("The server refused the API token (invalid token).", ApiClient.errorFor(401, """{"detail":"invalid token"}""").message)
         assertEquals("Server error 500.", ApiClient.errorFor(500, "<html>").message)
         // FastAPI validation errors have a list as detail: fall back to a plain message
-        assertEquals("Server error 422.", ApiClient.errorFor(422, """{"detail":[{"loc":["body"]}]}""").message)
+        assertEquals("The server refused that value.", ApiClient.errorFor(422, """{"detail":[{"loc":["body"]}]}""").message)
         assertNull(ApiClient.errorFor(404, null).code)
     }
 

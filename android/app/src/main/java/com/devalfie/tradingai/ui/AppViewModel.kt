@@ -103,6 +103,8 @@ data class UiState(
     /** A newer signed release was found by the daily check (shown as a small banner). */
     val updateAvailable: String? = null,
     val autoUpdateCheck: Boolean = true,
+    /** The trading-limits screen, when open. */
+    val limits: com.devalfie.tradingai.controls.LimitsUi? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -185,7 +187,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is TransferFlow.ConfirmAmount -> cancelOnServer(flow.created.transfer.transferId)
             else -> Unit
         }
-        _state.update { it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null, why = null) }
+        _state.update {
+            it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null, why = null, limits = null)
+        }
     }
 
     fun saveServer(url: String, token: String, controlToken: String, fundingToken: String) {
@@ -288,6 +292,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeWhy() {
         whyRequest = null
         _state.update { it.copy(why = null) }
+    }
+
+    // ── trading limits (bounded controls) ───────────────────
+
+    fun openLimits() {
+        _state.update { it.copy(limits = com.devalfie.tradingai.controls.LimitsUi()) }
+        refreshLimits()
+    }
+
+    fun closeLimits() = _state.update { it.copy(limits = null) }
+
+    fun refreshLimits() {
+        val repo = repository() ?: return
+        _state.update { s -> s.limits?.let { s.copy(limits = it.copy(loading = true, error = null)) } ?: s }
+        viewModelScope.launch {
+            val result = runCatching { repo.limits() }
+            _state.update { s ->
+                val ui = s.limits ?: return@update s
+                s.copy(
+                    limits = ui.copy(
+                        loading = false,
+                        data = result.getOrNull() ?: ui.data,
+                        error = result.exceptionOrNull()?.let { e -> e.message ?: "Couldn't load the limits" },
+                    ),
+                )
+            }
+        }
+    }
+
+    fun editLimit(field: String?) = _state.update { s -> s.limits?.let { s.copy(limits = it.copy(editing = field)) } ?: s }
+
+    /** Call for a loosening only after biometric confirmation; tightening needs none. */
+    fun changeLimit(field: String, value: Double) {
+        val controls = repository()?.controls ?: return
+        val ui = _state.value.limits ?: return
+        if (ui.busy) return
+        _state.update { it.copy(limits = ui.copy(busy = true, editing = null, error = null)) }
+        viewModelScope.launch {
+            val result = runCatching { controls.changeLimits(mapOf(field to value)) }
+            _state.update { s ->
+                val cur = s.limits ?: return@update s
+                val res = result.getOrNull()
+                val change = res?.changes?.firstOrNull()
+                s.copy(
+                    limits = cur.copy(
+                        busy = false,
+                        data = res?.let { r -> cur.data?.copy(limits = r.limits) ?: com.devalfie.tradingai.controls.LimitsDto(r.limits) } ?: cur.data,
+                        error = result.exceptionOrNull()?.let { e -> e.message ?: "The server didn't accept the change" },
+                    ),
+                    notice = when (change?.state) {
+                        "applied" -> "Limit lowered. It applies to the next order."
+                        "pending" -> "Increase requested. It takes effect ${com.devalfie.tradingai.controls.LimitRules.pendingLabel(change.effectiveAt)}."
+                        "unchanged" -> "No change"
+                        else -> s.notice
+                    },
+                )
+            }
+        }
+    }
+
+    fun cancelPendingLimit(field: String) {
+        val controls = repository()?.controls ?: return
+        viewModelScope.launch {
+            val result = runCatching { controls.cancelPendingLimit(field) }
+            _state.update { it.copy(notice = if (result.isSuccess) "Increase cancelled" else result.exceptionOrNull()?.message) }
+            refreshLimits()
+        }
     }
 
     // ── app updates ─────────────────────────────────────────

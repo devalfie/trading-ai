@@ -193,6 +193,26 @@ class ScreensTest {
         assertTrue(vm.state.value.snapshot?.funding?.let { true } ?: false)
     }
 
+    @Test fun `trading limits open from overview, lower at once, raise later`() {
+        val vm = start()
+        scrollTo("Trading limits")
+        rule.onNodeWithText("Trading limits").performClick()
+        settle()
+        rule.onAllNodesWithText("Largest single order").onFirst().assertExists()
+        vm.changeLimit("max_order_value", 5_000.0)          // lower: applies now
+        settle()
+        val order = { vm.state.value.limits!!.data!!.limits.first { it.field == "max_order_value" } }
+        assertEquals(5_000.0, order().value, 0.0)
+        vm.changeLimit("max_order_value", 20_000.0)         // raise: pending (the UI asks for biometrics first)
+        settle()
+        assertEquals(5_000.0, order().value, 0.0)
+        assertEquals(20_000.0, order().pending!!.value, 0.0)
+        rule.onNodeWithText("Cancel the increase").assertExists()
+        vm.cancelPendingLimit("max_order_value")
+        settle()
+        assertEquals(null, order().pending)
+    }
+
     @Test fun `settings shows alerts and update options`() {
         start()
         rule.onNodeWithText("Settings").performClick()
