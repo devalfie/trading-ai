@@ -75,6 +75,12 @@ On Windows, `START.bat` runs the setup steps for you (`start.sh` on macOS and Li
 
 Closed trades are paired from fills with the average-cost method. Paper-broker runs start from fresh capital, so each run is its own "book"; a real broker account is one book across runs, so a position opened before a restart still closes into one trade. In code, `trading_ai.storage.TradingStore` reads everything back as plain dicts, and `StoredTradeSource` returns `core.models.Trade` objects.
 
+## Private phone API
+
+`trading-ai run ... --with-api` starts a small, token-protected, read-only API
+(plus pause/resume behind a second token) for the Android app, reachable only
+over Tailscale. See [docs/private-api.md](docs/private-api.md).
+
 ## Docker
 
 ```bash
@@ -106,5 +112,11 @@ python -m pytest
 | `tests/` | pytest suite |
 
 ## Limitations
+
+## Safety defaults
+
+- The dashboard listens on `127.0.0.1` only. To expose it on your network, pass `--host 0.0.0.0` or set `DASHBOARD_HOST`; it has no login, so only do this behind a VPN or reverse proxy with auth. Debug mode is refused on non-local addresses.
+- `trading-ai run --broker alpaca --live` asks you to type `LIVE` before any real-money session starts. For unattended starts, pass `--confirm-live` or set `TRADING_AI_CONFIRM_LIVE=I_UNDERSTAND_REAL_MONEY`. With no terminal and no confirmation, it exits without trading.
+- Docker Compose publishes the dashboard and Redis on `127.0.0.1` only.
 
 Back-test results depend heavily on data quality, costs and the period tested, and past performance doesn't predict future returns. Live (non-paper) trading is intentionally not the focus of this project.

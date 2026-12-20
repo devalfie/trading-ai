@@ -13,6 +13,7 @@ Commands
   run       Live / paper trading engine
   history   Saved trades, positions and balances
   dashboard Launch the monitoring dashboard (standalone)
+  mobile-token  Generate a token for the private phone API
 
 Examples
 --------
@@ -28,6 +29,7 @@ Examples
 from __future__ import annotations
 
 import os
+import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -49,7 +51,11 @@ def _load_env_file(env_path: Path | str = ".env") -> None:
             continue
         key, _, value = line.partition("=")
         key = key.strip()
-        value = value.strip().strip('"').strip("'")
+        value = value.strip()
+        if value[:1] in ('"', "'") and value[1:].find(value[0]) != -1:
+            value = value[1:1 + value[1:].find(value[0])]   # quoted: keep as-is
+        else:
+            value = re.split(r"\s+#", value, maxsplit=1)[0].strip()  # drop inline comment
         if key and key not in os.environ:
             os.environ[key] = value
 
@@ -441,13 +447,23 @@ def backtest(
               help="Trading timeframe")
 @click.option("--with-dashboard", is_flag=True, default=False,
               help="Launch dashboard at http://localhost:8050")
+@click.option("--confirm-live", is_flag=True, default=False,
+              help="Skip the interactive prompt and confirm real-money trading "
+                   "(for unattended starts). Only used with --broker alpaca --live.")
+@click.option("--with-api", is_flag=True, default=False,
+              help="Start the private phone API (needs TRADING_API_TOKEN)")
+@click.option("--api-host", default=None, metavar="HOST",
+              help="API bind address: 127.0.0.1 (default) or your 100.x Tailscale IP")
+@click.option("--api-port", default=None, type=int, metavar="PORT",
+              help="API port (default 8765)")
 @click.option("--db", "db_url", default=None, envvar="TRADING_AI_DATABASE_URL",
               help="Database URL for trade history "
                    "[default: sqlite:///data/trading.db, env TRADING_AI_DATABASE_URL]")
 @click.option("--no-db", is_flag=True, default=False,
               help="Don't save trades and balances to the database")
 def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
-        capital: float, timeframe: str, with_dashboard: bool,
+        capital: float, timeframe: str, with_dashboard: bool, confirm_live: bool,
+        with_api: bool, api_host: str | None, api_port: int | None,
         db_url: str | None, no_db: bool) -> None:
     """
     🚀 Start the live trading engine (paper or live).
@@ -493,6 +509,12 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             success("Mode: [green]ALPACA PAPER TRADING[/green]")
         else:
             warn("Mode: [red]ALPACA LIVE TRADING[/red] — real money at risk!")
+            from trading_ai.core.safety import confirm_live_trading
+            if not confirm_live_trading(confirm_live):
+                error("Live trading not confirmed. Nothing was started.")
+                tip("Run with --paper, or pass --confirm-live for unattended starts.")
+                sys.exit(1)
+            success("Live trading confirmed.")
     else:
         success("Mode: [green]PAPER BROKER[/green] — no real orders will be placed")
     console.print()
@@ -559,13 +581,40 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
 
     if with_dashboard:
         import threading
+
+        from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
         from trading_ai.dashboard.app import run_dashboard
+        dash_host = resolve_dashboard_host()
+        for msg in check_dashboard_bind(dash_host, debug=False):
+            warn(msg)
         threading.Thread(
             target=run_dashboard,
-            kwargs={"engine": engine, "broker": broker, "port": 8050, "debug": False},
+            kwargs={"engine": engine, "broker": broker, "host": dash_host,
+                    "port": 8050, "debug": False},
             daemon=True,
         ).start()
         success("Dashboard → [highlight]http://localhost:8050[/highlight]")
+
+    if with_api:
+        from trading_ai.api.config import ApiConfigError, ApiSettings
+        from trading_ai.api.server import start_api_thread
+        try:
+            api_settings = ApiSettings.from_env(host=api_host, port=api_port)
+        except ApiConfigError as exc:
+            error(f"Phone API not started: {exc}")
+            return
+        trade_source = None
+        if recorder is not None:
+            from trading_ai.storage import StoredTradeSource
+            # Paper runs each get their own book; show the phone all of them.
+            trade_source = StoredTradeSource(
+                recorder.store, book=None if broker_name == "paper" else recorder.book)
+        start_api_thread(engine, api_settings, trade_source)
+        success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
+                f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
+        if api_settings.host in ("127.0.0.1", "localhost", "::1"):
+            tip(f"Expose it to your phone over HTTPS with: "
+                f"[highlight]tailscale serve --bg {api_settings.port}[/highlight]")
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
 
@@ -697,9 +746,11 @@ def history(db_url: str | None, limit: int, symbol: str | None) -> None:
 # ══════════════════════════════════════════════════════════════
 
 @cli.command()
+@click.option("--host",  default=None,
+              help="Address to listen on (default: $DASHBOARD_HOST or 127.0.0.1)")
 @click.option("--port",  default=8050, show_default=True, help="Port to listen on")
 @click.option("--debug", is_flag=True, default=False,     help="Enable Dash debug mode")
-def dashboard(port: int, debug: bool) -> None:
+def dashboard(host: str | None, port: int, debug: bool) -> None:
     """
     🌐 Launch the monitoring dashboard (standalone — no live engine).
 
@@ -712,9 +763,42 @@ def dashboard(port: int, debug: bool) -> None:
       trading-ai dashboard
       trading-ai dashboard --port 8080
     """
+    from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
+    host = resolve_dashboard_host(host)
+    try:
+        for msg in check_dashboard_bind(host, debug):
+            warn(msg)
+    except ValueError as exc:
+        error(str(exc))
+        sys.exit(1)
     from trading_ai.dashboard.app import run_dashboard
     success(f"Dashboard → [highlight]http://localhost:{port}[/highlight]  [muted](Ctrl+C to stop)[/muted]")
-    run_dashboard(port=port, debug=debug)
+    run_dashboard(host=host, port=port, debug=debug)
+
+
+# ══════════════════════════════════════════════════════════════
+#  MOBILE TOKEN
+# ══════════════════════════════════════════════════════════════
+
+@cli.command("mobile-token")
+@click.option("--control", is_flag=True, default=False,
+              help="Generate a pause/resume control token instead of a read token")
+def mobile_token(control: bool) -> None:
+    """
+    🔑 Generate a random token for the private phone API.
+
+    \b
+    Put it in .env, restart the engine, and enter it in the phone app.
+    To revoke a token, replace it in .env and restart.
+
+    \b
+    Examples:
+      trading-ai mobile-token            # read-only token for the app
+      trading-ai mobile-token --control  # separate token for pause/resume
+    """
+    from trading_ai.api.config import CONTROL_TOKEN_ENV_VAR, TOKEN_ENV_VAR, generate_token
+    var = CONTROL_TOKEN_ENV_VAR if control else TOKEN_ENV_VAR
+    console.print(f"{var}={generate_token()}")
 
 
 # ══════════════════════════════════════════════════════════════
