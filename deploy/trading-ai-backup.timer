@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly Trading AI database backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+# Catch up after the machine was off at 02:30.
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -154,27 +154,78 @@ typecheck: ## Run mypy type checker
 .PHONY: qa
 qa: lint typecheck test ## Run all quality checks (lint + types + tests)
 
-# ── Docker ────────────────────────────────────────────────────
+# ── Deployment (docs/deployment.md, docs/runbook.md) ───────────
+
+COMPOSE    ?= docker compose
+BACKUP     ?= latest
+
+.PHONY: deploy-check
+deploy-check: ## Validate .env before starting (tokens, bind host, live-mode guards)
+	$(PYTHON) deploy/check_env.py .env
+
+.PHONY: deploy-up
+deploy-up: deploy-check ## Build and start engine + nightly backups in the background
+	mkdir -p data logs models
+	$(COMPOSE) up -d --build
+	@echo "Phone over HTTPS (once):  tailscale serve --bg $${TRADING_API_PORT:-8765}"
+
+.PHONY: deploy-down
+deploy-down: ## Stop everything (graceful: positions stay open)
+	$(COMPOSE) down
+
+.PHONY: deploy-restart
+deploy-restart: ## Restart the engine (graceful)
+	$(COMPOSE) restart engine
+
+.PHONY: deploy-logs
+deploy-logs: ## Follow engine logs
+	$(COMPOSE) logs -f --tail 200 engine
+
+.PHONY: deploy-status
+deploy-status: ## Container health + API liveness
+	$(COMPOSE) ps
+	@curl -fsS http://127.0.0.1:$${TRADING_API_PORT:-8765}/healthz && echo || echo "API not answering"
+
+.PHONY: deploy-upgrade
+deploy-upgrade: ## Backup, pull latest main, rebuild, restart
+	$(COMPOSE) run --rm backup create
+	git pull --ff-only
+	$(MAKE) deploy-up
+
+.PHONY: backup
+backup: ## Take a database backup now (works with or without Docker)
+	$(PYTHON) scripts/backup.py create
+
+.PHONY: backup-list
+backup-list: ## List backups
+	$(PYTHON) scripts/backup.py list
+
+.PHONY: backup-verify
+backup-verify: ## Checksum + integrity-check a backup (BACKUP=latest or a file name)
+	$(PYTHON) scripts/backup.py verify $(BACKUP)
+
+.PHONY: restore
+restore: ## Restore a backup (BACKUP=name). Stops the engine first, restarts after
+	$(COMPOSE) stop engine
+	$(COMPOSE) run --rm backup restore $(BACKUP) --yes
+	$(COMPOSE) start engine
 
 .PHONY: docker-build
-docker-build: ## Build Docker image
-	docker build -t trading-ai:latest .
-
-.PHONY: docker-run
-docker-run: ## Run trading engine + dashboard via Docker Compose
-	docker-compose up
+docker-build: ## Build the Docker image only
+	$(COMPOSE) build
 
 .PHONY: docker-test
-docker-test: ## Run tests inside Docker container
-	docker run --rm trading-ai:latest \
-	    python -m pytest tests/unit/ --no-cov -q
+docker-test: ## Run unit tests in a throwaway container
+	docker run --rm -v "$(PWD):/src" -w /src python:3.12-slim \
+	    sh -c 'pip install -q -e ".[dev]" && pytest tests/unit/ --no-cov -q'
 
 .PHONY: docker-backtest
-docker-backtest: ## Run backtest inside Docker
-	docker run --rm \
+docker-backtest: ## Run a backtest inside the image (SYMBOL=AAPL)
+	mkdir -p reports
+	docker run --rm --entrypoint trading-ai \
 	    -v "$(PWD)/reports:/app/reports" \
-	    trading-ai:latest \
-	    trading-ai backtest --symbol $(or $(SYMBOL),AAPL) --start 2022-01-01
+	    trading-ai:local \
+	    backtest --symbol $(or $(SYMBOL),AAPL) --start 2022-01-01 --output reports
 
 # ── Cleanup ───────────────────────────────────────────────────
 
