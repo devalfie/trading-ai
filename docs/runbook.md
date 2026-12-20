@@ -25,6 +25,7 @@ C="Authorization: Bearer $TRADING_API_CONTROL_TOKEN"
 | Status / why paused | Status screen | `curl -H "$R" $API/status` |
 | Risk usage, breaker | Risk screen | `curl -H "$R" $API/risk` |
 | Recent events | Activity | `curl -H "$R" "$API/activity?limit=50"` |
+| Get alerts on the phone | ntfy app, subscribed to your topic | set `TRADING_NOTIFY_NTFY_TOPIC` in `.env`, restart |
 
 ## Start, stop, restart
 
@@ -154,14 +155,25 @@ then `sqlite3 /tmp/restore-test.db "select count(*) from trades"`.
 
 Do this if the phone is lost, a token may have leaked, or on a schedule.
 
-1. New value: `trading-ai mobile-token` (or `--control` / `--funding`).
-   With the package installed on the host there is also a helper that rewrites
-   `.env` atomically:
-   `python -c "from trading_ai.api.security import rotate_token as r; print(r('.env', 'TRADING_API_TOKEN'))"`.
-2. Replace the line in `.env` (keep `chmod 600`).
-3. Restart: `make deploy-restart` or `sudo systemctl restart trading-ai`.
-   The old token stops working immediately.
-4. Enter the new token in the app.
+1. Replace the token in `.env`:
+   - systemd / package on the host:
+     `sudo -u trading .venv/bin/trading-ai rotate-token TRADING_API_TOKEN --env-file .env`
+     (or `TRADING_API_CONTROL_TOKEN` / `TRADING_API_FUNDING_TOKEN`). It rewrites
+     `.env` atomically with mode 600 and prints the new value once.
+   - Docker: `docker compose run --rm --entrypoint trading-ai engine mobile-token`
+     (add `--control` or `--funding`), then paste the line into `.env` in
+     place of the old one.
+2. Restart: `make deploy-restart` or `sudo systemctl restart trading-ai`.
+   The old token stops working at the restart.
+3. Enter the new token in the app.
+
+**Locked out from the phone?** After 10 wrong tokens in 10 minutes the API
+blocks that caller for 15 minutes (`TRADING_API_LOCKOUT_*`). Behind
+`tailscale serve` the caller is your Tailscale identity (the header Tailscale
+adds), so other devices of yours on a different login are not affected. Fix
+the token in the app first; restarting the engine clears the block if you
+can't wait. Write routes are also rate
+limited per token (`TRADING_API_WRITE_*`); a `429` means wait a minute.
 
 Lost phone: rotate **all three**, remove the phone from your tailnet in the
 Tailscale admin console, and check `trading-ai funding audit` for requests
