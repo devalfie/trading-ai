@@ -1,0 +1,43 @@
+# Strategies the engine runs (read by trading_ai.strategies.default_registry().load()).
+#
+# mode:  shadow = run and log intents only, never trade
+#        paper  = trade on paper accounts; shadowed on a live account
+#        live   = trade on paper and live accounts (promotion needs evidence first)
+# capital_budget: share of equity the strategy may use (0-1); also its vote weight
+#                 when several tradable strategies disagree on a symbol.
+# symbols: empty = every traded symbol.
+# Unknown keys or params are an error at start-up.
+
+strategies:
+  # Today's composite signal (trend, momentum, volume, ML, sentiment, regime).
+  # Same threshold and mode the engine uses now (it already trades live when you
+  # run with --live), so wiring this file in changes nothing.
+  - id: composite
+    kind: composite
+    enabled: true
+    mode: live
+    capital_budget: 1.0
+    params:
+      min_composite_score: 0.15
+
+  # Baselines: logged in shadow so the composite has something to beat.
+  - id: ma_cross_20_50
+    kind: ma_cross
+    enabled: true
+    mode: shadow
+    capital_budget: 0.5
+    params:
+      fast: 20
+      slow: 50
+      stop_atr: 2.0
+      target_atr: 4.0
+
+  - id: rsi_reversion_14
+    kind: rsi_reversion
+    enabled: true
+    mode: shadow
+    capital_budget: 0.5
+    params:
+      period: 14
+      oversold: 30
+      overbought: 70
