@@ -12,6 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from trading_ai.funding import schema as s
 from trading_ai.funding.models import BankAccount, Direction, Transfer, TransferStatus
+from trading_ai.storage import chain
 
 
 def _utc(ts: datetime | None) -> datetime | None:
@@ -28,6 +29,7 @@ class FundingStore:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
         s.metadata.create_all(engine)
+        chain.ensure_audit_chain_columns(engine)   # v4 on databases made before the chain
 
     # ── bank accounts ───────────────────────────────────────
 
@@ -165,10 +167,23 @@ class FundingStore:
         values = {"at": _now(), "actor": actor, "action": action, "target": target,
                   "result": result, "detail": json.dumps(detail, default=str, sort_keys=True)}
         if conn is not None:
-            conn.execute(insert(s.audit_log).values(**values))
+            self._append_audit(conn, values)
         else:
             with self.engine.begin() as c:
-                c.execute(insert(s.audit_log).values(**values))
+                self._append_audit(c, values)
+
+    @staticmethod
+    def _append_audit(conn: Connection, values: dict[str, Any]) -> None:
+        """Insert one hash-chained audit row (see storage/chain.py)."""
+        with chain.write_lock():
+            chain.pg_xact_lock(conn, "audit_log")
+            last = conn.execute(select(s.audit_log.c.id, s.audit_log.c.hash)
+                                .order_by(desc(s.audit_log.c.id)).limit(1)).first()
+            row_id = (last.id if last else 0) + 1
+            prev = (last.hash if last and last.hash else chain.GENESIS)
+            fields = {"id": row_id, **values}
+            conn.execute(insert(s.audit_log).values(
+                **fields, prev_hash=prev, hash=chain.link_hash(prev, fields)))
 
     def audit_entries(self, limit: int = 100, action_prefix: str | None = None) -> list[dict[str, Any]]:
         stmt = select(s.audit_log).order_by(desc(s.audit_log.c.id)).limit(limit)
