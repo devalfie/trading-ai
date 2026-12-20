@@ -10,6 +10,7 @@ import threading
 
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
+from trading_ai.api.security import install_security
 from trading_ai.api.history import HistorySource
 from trading_ai.api.trades import TradeSource
 from trading_ai.engine.decision_engine import DecisionEngine
@@ -28,6 +29,8 @@ def start_api_thread(
     import uvicorn
 
     app = create_app(engine, settings, trade_source, history, funding, audit)
+    # Brute-force lockout, write rate limits and body size cap (TRADING_API_* env).
+    install_security(app, settings)
     config = uvicorn.Config(
         app,
         host=settings.host,
