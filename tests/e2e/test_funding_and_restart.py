@@ -148,10 +148,6 @@ def test_kill_then_restart_stays_flat(system: Checked, feed: PriceFeed) -> None:
     assert s.startup_report.ok
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG reported to conductor: PaperBroker has no short positions. A SELL with no "
-    "position adds the proceeds to cash and creates no position, so a paper short is "
-    "free money and the recorded ledger (short lot) never matches the broker."))
 def test_paper_short_is_a_real_position(make_system, feed: PriceFeed) -> None:  # type: ignore[no-untyped-def]
     system = make_system(StackConfig(allow_short=True))
     s = system.stack
@@ -162,3 +158,70 @@ def test_paper_short_is_a_real_position(make_system, feed: PriceFeed) -> None:  
     assert pos is not None and pos.side.value == "sell", "short should be a sell position"
     assert s.broker.get_account().equity == pytest.approx(equity, rel=0.01)
     assert not check_invariants(s, system.cfg.capital)
+
+
+# ── durable pause / kill and liveness ────────────────────────
+
+def test_kill_survives_restart_until_resumed(system: Checked, feed: PriceFeed) -> None:
+    s = system.stack
+    s.generators["AAPL"].push(LONG)
+    s.cycle(feed)
+    system.kill()
+    s.cycle(feed)
+
+    s = system.restart()
+    status = s.get("/api/v1/status")
+    assert status["paused"] and status["risk_halted"], status
+    assert "KILL" in (status["pause_reason"] or "")
+    s.generators["AAPL"].push(LONG)
+    s.cycle(feed)
+    system.check()
+    assert s.broker.get_positions() == [], "killed engine must not trade after a restart"
+
+    system.resume()
+    status = s.get("/api/v1/status")
+    assert not status["paused"] and not status["risk_halted"]
+    s.generators["AAPL"].push(LONG)
+    s.cycle(feed)
+    system.check()
+    assert s.broker.get_position("AAPL") is not None
+
+    # Resumed state is what the next restart sees.
+    s = system.restart()
+    assert s.get("/api/v1/status")["paused"] is False
+
+
+def test_pause_survives_repeated_restarts(system: Checked, feed: PriceFeed) -> None:
+    system.pause()
+    for _ in range(3):
+        s = system.restart()
+        s.cycle(feed)
+        system.check()
+        status = s.get("/api/v1/status")
+        assert status["paused"] and not status["risk_halted"]
+    system.resume()
+    s = system.restart()
+    assert s.get("/api/v1/status")["paused"] is False
+
+
+def test_pause_reason_does_not_grow_across_restarts(system: Checked, feed: PriceFeed) -> None:
+    system.pause()
+    for _ in range(3):
+        s = system.restart()
+    reason = s.get("/api/v1/status")["pause_reason"] or ""
+    assert reason.count("before restart") <= 1, reason
+
+
+def test_healthz_fails_when_the_loop_stalls(system: Checked, feed: PriceFeed,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    import trading_ai.engine.decision_engine as de
+
+    s = system.stack
+    s.cycle(feed)
+    assert s.client.get("/healthz").status_code == 200
+    now = de.time.monotonic()
+    monkeypatch.setattr(de.time, "monotonic", lambda: now + s.cfg.heartbeat_max_age + 1)
+    r = s.client.get("/healthz")
+    assert r.status_code == 503 and r.json()["status"] == "engine loop stalled"
+    s.cycle(feed)  # the loop ticks again
+    assert s.client.get("/healthz").status_code == 200

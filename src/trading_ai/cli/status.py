@@ -60,7 +60,7 @@ def run_status(env_path: Path) -> None:
         ("torch",                "Deep learning"),
         ("stable_baselines3",    "RL — PPO"),
         ("lightgbm",             "ML — LightGBM"),
-        ("alpaca_trade_api",     "Alpaca broker"),
+        ("alpaca",               "Alpaca broker"),
         ("vaderSentiment",       "Sentiment (VADER)"),
         ("shap",                 "SHAP explainability"),
         ("optuna",               "Hyperparameter tuning"),

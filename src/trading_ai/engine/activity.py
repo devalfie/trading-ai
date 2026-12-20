@@ -8,8 +8,8 @@ activity screen. Kept in memory (last ``maxlen`` entries).
 
 from __future__ import annotations
 
-import itertools
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -41,13 +41,19 @@ class Activity:
 class ActivityLog:
     def __init__(self, maxlen: int = 300) -> None:
         self._items: deque[Activity] = deque(maxlen=maxlen)
-        self._ids = itertools.count(1)
+        self._last_id = 0
         self._lock = threading.Lock()
+
+    def _next_id(self) -> int:
+        # Millisecond-based and strictly increasing, so ids keep growing across
+        # restarts and the phone's ?after_id= polling never misses new entries.
+        self._last_id = max(self._last_id + 1, time.time_ns() // 1_000_000)
+        return self._last_id
 
     def record(self, kind: str, message: str, level: Level = "info",
                symbol: str | None = None, **data: Any) -> Activity:
         with self._lock:
-            item = Activity(next(self._ids), datetime.now(UTC), kind, level,
+            item = Activity(self._next_id(), datetime.now(UTC), kind, level,
                             message, symbol, data)
             self._items.append(item)
         return item

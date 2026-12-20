@@ -53,7 +53,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-alpaca = ["alpaca-trade-api>=3.1.1"]
+alpaca = ["alpaca-py>=0.43"]
 torch = ["torch>=2.1.0", "torchvision>=0.16.0"]
 rl = ["stable-baselines3>=2.2.0", "gymnasium>=0.29.0"]
 portfolio = ["PyPortfolioOpt>=1.5.5"]
@@ -63,7 +63,7 @@ postgres = ["psycopg[binary]>=3.1"]
 api = ["fastapi>=0.110.0", "uvicorn>=0.29.0"]
 all = ["trading-ai[alpaca,torch,rl,portfolio,sentiment,catboost,api]"]
 dev = [
-    "trading-ai[api]",
+    "trading-ai[api,alpaca]",
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.1.0",

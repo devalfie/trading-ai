@@ -194,14 +194,21 @@ class PaperBroker(AbstractBroker):
                 account_id   = "PAPER-001",
                 cash         = self._capital,
                 equity       = equity,
-                buying_power = self._capital,
+                buying_power = self._buying_power(),
                 currency     = "USD",
             )
+
+    def _buying_power(self) -> float:
+        """Cash minus what it would cost to buy back every short (assumes _lock held)."""
+        short_liability = sum(p.quantity * (p.last_price or p.avg_entry_price)
+                              for p in self._positions.values() if p.side == OrderSide.SELL)
+        return max(0.0, self._capital - short_liability)
 
     def _calculate_equity(self) -> float:
         """Cash + sum of all position market values (assumes _lock held)."""
         pos_value = sum(
-            p.quantity * (p.last_price or p.avg_entry_price)
+            (p.quantity if p.side == OrderSide.BUY else -p.quantity)
+            * (p.last_price or p.avg_entry_price)
             for p in self._positions.values()
         )
         return self._capital + pos_value
@@ -247,9 +254,11 @@ class PaperBroker(AbstractBroker):
         with self._lock:
             # Capital check (rough — uses current price)
             required = price * order.quantity
-            if order.side == OrderSide.BUY and required > self._capital:
+            pos = self._positions.get(order.symbol)
+            covering = pos is not None and pos.side == OrderSide.SELL
+            if order.side == OrderSide.BUY and not covering and required > self._buying_power():
                 order.status = OrderStatus.REJECTED
-                raise InsufficientCapitalError(required=required, available=self._capital)
+                raise InsufficientCapitalError(required=required, available=self._buying_power())
 
             self._orders[order.order_id] = order
 
@@ -320,49 +329,48 @@ class PaperBroker(AbstractBroker):
         return fill
 
     def _apply_fill_to_portfolio(self, fill: Fill) -> None:
-        """Update cash and positions after a fill (assumes _lock held)."""
-        notional = fill.price * fill.quantity
+        """
+        Update cash and positions after a fill (assumes _lock held).
 
+        Positions are netted on a signed quantity (long > 0, short < 0), so a
+        SELL from flat opens a short (proceeds go to cash, the position is a
+        liability), a BUY against a short covers it, and an order larger than
+        the position flips it. Average price is kept for the side that stays
+        open and reset when the position flips.
+        """
+        notional = fill.price * fill.quantity
         if fill.side == OrderSide.BUY:
             self._capital -= notional + fill.commission
-            if fill.symbol in self._positions:
-                pos = self._positions[fill.symbol]
-                total_qty   = pos.quantity + fill.quantity
-                avg_price   = (pos.avg_entry_price * pos.quantity + fill.price * fill.quantity) / total_qty
-                self._positions[fill.symbol] = Position(
-                    symbol          = pos.symbol,
-                    side            = pos.side,
-                    quantity        = total_qty,
-                    avg_entry_price = avg_price,
-                    last_price      = fill.price,
-                    opened_at       = pos.opened_at,
-                )
-            else:
-                self._positions[fill.symbol] = Position(
-                    symbol          = fill.symbol,
-                    side            = OrderSide.BUY,
-                    quantity        = fill.quantity,
-                    avg_entry_price = fill.price,
-                    last_price      = fill.price,
-                    opened_at       = fill.timestamp,
-                )
-
-        else:  # SELL
+            delta = fill.quantity
+        else:
             self._capital += notional - fill.commission
-            if fill.symbol in self._positions:
-                pos = self._positions[fill.symbol]
-                remaining = pos.quantity - fill.quantity
-                if remaining <= 1e-8:  # position fully closed
-                    del self._positions[fill.symbol]
-                else:
-                    self._positions[fill.symbol] = Position(
-                        symbol          = pos.symbol,
-                        side            = pos.side,
-                        quantity        = remaining,
-                        avg_entry_price = pos.avg_entry_price,
-                        last_price      = fill.price,
-                        opened_at       = pos.opened_at,
-                    )
+            delta = -fill.quantity
+
+        pos = self._positions.get(fill.symbol)
+        current = 0.0 if pos is None else (pos.quantity if pos.side == OrderSide.BUY
+                                           else -pos.quantity)
+        after = current + delta
+
+        if abs(after) <= 1e-8:
+            self._positions.pop(fill.symbol, None)
+            return
+        if pos is None or current * after < 0:           # new position, or flipped through zero
+            avg, opened = fill.price, fill.timestamp
+        elif abs(after) > abs(current):                   # adding to the same side
+            avg = (pos.avg_entry_price * abs(current) + fill.price * fill.quantity) / abs(after)
+            opened = pos.opened_at
+        else:                                             # reducing: entry price unchanged
+            avg, opened = pos.avg_entry_price, pos.opened_at
+        self._positions[fill.symbol] = Position(
+            symbol          = fill.symbol,
+            side            = OrderSide.BUY if after > 0 else OrderSide.SELL,
+            quantity        = abs(after),
+            avg_entry_price = avg,
+            last_price      = fill.price,
+            opened_at       = opened,
+            stop_loss       = pos.stop_loss if pos is not None and current * after > 0 else None,
+            take_profit     = pos.take_profit if pos is not None and current * after > 0 else None,
+        )
 
     def cancel_order(self, order_id: str) -> bool:
         with self._lock:

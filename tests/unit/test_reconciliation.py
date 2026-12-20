@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pandas as pd
 import pytest
 
-from trading_ai.brokers.alpaca import AlpacaBroker
 from trading_ai.brokers.paper import PaperBroker
 from trading_ai.core.events import EventBus, OrderEvent
 from trading_ai.core.ids import CLIENT_ID_PREFIX
@@ -156,46 +153,6 @@ def test_restore_new_book_returns_false(store) -> None:
 
 # ── idempotent order ids ────────────────────────────────────
 
-class _FakeAlpacaApi:
-    def __init__(self, fail_after_accept: bool) -> None:
-        self.fail = fail_after_accept
-        self.by_client: dict[str, SimpleNamespace] = {}
-        self.calls = 0
-
-    def submit_order(self, **kw):  # noqa: ANN003, ANN201
-        self.calls += 1
-        raw = SimpleNamespace(id=f"alp-{self.calls}", symbol=kw["symbol"], side=kw["side"],
-                              qty=kw["qty"], status="accepted", filled_qty="0",
-                              filled_avg_price=None, client_order_id=kw.get("client_order_id"),
-                              submitted_at="2026-12-20T10:00:00Z", filled_at=None)
-        self.by_client[kw.get("client_order_id")] = raw
-        if self.fail:
-            raise TimeoutError("read timed out")              # order DID reach Alpaca
-        return raw
-
-    def get_order_by_client_order_id(self, cid):  # noqa: ANN001, ANN201
-        return self.by_client[cid]
-
-
-def _alpaca(api: _FakeAlpacaApi) -> AlpacaBroker:
-    b = AlpacaBroker(api_key="k", secret_key="s")
-    b._api, b._connected = api, True
-    return b
-
-
-def test_alpaca_sends_client_order_id() -> None:
-    api = _FakeAlpacaApi(fail_after_accept=False)
-    order = _alpaca(api).submit_order(Order("AAPL", OrderSide.BUY, 1, client_id="tai-abc"))
-    assert api.by_client["tai-abc"].id == order.order_id == "alp-1"
-
-
-def test_alpaca_ambiguous_error_adopts_existing_order() -> None:
-    api = _FakeAlpacaApi(fail_after_accept=True)
-    order = _alpaca(api).submit_order(Order("AAPL", OrderSide.BUY, 1, client_id="tai-xyz"))
-    assert order.order_id == "alp-1" and order.status == OrderStatus.SUBMITTED
-    assert order.submitted_at is not None and api.calls == 1
-
-
 def test_engine_tags_orders_with_client_id() -> None:
     from tests.unit.test_limits import _engine
     eng, broker = _engine()
@@ -207,37 +164,7 @@ def test_engine_tags_orders_with_client_id() -> None:
 
 
 # ── bracket orders and broker-side fills ────────────────────
-
-def test_alpaca_bracket_order_when_enabled() -> None:
-    api = _FakeAlpacaApi(fail_after_accept=False)
-    sent: dict = {}
-    orig = api.submit_order
-
-    def capture(**kw):  # noqa: ANN003, ANN202
-        sent.update(kw)
-        return orig(**kw)
-    api.submit_order = capture  # type: ignore[method-assign]
-    b = AlpacaBroker(api_key="k", secret_key="s", bracket_orders=True)
-    b._api, b._connected = api, True
-    o = b.submit_order(Order("AAPL", OrderSide.BUY, 10, client_id="tai-b",
-                             stop_loss=95.123, take_profit=110.0))
-    assert sent["order_class"] == "bracket" and sent["time_in_force"] == "gtc"
-    assert sent["stop_loss"] == {"stop_price": "95.12"}
-    assert sent["take_profit"] == {"limit_price": "110.00"}
-    assert o.broker_exits is True
-
-    sent.clear()                                             # fractional → plain order
-    o2 = b.submit_order(Order("AAPL", OrderSide.BUY, 2.5, stop_loss=95, take_profit=110))
-    assert "order_class" not in sent and o2.broker_exits is False
-
-
-def test_alpaca_bracket_off_by_default(monkeypatch) -> None:
-    monkeypatch.delenv("TRADING_ALPACA_BRACKET_ORDERS", raising=False)
-    api = _FakeAlpacaApi(fail_after_accept=False)
-    b = _alpaca(api)
-    o = b.submit_order(Order("AAPL", OrderSide.BUY, 10, stop_loss=95, take_profit=110))
-    assert o.broker_exits is False
-
+# (Alpaca adapter tests live in tests/unit/test_alpaca.py)
 
 def test_broker_managed_levels_are_not_raced() -> None:
     from trading_ai.engine.exits import ExitManager
@@ -265,25 +192,3 @@ def test_recorder_adopts_broker_side_fills(store) -> None:
     assert trade["gross_pnl"] == pytest.approx(-50.0)
     rec.sync(broker)                                         # idempotent
     assert len(store.recent_trades(book="alpaca:1")) == 1
-
-
-def test_alpaca_close_cancels_open_legs_first() -> None:
-    class Api(_FakeAlpacaApi):
-        def __init__(self) -> None:
-            super().__init__(False)
-            self.cancelled: list[str] = []
-
-        def list_orders(self, status=None, **kw):  # noqa: ANN001, ANN003, ANN201
-            return [SimpleNamespace(id="leg-1", symbol="AAPL", side="sell", qty="10",
-                                    status="new", filled_qty="0", filled_avg_price=None)]
-
-        def cancel_order(self, oid):  # noqa: ANN001, ANN201
-            self.cancelled.append(oid)
-
-        def get_position(self, symbol):  # noqa: ANN001, ANN201
-            return SimpleNamespace(symbol=symbol, side="long", qty="10", avg_entry_price="100",
-                                   current_price="101", unrealized_pl="10", asset_class="us_equity")
-    api = Api()
-    b = _alpaca(api)
-    b.close_position("AAPL")
-    assert api.cancelled == ["leg-1"] and api.calls == 1
