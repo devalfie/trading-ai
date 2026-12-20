@@ -84,7 +84,13 @@ def _configure_logging(log_level: str = "WARNING", log_file: str | None = None) 
 def cli(ctx: click.Context, log_level: str, log_file: str | None) -> None:
     ctx.ensure_object(dict)
     ctx.obj["log_level"] = log_level
-    _load_env_file()
+    from trading_ai.settings import SecretFileError, bootstrap
+
+    try:
+        # Loads .env, fills *_FILE secrets and masks secret values in logs.
+        bootstrap()
+    except SecretFileError as exc:
+        raise click.ClickException(str(exc)) from None
     _configure_logging(log_level, log_file)
 
 
@@ -1065,6 +1071,10 @@ for _cmd in (_statement_cmd, _gains_cmd, _export_cmd, _retention_group):
 from trading_ai.cli.db import db as _db_group  # noqa: E402
 
 cli.add_command(_db_group)
+
+from trading_ai.cli.config_cmd import config as _config_group  # noqa: E402
+
+cli.add_command(_config_group)
 
 
 
