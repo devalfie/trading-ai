@@ -1,18 +1,19 @@
 {
   "items": [
     {
-      "commission": 1.0499604086840169,
-      "entry_price": 100.0083453990889,
-      "entry_time": "2026-12-20T03:26:44Z",
-      "exit_price": 109.98373633771448,
-      "exit_time": "2026-12-20T03:26:44Z",
-      "net_pnl": 98.70394897757178,
-      "pnl_pct": 0.09869571242648616,
+      "commission": 1.0500337295469113,
+      "entry_price": 100.0105745948732,
+      "entry_time": "2026-12-20T10:31:53Z",
+      "exit_price": 109.99617131450906,
+      "exit_time": "2026-12-20T10:31:53Z",
+      "explanation_id": null,
+      "net_pnl": 98.8059334668116,
+      "pnl_pct": 0.09879548624438823,
       "quantity": 10.0,
       "side": "buy",
       "strategy": null,
       "symbol": "AAPL",
-      "trade_id": "0c92ae5c-999d-4e5f-a624-dd768d88e9ea-0"
+      "trade_id": "df5c2727-2313-4da2-addc-f30e9c3a1217-0"
     }
   ],
   "next_cursor": null

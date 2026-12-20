@@ -114,6 +114,7 @@ def create_app(
     audit: AuditLog | None = None,
     devices: DeviceRegistry | None = None,
     notifier: Any | None = None,
+    explanations: Any | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -158,6 +159,19 @@ def create_app(
     read = [Depends(require_read)]
     money = [Depends(require_funding)]
     control = [Depends(require_control)]
+
+    if explanations is not None:
+        from trading_ai.api.explanations import explanations_router
+        app.include_router(explanations_router(explanations, dependencies=read))
+
+    def _why(signal_ids: list[str | None]) -> dict[str, str]:
+        if explanations is None:
+            return {}
+        try:
+            return dict(explanations.ids_for_signals(signal_ids))
+        except Exception as exc:  # explanations are optional; never break a list
+            logger.warning(f"API: explanation lookup failed: {exc}")
+            return {}
 
     def _broker_call(fn, what: str):  # type: ignore[no-untyped-def]
         try:
@@ -215,8 +229,10 @@ def create_app(
             all_trades = [t for t in all_trades if _sort_key(t) < after]
         page = all_trades[:limit]
         more = len(all_trades) > limit
+        why = _why([t.signal_id for t in page])
         return TradePage(
-            items=[TradeOut.build(t) for t in page],
+            items=[TradeOut.build(t, why.get(t.signal_id) if t.signal_id else None)
+                   for t in page],
             next_cursor=_encode_cursor(page[-1]) if more and page else None,
         )
 
@@ -342,9 +358,13 @@ def create_app(
     @app.get("/api/v1/activity", dependencies=read, response_model=list[ActivityOut])
     def activity(limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
                  after_id: int | None = None) -> list[ActivityOut]:
+        items = engine.activity.recent(limit, after_id)
+        why = _why([a.data.get("signal_id") for a in items if a.kind == "order"])
         return [ActivityOut(id=a.id, at=a.at, kind=a.kind, level=a.level,
-                            message=a.message, symbol=a.symbol)
-                for a in engine.activity.recent(limit, after_id)]
+                            message=a.message, symbol=a.symbol,
+                            explanation_id=why.get(a.data.get("signal_id") or "")
+                            if a.kind == "order" else None)
+                for a in items]
 
     # ── funding ──────────────────────────────────────────────
 

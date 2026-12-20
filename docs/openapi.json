@@ -70,6 +70,9 @@
           "at": {
             "title": "At"
           },
+          "explanation_id": {
+            "title": "Explanation Id"
+          },
           "id": {
             "title": "Id"
           },
@@ -293,6 +296,236 @@
           "cash"
         ],
         "title": "EquityPoint",
+        "type": "object"
+      },
+      "ExitOut": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "kind": {
+            "enum": [
+              "stop",
+              "target",
+              "signal",
+              "kill",
+              "manual",
+              "unknown"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "net_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Pnl"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "price",
+          "at",
+          "net_pnl"
+        ],
+        "title": "ExitOut",
+        "type": "object"
+      },
+      "ExplanationOut": {
+        "properties": {
+          "action": {
+            "enum": [
+              "buy",
+              "sell",
+              "sell_short"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "confidence_label": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Confidence Label",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExitOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only on the trade route"
+          },
+          "explanation_id": {
+            "description": "The order's client_id",
+            "title": "Explanation Id",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "integer"
+          },
+          "headline": {
+            "description": "One sentence: what was done and why",
+            "title": "Headline",
+            "type": "string"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "reasons": {
+            "description": "Strongest first, at most 20",
+            "items": {
+              "$ref": "#/components/schemas/ReasonOut"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "regime": {
+            "title": "Regime",
+            "type": "string"
+          },
+          "regime_text": {
+            "title": "Regime Text",
+            "type": "string"
+          },
+          "risk": {
+            "$ref": "#/components/schemas/trading_ai__api__explanations__RiskOut"
+          },
+          "risk_text": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Text",
+            "type": "array"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "signal_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal At"
+          },
+          "strategy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategy Id"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trade_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Id"
+          }
+        },
+        "required": [
+          "explanation_id",
+          "order_id",
+          "created_at",
+          "format",
+          "symbol",
+          "side",
+          "action",
+          "headline",
+          "confidence",
+          "confidence_label",
+          "regime",
+          "regime_text",
+          "reasons",
+          "risk",
+          "risk_text",
+          "strategy_id",
+          "signal_at",
+          "exit"
+        ],
+        "title": "ExplanationOut",
         "type": "object"
       },
       "ExposureOut": {
@@ -607,6 +840,43 @@
         "title": "PositionOut",
         "type": "object"
       },
+      "ReasonOut": {
+        "properties": {
+          "direction": {
+            "enum": [
+              "up",
+              "down",
+              "neutral",
+              "close"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "source": {
+            "description": "Which signal, e.g. 'RSI' or 'XGBoost'",
+            "title": "Source",
+            "type": "string"
+          },
+          "strength": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Strength",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "direction",
+          "strength",
+          "text"
+        ],
+        "title": "ReasonOut",
+        "type": "object"
+      },
       "RejectionOut": {
         "properties": {
           "at": {
@@ -637,40 +907,6 @@
           "reason"
         ],
         "title": "RejectionOut",
-        "type": "object"
-      },
-      "RiskOut": {
-        "properties": {
-          "as_of": {
-            "title": "As Of"
-          },
-          "circuit_breaker": {},
-          "gross_exposure": {
-            "title": "Gross Exposure"
-          },
-          "limits": {
-            "title": "Limits"
-          },
-          "orders_last_minute": {
-            "title": "Orders Last Minute"
-          },
-          "orders_today": {
-            "title": "Orders Today"
-          },
-          "recent_rejections": {
-            "title": "Recent Rejections"
-          }
-        },
-        "required": [
-          "limits",
-          "orders_last_minute",
-          "orders_today",
-          "gross_exposure",
-          "circuit_breaker",
-          "recent_rejections",
-          "as_of"
-        ],
-        "title": "RiskOut",
         "type": "object"
       },
       "StatusOut": {
@@ -735,6 +971,9 @@
           },
           "exit_time": {
             "title": "Exit Time"
+          },
+          "explanation_id": {
+            "title": "Explanation Id"
           },
           "net_pnl": {
             "title": "Net Pnl"
@@ -966,6 +1205,109 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "trading_ai__api__explanations__RiskOut": {
+        "properties": {
+          "adjustments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Adjustments",
+            "type": "array"
+          },
+          "entry_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Price"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "risk_reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Reward"
+          },
+          "stop_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss"
+          },
+          "take_profit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take Profit"
+          }
+        },
+        "required": [
+          "quantity",
+          "entry_price",
+          "stop_loss",
+          "take_profit",
+          "risk_reward",
+          "adjustments"
+        ],
+        "title": "RiskOut",
+        "type": "object"
+      },
+      "trading_ai__api__schemas__RiskOut": {
+        "properties": {
+          "as_of": {
+            "title": "As Of"
+          },
+          "circuit_breaker": {},
+          "gross_exposure": {
+            "title": "Gross Exposure"
+          },
+          "limits": {
+            "title": "Limits"
+          },
+          "orders_last_minute": {
+            "title": "Orders Last Minute"
+          },
+          "orders_today": {
+            "title": "Orders Today"
+          },
+          "recent_rejections": {
+            "title": "Recent Rejections"
+          }
+        },
+        "required": [
+          "limits",
+          "orders_last_minute",
+          "orders_today",
+          "gross_exposure",
+          "circuit_breaker",
+          "recent_rejections",
+          "as_of"
+        ],
+        "title": "RiskOut",
         "type": "object"
       }
     }
@@ -1452,6 +1794,50 @@
         "summary": "Confirm Transfer"
       }
     },
+    "/api/v1/orders/{client_id}/explanation": {
+      "get": {
+        "operationId": "order_explanation_api_v1_orders__client_id__explanation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Client Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Order Explanation",
+        "tags": [
+          "explanations"
+        ]
+      }
+    },
     "/api/v1/pair": {
       "post": {
         "operationId": "pair_api_v1_pair_post",
@@ -1606,7 +1992,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RiskOut"
+                  "$ref": "#/components/schemas/trading_ai__api__schemas__RiskOut"
                 }
               }
             },
@@ -1690,6 +2076,50 @@
           }
         },
         "summary": "Trades"
+      }
+    },
+    "/api/v1/trades/{trade_id}/explanation": {
+      "get": {
+        "operationId": "trade_explanation_api_v1_trades__trade_id__explanation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trade_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Trade Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplanationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trade Explanation",
+        "tags": [
+          "explanations"
+        ]
       }
     }
   }

@@ -110,9 +110,10 @@ class TradeOut(_UtcModel):
     net_pnl: float
     pnl_pct: float
     strategy: str | None
+    explanation_id: str | None = None   # non-null: GET /trades/{trade_id}/explanation
 
     @classmethod
-    def build(cls, t: Trade) -> TradeOut:
+    def build(cls, t: Trade, explanation_id: str | None = None) -> TradeOut:
         return cls(
             trade_id=t.trade_id,
             symbol=t.symbol,
@@ -126,6 +127,7 @@ class TradeOut(_UtcModel):
             net_pnl=t.net_pnl,
             pnl_pct=t.pnl_pct,
             strategy=t.strategy,
+            explanation_id=explanation_id,
         )
 
 
@@ -247,6 +249,7 @@ class ActivityOut(_UtcModel):
     level: str
     message: str
     symbol: str | None
+    explanation_id: str | None = None   # non-null: GET /orders/{explanation_id}/explanation
 
 
 class BankAccountOut(_UtcModel):
