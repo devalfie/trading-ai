@@ -199,7 +199,7 @@ def analyse(symbol: str, days: int, timeframe: str) -> None:
       trading-ai analyse EURUSD=X
     """
     from trading_ai.core.models import TimeFrame
-    from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+    from trading_ai.data import default_provider
     from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
     from trading_ai.analysis.market_regime import detect_regime
 
@@ -211,7 +211,7 @@ def analyse(symbol: str, days: int, timeframe: str) -> None:
     print_banner(f"Signal Analysis — {sym}")
     rule()
 
-    provider = YFinanceProvider(cache_ttl_seconds=60)
+    provider = default_provider(cache_ttl_seconds=60)
     start    = datetime.utcnow() - timedelta(days=days)
 
     with console.status(f"[accent]Downloading {sym} data …[/accent]"):
@@ -287,7 +287,7 @@ def backtest(
     from trading_ai.backtesting.backtester import Backtester, BacktestConfig
     from trading_ai.backtesting.reporter import BacktestReporter
     from trading_ai.core.models import TimeFrame
-    from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+    from trading_ai.data import default_provider
     from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
     sym = symbol.upper()
@@ -299,7 +299,7 @@ def backtest(
     info(f"Options : {'ML ' if train_ml else ''}{'Walk-forward ' if walk_forward else ''}{'Monte-Carlo' if monte_carlo else ''}")
     console.print()
 
-    provider = YFinanceProvider(cache_ttl_seconds=300)
+    provider = default_provider(cache_ttl_seconds=300, disk_cache=True)
     start_dt = datetime.fromisoformat(start)
     end_dt   = datetime.fromisoformat(end) if end else datetime.utcnow()
 
@@ -462,7 +462,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     from trading_ai.brokers.alpaca import AlpacaBroker
     from trading_ai.core.events import EventBus
     from trading_ai.core.models import RiskParameters, TimeFrame
-    from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+    from trading_ai.data import default_provider
     from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
     from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
@@ -491,7 +491,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     console.print()
 
     event_bus  = EventBus()
-    provider   = YFinanceProvider(cache_ttl_seconds=60)
+    provider   = default_provider(cache_ttl_seconds=60)
     if broker == "alpaca":
         alpaca_base_url = (
             "https://paper-api.alpaca.markets"

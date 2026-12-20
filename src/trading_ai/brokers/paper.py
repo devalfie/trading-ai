@@ -371,8 +371,8 @@ class PaperBroker(AbstractBroker):
     ) -> pd.DataFrame:
         """Delegate to yfinance — PaperBroker is not the data provider."""
         try:
-            from trading_ai.data.providers.yfinance_provider import YFinanceProvider
-            provider = YFinanceProvider()
+            from trading_ai.data import default_provider
+            provider = default_provider()
             return provider.get_bars(symbol, timeframe, start, end, limit)
         except ImportError:
             return pd.DataFrame()

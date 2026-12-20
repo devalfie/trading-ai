@@ -16,10 +16,10 @@ venv/
 env/
 
 # Project artifacts
-logs/
-models/saved/
-data/
-reports/
+/logs/
+/models/saved/
+/data/
+/reports/
 .env
 *.zip
 
