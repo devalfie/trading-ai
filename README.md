@@ -96,7 +96,7 @@ sudo tailscale serve --bg 8765           # HTTPS for the phone, tailnet only
 - Restarts on crashes and reboots; stopping is graceful and leaves positions open.
 - Nightly database backups (7 daily + 4 weekly), checksummed and integrity-checked;
   `make backup`, `make backup-verify`, `make restore BACKUP=…`.
-- No Docker? `deploy/trading-ai.service` + `deploy/trading-ai-backup.timer` for systemd.
+- No Docker? `deploy/trading-ai.service` + `deploy/trading-ai-backup.timer` (+ `deploy/trading-ai-research.timer` for the nightly strategy study) for systemd.
 
 Full guide: [docs/deployment.md](docs/deployment.md). What to do when something
 happens (circuit breaker, reconciliation, restores, lost phone):
