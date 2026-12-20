@@ -1,20 +1,22 @@
-"""Replay a tape through the live engine."""
+"""Replay a tape through the live engine and the live service loop."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 import pandas as pd
 
-from trading_ai.core.models import Order
+from trading_ai.core.models import Order, TimeFrame
+from trading_ai.runtime.service import ServiceConfig, TradingService
 from trading_ai.sim.broker import SimBroker
-from trading_ai.sim.clock import EngineClockShim, SimClock
-from trading_ai.sim.cycle import run_cycle
+from trading_ai.sim.clock import SimClock
+from trading_ai.sim.tape import TapeProvider
 
 FillTiming = Literal["close", "next_open"]
+EngineFactory = Callable[[SimBroker, Callable[[], datetime]], Any]
 
 
 @dataclass(frozen=True)
@@ -56,46 +58,64 @@ class SimResult:
         return float(self.equity.iloc[-1] / self.equity.iloc[0] - 1)
 
 
+def sim_service(engine: Any, provider: Any, clock: Callable[[], datetime],
+                timeframe: TimeFrame, history_days: int | None = None) -> TradingService:
+    """A ``TradingService`` set up for deterministic replay (no fetch thread, no sleeps)."""
+    config = ServiceConfig(timeframe=timeframe, fetch_deadline=None,
+                           history_days=history_days, stale_guard=False)
+    return TradingService(engine, provider, config=config, clock=clock,
+                          monotonic=lambda: 0.0, sleep=lambda _s: None)
+
+
 class SimRunner:
     """
-    Drive a ``DecisionEngine`` over historical bars exactly as the live loop does.
+    Replay history through ``TradingService.run_cycle`` — the live loop — with a
+    fresh ``DecisionEngine`` on a :class:`SimBroker` and a :class:`SimClock`.
 
     Parameters
     ----------
-    engine_factory : ``f(broker) -> DecisionEngine``. The runner builds the broker
-                     (a :class:`SimBroker` on the runner's clock) and hands it over,
-                     so the engine and its generators are fresh for every run.
-    initial_capital, commission, slippage : passed to :class:`SimBroker`.
-    fill_timing    : "close" fills at the bar's close, exactly like the paper loop
-                     (optimistic). "next_open" fills at the next bar's open, which
-                     is closer to what a live market order after the bar gets.
+    engine_factory : ``f(broker, clock) -> DecisionEngine``. Pass ``clock`` to
+                     ``DecisionEngine(clock=...)`` so its cooldown and daily
+                     entry cap follow simulated time.
+    timeframe      : bar size of the tape (the service's timeframe).
+    fill_timing    : "close" fills at the bar's close, like paper trading
+                     (optimistic). "next_open" fills at the next bar's open.
     warmup_bars    : bars of history before the first cycle.
-    max_history    : bars handed to the engine each cycle (the live loop fetches a
-                     rolling window too). ``None`` = everything so far.
+    max_history    : newest bars handed to the engine each cycle.
+    history_days   : the service's fetch window (default: long enough for
+                     ``max_history`` daily bars).
     """
 
     def __init__(
         self,
-        engine_factory: Callable[[SimBroker], Any],
+        engine_factory: EngineFactory,
         *,
+        timeframe: TimeFrame = TimeFrame.D1,
         initial_capital: float = 100_000.0,
         commission: Any = None,
         slippage: Any = None,
         fill_timing: FillTiming = "close",
         warmup_bars: int = 200,
         max_history: int | None = 500,
+        history_days: int | None = None,
     ) -> None:
         self._factory = engine_factory
+        self._tf = timeframe
         self._capital = initial_capital
         self._commission = commission
         self._slippage = slippage
         self._timing = fill_timing
         self._warmup = warmup_bars
         self._max_history = max_history
+        bars = max_history or 100_000
+        self._history_days = history_days or max(
+            1, int(timedelta(seconds=bars * timeframe.seconds * 1.6).days) + 7)
 
     def run(self, tape: dict[str, pd.DataFrame]) -> SimResult:
         if not tape:
             return SimResult()
+        provider = TapeProvider(tape, max_bars=self._max_history)
+        tape = {s: provider.get_bars(s) for s in tape}   # normalised (UTC, sorted)
         index = sorted(set().union(*(df.index for df in tape.values())))
         clock = SimClock(index[0])
         result = SimResult()
@@ -106,31 +126,25 @@ class SimRunner:
         broker = SimBroker(self._capital, self._commission, self._slippage,
                            clock=clock.now, on_submit=record)
         broker.connect()
-        engine = self._factory(broker)
-        shim = EngineClockShim(engine, clock)
+        engine = self._factory(broker, clock.now)
+        service = sim_service(engine, provider, clock.now, self._tf, self._history_days)
 
         last = len(index) - (1 if self._timing == "next_open" else 0)
         curve: list[tuple[datetime, float]] = []
         for i in range(self._warmup, last):
             ts = index[i]
             clock.set(ts)
-            frames: dict[str, pd.DataFrame] = {}
-            for sym, df in tape.items():
-                hist = df.loc[:ts]
-                if hist.empty or hist.index[-1] != ts:
-                    continue  # no bar for this symbol at this time
-                if self._max_history:
-                    hist = hist.iloc[-self._max_history:]
-                frames[sym] = hist
-                if self._timing == "next_open":
+            due = [s for s, df in tape.items() if ts in df.index]
+            if self._timing == "next_open":
+                for sym in due:
+                    df = tape[sym]
                     nxt = df.index.searchsorted(ts, side="right")
                     broker.set_exec_price(
                         sym, float(df["open"].iloc[nxt]) if nxt < len(df) else None)
-            shim.before()
-            cycle = run_cycle(engine, broker, frames)
-            shim.after()
-            result.signals += len(cycle.signals)
-            result.errors += [f"{ts} {s}: {e}" for s, e in cycle.errors.items()]
+            report = service.run_cycle(due, now=clock.now())
+            result.signals += len(report.signals)
+            result.errors += [f"{ts} {r.symbol}: {r.status} {r.detail or ''}".strip()
+                              for r in report.results if r.status in ("error", "timeout")]
             broker.record_equity()
             curve.append((clock.now(), broker.get_account().equity))
 
