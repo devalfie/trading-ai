@@ -117,6 +117,7 @@ def create_app(
     explanations: Any | None = None,
     reports: tuple[Any, str] | None = None,
     push: tuple[Any, Any] | None = None,
+    controls: Any | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -168,6 +169,10 @@ def create_app(
     if explanations is not None:
         from trading_ai.api.explanations import explanations_router
         app.include_router(explanations_router(explanations, dependencies=read))
+
+    if controls is not None:  # BoundedLimits (needs a database)
+        from trading_ai.controls.router import controls_router
+        app.include_router(controls_router(controls, authz))
 
     if reports is not None:   # (sqlalchemy engine, book)
         from trading_ai.api.reports import reports_router

@@ -157,6 +157,8 @@ def _power(method: str, path: str) -> str:
         return "control"
     if method == "DELETE" and path.startswith("/api/v1/devices/"):
         return "control"  # revoking another device; a device may still revoke itself
+    if method != "GET" and path.startswith("/api/v1/controls/"):
+        return "control"  # bounded limit changes
     if method == "POST" and path.startswith("/api/v1/funding/"):
         return "funding"
     return "read"

@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from trading_ai.controls.bounded import BoundedLimits, ControlsError
@@ -80,8 +80,9 @@ def controls_router(bounded: BoundedLimits, authz: Any) -> APIRouter:
         return LimitsOut(limits=_limits(), loosen_delay_minutes=int(bounded.loosen_delay.total_seconds() // 60))
 
     @router.post("", response_model=ChangesOut)
-    def change_limits(body: LimitsIn, request: Request) -> ChangesOut:
-        who = control(request)
+    def change_limits(body: LimitsIn, who: Any = Depends(control)) -> ChangesOut:
+        # Auth as a dependency, so a caller without the control token gets 401/403
+        # before the body is validated (no probing the schema without a token).
         try:
             results = bounded.request(body.changes, actor=_actor(who))
         except ControlsError as exc:
@@ -93,8 +94,7 @@ def controls_router(bounded: BoundedLimits, authz: Any) -> APIRouter:
         )
 
     @router.delete("/pending/{field}", status_code=status.HTTP_204_NO_CONTENT)
-    def cancel(field: str, request: Request) -> Response:
-        who = control(request)
+    def cancel(field: str, who: Any = Depends(control)) -> Response:
         try:
             found = bounded.cancel_pending(field, actor=_actor(who))
         except ControlsError as exc:

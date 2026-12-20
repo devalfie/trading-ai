@@ -667,6 +667,25 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             warn(f"Engine starts PAUSED ({engine.pause_reason}). Resume from the phone "
                  "or API when you're ready.")
 
+    # Bounded strategy controls: the phone may tighten the .env limits at once
+    # and loosen them back (never above .env) only after a delay.
+    bounded = None
+    if recorder is not None:
+        from trading_ai.controls import BoundedLimits, LimitOverrideStore
+        from trading_ai.controls.bounded import apply_to_engine, loosen_delay_from_env
+        from trading_ai.storage.audit import AuditLog
+        try:
+            limit_store = LimitOverrideStore(recorder.store.engine)
+            limit_store.create_tables()
+            bounded = BoundedLimits(
+                TradingLimits.from_env(), store=limit_store,
+                audit=AuditLog(recorder.store.engine),
+                on_change=apply_to_engine(engine), loosen_delay=loosen_delay_from_env())
+            bounded.start()
+        except Exception as exc:
+            warn(f"Phone limit controls disabled: {exc}")
+            bounded = None
+
     # Deposits / withdrawals. Paper: simulated, only for a named --paper-book
     # (an unnamed paper run is thrown away on exit). Real broker: manual —
     # confirmed here, completed by you on the broker's website.
@@ -796,7 +815,8 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         start_api_thread(engine, api_settings, trade_source, history, funding_service, audit_log,
                          devices=devices, notifier=notifier, explanations=explanations,
                          push=(push_store, webpush) if push_store is not None else None,
-                         reports=(recorder.store.engine, recorder.book) if recorder else None)
+                         reports=(recorder.store.engine, recorder.book) if recorder else None,
+                         controls=bounded)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
@@ -867,6 +887,8 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         if not flatten_on_exit:
             info("Open positions are kept (use the kill switch to close everything).")
         service.close(flatten=flatten_on_exit)
+        if bounded is not None:
+            bounded.stop()
         broker.print_summary()
         success("Stopped cleanly.")
 

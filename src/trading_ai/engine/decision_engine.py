@@ -630,6 +630,12 @@ class DecisionEngine:
     def limits(self) -> TradingLimits:
         return self._limits
 
+    def set_limits(self, limits: TradingLimits) -> None:
+        """Swap in new effective limits (bounded phone controls); counters are kept."""
+        self._limits = limits
+        self._gate.limits = limits
+        self._breaker.limits = limits
+
     @property
     def gate(self) -> PreTradeGate:
         return self._gate
