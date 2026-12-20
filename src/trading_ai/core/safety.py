@@ -55,8 +55,11 @@ def check_dashboard_bind(host: str, debug: bool) -> list[str]:
             "allows remote code execution. Use --host 127.0.0.1 or drop --debug."
         )
     return [
-        f"Dashboard is listening on {host}, not just this machine. It has no "
-        "login, so anyone who can reach this port can see your account and trades."
+        f"Dashboard is listening on {host}, not just this machine. It is behind a "
+        "password login, but anyone who can reach this port can try to log in and "
+        "traffic is plain HTTP unless you put HTTPS (e.g. tailscale serve) in front. "
+        "Set a strong TRADING_DASHBOARD_PASSWORD and TRADING_DASHBOARD_SECURE_COOKIE=1 "
+        "behind HTTPS."
     ]
 
 

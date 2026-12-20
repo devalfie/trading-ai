@@ -886,9 +886,16 @@ def history(db_url: str | None, limit: int, symbol: str | None) -> None:
               help="Address to listen on (default: $DASHBOARD_HOST or 127.0.0.1)")
 @click.option("--port",  default=8050, show_default=True, help="Port to listen on")
 @click.option("--debug", is_flag=True, default=False,     help="Enable Dash debug mode")
-def dashboard(host: str | None, port: int, debug: bool) -> None:
+@click.option("--db-url", default=None,
+              help="Database to read trades/balances from (default: $TRADING_AI_DATABASE_URL "
+                   "or data/trading.db)")
+@click.option("--book", default=None,
+              help="Book to show, e.g. alpaca:<account> or paper:NAME "
+                   "(default: $TRADING_DASHBOARD_BOOK or the latest run's book)")
+def dashboard(host: str | None, port: int, debug: bool,
+              db_url: str | None, book: str | None) -> None:
     """
-    🌐 Launch the monitoring dashboard (standalone — no live engine).
+    🌐 Launch the private web dashboard (password login, reads the database).
 
     \b
     Opens a Plotly Dash web dashboard at http://localhost:<port>.
@@ -909,7 +916,7 @@ def dashboard(host: str | None, port: int, debug: bool) -> None:
         sys.exit(1)
     from trading_ai.dashboard.app import run_dashboard
     success(f"Dashboard → [highlight]http://localhost:{port}[/highlight]  [muted](Ctrl+C to stop)[/muted]")
-    run_dashboard(host=host, port=port, debug=debug)
+    run_dashboard(host=host, port=port, debug=debug, db_url=db_url, book=book)
 
 
 # ══════════════════════════════════════════════════════════════
