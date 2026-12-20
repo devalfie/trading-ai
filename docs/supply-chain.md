@@ -16,6 +16,7 @@ scripts/check.sh --quick     # skips soak, audit and SBOM (fast loop while worki
 scripts/check.sh --full      # ruff + mypy on the whole repo, 3,000-cycle soak
 scripts/check.sh --notify    # also sends an ntfy alert if it fails (nightly use)
 scripts/check.sh --no-install  # use the current Python env (PYTHON=/path/to/python)
+scripts/check.sh --android   # also the Android unit tests, incl. API contract snapshots
 ```
 
 By default it builds `.venv` from `requirements/dev.lock` (exact, hash-checked,
@@ -28,6 +29,7 @@ via `uv pip sync`), then runs these steps. It exits non-zero if any of them fail
 | Ruff + mypy | problems in Python files changed versus `origin/main` (whole repo with `--full`) |
 | Tests | any failure in `tests/unit`, `tests/e2e` and `tests/contract` |
 | OpenAPI snapshots | the API changed but `docs/openapi.json` / the Android contract snapshots weren't regenerated (`scripts/export_openapi.py`) |
+| Android (`--android`) | the app's unit tests, including `ContractSnapshotTest`, which decodes every server snapshot with the app's models and fails if the app expects a field the server doesn't send |
 | Soak | an invariant broke in a 300-cycle soak run with shorts and restarts (`scripts/soak.py`) |
 | pip-audit | a pinned package in any lockfile has a known vulnerability (PyPI advisory database) |
 | SBOM | the CycloneDX SBOM of the deploy profile couldn't be written to `build/sbom.json` |
