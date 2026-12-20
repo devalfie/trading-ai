@@ -264,6 +264,10 @@ class Order:
     commission:   float              = 0.0
     slippage:     float              = 0.0
     notes:        str                = ""
+    # Protective exit levels for the position this order opens. Enforced by
+    # the engine's ExitManager every cycle (brokers don't receive them).
+    stop_loss:    float | None       = None
+    take_profit:  float | None       = None
 
     @property
     def is_complete(self) -> bool:

@@ -1,0 +1,51 @@
+"""
+Saved protective exit levels (stop-loss / take-profit) per book and symbol,
+so they survive restarts. Own MetaData: doesn't change the history schema
+version; the table is created on first use.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import Column, DateTime, Float, MetaData, String, Table, delete, insert, select
+from sqlalchemy.engine import Engine
+
+metadata = MetaData()
+
+protective_exits = Table(
+    "protective_exits", metadata,
+    Column("book", String(128), primary_key=True),
+    Column("symbol", String(32), primary_key=True),
+    Column("side", String(8), nullable=False),           # side of the position: buy = long
+    Column("stop_loss", Float(precision=53)),
+    Column("take_profit", Float(precision=53)),
+    Column("trail_pct", Float(precision=53)),
+    Column("best_price", Float(precision=53)),           # high-water mark for trailing
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+
+class ExitStore:
+    def __init__(self, engine: Engine, book: str) -> None:
+        self.engine = engine
+        self.book = book
+        metadata.create_all(engine)
+
+    def load(self) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(
+                select(protective_exits).where(protective_exits.c.book == self.book)).mappings()]
+
+    def save(self, symbol: str, values: dict[str, Any]) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(delete(protective_exits).where(
+                protective_exits.c.book == self.book, protective_exits.c.symbol == symbol))
+            conn.execute(insert(protective_exits).values(
+                book=self.book, symbol=symbol, updated_at=datetime.now(UTC), **values))
+
+    def remove(self, symbol: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(delete(protective_exits).where(
+                protective_exits.c.book == self.book, protective_exits.c.symbol == symbol))

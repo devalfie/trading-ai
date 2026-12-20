@@ -212,7 +212,15 @@ def create_app(
     @app.get("/api/v1/positions", dependencies=read, response_model=list[PositionOut])
     def positions() -> list[PositionOut]:
         pos = _broker_call(engine.broker.get_positions, "positions")
-        return [PositionOut.build(p) for p in pos]
+        out = []
+        for p in pos:
+            item = PositionOut.build(p)
+            lv = engine.exits.levels(p.symbol)
+            if lv is not None:  # levels the engine actually enforces
+                item.stop_loss = lv.effective_stop()
+                item.take_profit = lv.take_profit
+            out.append(item)
+        return out
 
     @app.get("/api/v1/trades", dependencies=read, response_model=TradePage)
     def trades(

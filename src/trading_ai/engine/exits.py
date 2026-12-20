@@ -1,0 +1,218 @@
+"""
+trading_ai.engine.exits
+=======================
+Protective exits. The risk manager attaches a stop-loss and take-profit to
+every entry order, but brokers here receive plain market orders, so nothing
+would ever act on those levels. ``ExitManager`` does: once per cycle it
+compares each open position's latest price with its levels and closes the
+position when one is crossed.
+
+* Levels are saved (``ExitStore``) so they survive restarts.
+* Optional trailing stop (``TRADING_EXIT_TRAILING_PCT``): the stop follows
+  the best price since entry and never moves back.
+* Optional default stop (``TRADING_EXIT_DEFAULT_STOP_PCT``) for positions
+  with no levels, e.g. ones opened before the engine started. Off by default
+  so the engine never sells holdings you opened by hand unless you ask it to.
+* Exits keep running while the engine is paused: pause stops new entries,
+  not protection. After a kill there is nothing left to protect.
+
+Limitation: prices are checked once per cycle, so a fast move or an
+overnight gap can fill beyond the stop. Broker-side bracket orders would
+close that gap and are a planned follow-up.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from typing import Any, Protocol
+
+from loguru import logger
+
+from trading_ai.core.models import OrderSide, Position
+
+
+class _ExitStore(Protocol):
+    def load(self) -> list[dict[str, Any]]: ...
+    def save(self, symbol: str, values: dict[str, Any]) -> None: ...
+    def remove(self, symbol: str) -> None: ...
+
+
+@dataclass
+class ExitLevels:
+    side: str                       # "buy" (long) or "sell" (short)
+    stop_loss: float | None = None
+    take_profit: float | None = None
+    trail_pct: float | None = None
+    best_price: float | None = None
+
+    def effective_stop(self) -> float | None:
+        stops = [s for s in (self.stop_loss, self._trail_stop()) if s is not None]
+        if not stops:
+            return None
+        return max(stops) if self.side == "buy" else min(stops)
+
+    def _trail_stop(self) -> float | None:
+        if not self.trail_pct or self.best_price is None:
+            return None
+        if self.side == "buy":
+            return self.best_price * (1 - self.trail_pct)
+        return self.best_price * (1 + self.trail_pct)
+
+
+@dataclass(frozen=True)
+class ExitConfig:
+    trailing_pct: float | None = None
+    default_stop_pct: float | None = None
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> ExitConfig:
+        env = dict(os.environ) if env is None else env
+
+        def pct(name: str) -> float | None:
+            raw = env.get(name, "").strip()
+            if not raw:
+                return None
+            v = float(raw)
+            if not 0 < v < 1:
+                raise ValueError(f"{name} must be between 0 and 1 (e.g. 0.05 for 5%)")
+            return v
+        return cls(trailing_pct=pct("TRADING_EXIT_TRAILING_PCT"),
+                   default_stop_pct=pct("TRADING_EXIT_DEFAULT_STOP_PCT"))
+
+
+class ExitManager:
+    def __init__(self, config: ExitConfig | None = None, store: _ExitStore | None = None) -> None:
+        self.config = config or ExitConfig()
+        self._store = store
+        self._lock = threading.Lock()
+        self._levels: dict[str, ExitLevels] = {}
+        if store is not None:
+            self._load()
+
+    def attach_store(self, store: _ExitStore) -> None:
+        """Late wiring (the engine is built before the database). Loads saved levels."""
+        self._store = store
+        self._load()
+
+    def _load(self) -> None:
+        assert self._store is not None
+        try:
+            rows = self._store.load()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Could not load saved exit levels: {exc}")
+            return
+        with self._lock:
+            for row in rows:
+                self._levels[row["symbol"]] = ExitLevels(
+                    side=row["side"], stop_loss=row["stop_loss"],
+                    take_profit=row["take_profit"], trail_pct=row["trail_pct"],
+                    best_price=row["best_price"])
+
+    # ── registration ────────────────────────────────────────
+
+    def set_levels(self, symbol: str, side: OrderSide, entry_price: float | None,
+                   stop_loss: float | None, take_profit: float | None) -> None:
+        lv = ExitLevels(side=side.value, stop_loss=stop_loss, take_profit=take_profit,
+                        trail_pct=self.config.trailing_pct, best_price=entry_price)
+        if lv.stop_loss is None and lv.take_profit is None and lv.trail_pct is None:
+            return
+        with self._lock:
+            self._levels[symbol] = lv
+        self._persist(symbol, lv)
+
+    def levels(self, symbol: str) -> ExitLevels | None:
+        with self._lock:
+            return self._levels.get(symbol)
+
+    def all_levels(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return {s: {**asdict(lv), "effective_stop": lv.effective_stop()}
+                    for s, lv in self._levels.items()}
+
+    # ── per-cycle check ─────────────────────────────────────
+
+    def check(self, positions: list[Position], price_of: Callable[[str], float | None],
+              close: Callable[[str, str], None]) -> list[str]:
+        """Close positions whose stop or target is crossed. Returns closed symbols."""
+        held = {p.symbol: p for p in positions if p.quantity > 0}
+        closed: list[str] = []
+        with self._lock:
+            for sym in [s for s in self._levels if s not in held]:
+                del self._levels[sym]
+                self._unpersist(sym)
+
+        for sym, pos in held.items():
+            lv = self._levels_for(sym, pos)
+            if lv is None:
+                continue
+            price = price_of(sym) or pos.last_price
+            if not price:
+                continue
+            if lv.side != pos.side.value:  # position flipped: old levels are meaningless
+                with self._lock:
+                    self._levels.pop(sym, None)
+                self._unpersist(sym)
+                continue
+            self._ratchet(sym, lv, price)
+            reason = self._crossed(lv, price)
+            if reason:
+                logger.warning(f"Protective exit: {sym} {reason} at {price:.4f}")
+                close(sym, f"{reason} at {price:.4f}")
+                closed.append(sym)
+        return closed
+
+    # ── internals ───────────────────────────────────────────
+
+    def _levels_for(self, sym: str, pos: Position) -> ExitLevels | None:
+        with self._lock:
+            lv = self._levels.get(sym)
+        if lv is not None or not self.config.default_stop_pct:
+            return lv
+        entry = pos.avg_entry_price
+        pct = self.config.default_stop_pct
+        stop = entry * (1 - pct) if pos.side == OrderSide.BUY else entry * (1 + pct)
+        logger.info(f"Applying default {pct:.0%} stop to {sym} at {stop:.4f}")
+        self.set_levels(sym, pos.side, pos.last_price or entry, stop, None)
+        return self.levels(sym)
+
+    def _ratchet(self, sym: str, lv: ExitLevels, price: float) -> None:
+        if not lv.trail_pct:
+            return
+        better = (lv.best_price is None
+                  or (lv.side == "buy" and price > lv.best_price)
+                  or (lv.side == "sell" and price < lv.best_price))
+        if better:
+            lv.best_price = price
+            self._persist(sym, lv)
+
+    @staticmethod
+    def _crossed(lv: ExitLevels, price: float) -> str | None:
+        stop = lv.effective_stop()
+        if lv.side == "buy":
+            if stop is not None and price <= stop:
+                return f"stop-loss {stop:.4f} hit"
+            if lv.take_profit is not None and price >= lv.take_profit:
+                return f"take-profit {lv.take_profit:.4f} hit"
+        else:
+            if stop is not None and price >= stop:
+                return f"stop-loss {stop:.4f} hit"
+            if lv.take_profit is not None and price <= lv.take_profit:
+                return f"take-profit {lv.take_profit:.4f} hit"
+        return None
+
+    def _persist(self, sym: str, lv: ExitLevels) -> None:
+        if self._store is not None:
+            try:
+                self._store.save(sym, asdict(lv))
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"Could not save exit levels for {sym}: {exc}")
+
+    def _unpersist(self, sym: str) -> None:
+        if self._store is not None:
+            try:
+                self._store.remove(sym)
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"Could not remove exit levels for {sym}: {exc}")
