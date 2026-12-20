@@ -70,4 +70,6 @@ audit_log = Table(
     Column("target", String(128)),
     Column("result", String(16), nullable=False),     # ok | refused | error
     Column("detail", Text, default=""),               # JSON
+    Column("prev_hash", String(64)),                  # hash chain (schema v4, storage/chain.py)
+    Column("hash", String(64)),
 )

@@ -3,7 +3,9 @@ trading_ai.engine.activity
 ==========================
 A short, human-readable feed of what the engine has been doing — signals,
 orders, blocked orders, pauses, circuit-breaker trips — for the phone's
-activity screen. Kept in memory (last ``maxlen`` entries).
+activity screen. The last ``maxlen`` entries stay in memory; with an
+``EventStore`` attached (``attach_store``) every entry is also written to the
+database, hash-chained, so history survives restarts.
 """
 
 from __future__ import annotations
@@ -13,7 +15,9 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from loguru import logger
 
 from trading_ai.core.events import (
     AnyEvent,
@@ -23,6 +27,9 @@ from trading_ai.core.events import (
     RiskBreachEvent,
     SignalEvent,
 )
+
+if TYPE_CHECKING:
+    from trading_ai.storage.events import EventStore
 
 Level = Literal["info", "warning", "critical"]
 
@@ -43,6 +50,23 @@ class ActivityLog:
         self._items: deque[Activity] = deque(maxlen=maxlen)
         self._last_id = 0
         self._lock = threading.Lock()
+        self._store: EventStore | None = None
+
+    def attach_store(self, store: EventStore) -> None:
+        """Write through to ``store`` and reload the newest stored entries.
+
+        Ids keep increasing past whatever is stored, so a restart never reuses one.
+        """
+        maxlen = self._items.maxlen or 300
+        stored = store.recent(limit=maxlen)
+        with self._lock:
+            known = {i.id for i in self._items}
+            merged = sorted([*(a for a in stored if a.id not in known), *self._items],
+                            key=lambda a: a.id)
+            self._items.clear()
+            self._items.extend(merged[-maxlen:])
+            self._last_id = max(self._last_id, store.last_id())
+            self._store = store
 
     def _next_id(self) -> int:
         # Millisecond-based and strictly increasing, so ids keep growing across
@@ -56,12 +80,29 @@ class ActivityLog:
             item = Activity(self._next_id(), datetime.now(UTC), kind, level,
                             message, symbol, data)
             self._items.append(item)
+            store = self._store
+            if store is not None:
+                # Inside the lock so rows reach the chain in id order.
+                try:
+                    store.append(item)
+                except Exception as exc:  # noqa: BLE001 - never block trading on the feed
+                    logger.error(f"Activity not saved to the database ({kind}: {message}): {exc}")
         return item
 
     def recent(self, limit: int = 50, after_id: int | None = None) -> list[Activity]:
         """Newest first. ``after_id`` returns only entries newer than that id (for polling)."""
         with self._lock:
             items = list(self._items)
+            store = self._store
+        # Memory is full and the caller wants more, or entries older than memory
+        # holds (phone away a long time): only the database has them.
+        full = len(items) == self._items.maxlen
+        if store is not None and full and (
+                limit > len(items) or (after_id is not None and after_id < items[0].id)):
+            try:
+                return store.recent(limit=limit, after_id=after_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"Activity history read failed, using memory: {exc}")
         if after_id is not None:
             items = [i for i in items if i.id > after_id]
         return items[::-1][:limit]

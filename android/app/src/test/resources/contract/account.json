@@ -1,0 +1,16 @@
+{
+  "account_id": "PAPER-001",
+  "as_of": "2026-12-20T03:26:44Z",
+  "buying_power": 98097.36246939338,
+  "cash": 98097.36246939338,
+  "currency": "USD",
+  "current_drawdown": 0.0,
+  "daily_pnl": 0.0,
+  "equity": 100122.36246939338,
+  "max_drawdown": 0.0,
+  "mode": "paper",
+  "open_positions": 1,
+  "total_pnl": 122.36246939338162,
+  "unrealised_pnl": 24.658691070277996,
+  "weekly_pnl": 0.0
+}

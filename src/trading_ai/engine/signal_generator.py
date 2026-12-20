@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from loguru import logger
 
@@ -60,6 +61,7 @@ DEFAULT_WEIGHTS: dict[str, float] = {
     "mtf":          0.19,
     "ml_ensemble":  0.19,
     "sentiment":    0.07,
+    "tsmom":        0.12,
 }
 
 # Sources computed from `df_primary` alone, with no network I/O and
@@ -67,7 +69,7 @@ DEFAULT_WEIGHTS: dict[str, float] = {
 # the composite can mathematically still clear the threshold before
 # paying for the expensive sources (MTF needs extra data fetches,
 # ML ensemble is CPU-heavy, sentiment makes a network call).
-CHEAP_SOURCES:      tuple[str, ...] = ("trend", "momentum", "volume", "stat_edge", "price_action")
+CHEAP_SOURCES:      tuple[str, ...] = ("trend", "momentum", "volume", "stat_edge", "price_action", "tsmom")
 EXPENSIVE_SOURCES:  tuple[str, ...] = ("mtf", "ml_ensemble", "sentiment")
 
 
@@ -87,6 +89,13 @@ class GeneratorConfig:
     enable_short_circuit:    bool           = True     # skip expensive sources when math rules them out
     adaptive_eval_horizon_bars: int         = 5        # bars ahead used to score past signal outcomes
     use_agreement:           bool           = True     # shrink confidence when sources disagree
+    # Time-series momentum: 12-month return skipping the last month
+    # (Moskowitz, Ooi & Pedersen 2012), volatility-normalised.
+    tsmom_lookback:          int            = 252
+    tsmom_skip:              int            = 21
+    # Long-term trend filter: no longs below the N-bar SMA, no shorts above it.
+    trend_filter:            bool           = False
+    trend_filter_period:     int            = 200
     # Stop / target distances in ATRs, per regime. Trends get room to run;
     # ranges take profits quickly; high volatility widens the stop.
     regime_exits: dict[str, tuple[float, float]] = field(default_factory=lambda: {
@@ -209,6 +218,17 @@ class SignalGenerator:
                 ))
         except Exception as exc:
             logger.debug(f"Volume score failed: {exc}")
+
+        # ── 2b. Time-series momentum ──────────────────────────
+        ts_score = self._tsmom_score(df_primary)
+        if ts_score is not None and abs(ts_score) > 0.05:
+            scores["tsmom"] = ts_score
+            components.append(SignalComponent(
+                source="Time-Series Momentum (12-1 month)",
+                direction=SignalDirection.LONG if ts_score > 0 else SignalDirection.SHORT,
+                confidence=abs(ts_score),
+                rationale=f"tsmom={ts_score:+.2f}",
+            ))
 
         # ── 3. Statistical edge ───────────────────────────────
         try:
@@ -359,6 +379,13 @@ class SignalGenerator:
             logger.debug(f"Composite {composite:.2f} below threshold {self.config.min_composite_score}")
             return None
 
+        # Long-term trend filter
+        if self.config.trend_filter and len(df_primary) >= self.config.trend_filter_period:
+            sma = float(df_primary["close"].tail(self.config.trend_filter_period).mean())
+            if (composite > 0 and entry_price < sma) or (composite < 0 and entry_price > sma):
+                logger.debug(f"Signal blocked by {self.config.trend_filter_period}-bar trend filter")
+                return None
+
         # Determine direction
         if composite > 0:
             final_direction = SignalDirection.LONG
@@ -425,6 +452,26 @@ class SignalGenerator:
         )
 
         return signal
+
+    # ── Extra sources ────────────────────────────────────────
+
+    def _tsmom_score(self, df: pd.DataFrame) -> float | None:
+        """
+        Volatility-normalised 12-1 momentum in [-1, 1]: the return from
+        ``lookback`` bars ago to ``skip`` bars ago, divided by the volatility
+        expected over that span, squashed with tanh. ~+0.76 means a 1-sigma
+        uptrend. Needs ``lookback + 1`` bars, otherwise None.
+        """
+        lb, skip = self.config.tsmom_lookback, self.config.tsmom_skip
+        close = df["close"]
+        if len(close) <= lb or skip >= lb:
+            return None
+        ret = float(close.iloc[-1 - skip] / close.iloc[-1 - lb] - 1)
+        vol = float(np.log(close).diff().tail(lb).std())
+        if not np.isfinite(vol) or vol <= 0:
+            return None
+        z = ret / (vol * np.sqrt(lb - skip))
+        return float(np.tanh(z))
 
     # ── Adaptive weights ─────────────────────────────────────
 
