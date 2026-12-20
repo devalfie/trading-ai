@@ -504,6 +504,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
     from trading_ai.data import default_provider
     from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
     from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+    from trading_ai.engine.exits import ExitConfig, ExitManager
     from trading_ai.risk.limits import TradingLimits
 
     symbol_list = [s.strip().upper() for s in symbols.split(",")]
@@ -605,6 +606,7 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
         ),
         initial_capital=capital,
         limits=TradingLimits.from_env(),
+        exits=ExitManager(ExitConfig.from_env()),
     )
 
     if recorder is not None:
@@ -622,6 +624,8 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
             for issue in startup.issues():
                 console.print(f"    [muted]{issue}[/muted]")
         engine.attach_reconciler(reconciler)
+        from trading_ai.storage.exits import ExitStore
+        engine.exits.attach_store(ExitStore(recorder.store.engine, recorder.book))
 
     # Deposits / withdrawals. Paper: simulated, only for a named --paper-book
     # (an unnamed paper run is thrown away on exit). Real broker: manual —
@@ -717,6 +721,9 @@ def run(symbols: str, broker: str, paper: bool, trade: bool, allow_short: bool,
                         console.print(f"  [muted]→ {sym}  no signal[/muted]")
                 except Exception as exc:
                     warn(f"{sym}: {exc}")
+
+            for sym in engine.check_exits():
+                warn(f"{sym}: protective exit triggered, position closed")
 
             if recorder is not None:
                 recorder.sync(broker)
