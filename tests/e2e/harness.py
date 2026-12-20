@@ -134,6 +134,17 @@ class PriceFeed:
         return out
 
 
+class _FeedProvider:
+    """Market-data provider facade over a PriceFeed (for TradingService)."""
+
+    def __init__(self, feed: PriceFeed) -> None:
+        self.feed = feed
+
+    def get_bars(self, symbol: str, timeframe: TimeFrame, start: Any = None,
+                 end: Any = None, limit: int | None = None) -> pd.DataFrame:
+        return self.feed.frames[symbol]
+
+
 # ══════════════════════════════════════════════════════════════
 #  Signals
 # ══════════════════════════════════════════════════════════════
@@ -214,6 +225,9 @@ class StackConfig:
     heartbeat_max_age: float = 3 * 3600 + 300
     lease_ttl: float = 30.0
     lease_clock: Callable[[], float] = time.time
+    # Drive cycles through runtime.TradingService.run_cycle instead of the
+    # main.run loop body (both must behave the same).
+    use_service: bool = False
 
 
 @dataclass
@@ -307,11 +321,14 @@ class Stack:
             from trading_ai.api.security import install_security
             install_security(app, self.settings)
         self.client = TestClient(app, client=("127.0.0.1", 50000))
+        self._service: Any = None
 
     # ── one pass of the run loop ─────────────────────────────
 
     def cycle(self, feed: PriceFeed, moves: dict[str, float] | None = None) -> CycleResult:
-        """Mirror of the body of ``while True`` in ``main.run``."""
+        """One pass of the run loop (``main.run``'s loop body, or TradingService)."""
+        if self.cfg.use_service:
+            return self._service_cycle(feed, moves)
         self.engine.heartbeat(max_age_seconds=self.cfg.heartbeat_max_age)
         self.lease.renew()   # main.run renews from a heartbeat thread every ttl/3
         feed.step(moves)
@@ -328,6 +345,28 @@ class Stack:
         self.engine.reconcile()
         tripped = self.engine.check_risk()
         return CycleResult(signals, exits, tripped)
+
+    def _service_cycle(self, feed: PriceFeed, moves: dict[str, float] | None) -> CycleResult:
+        """The same pass through ``TradingService.run_cycle`` (phase 2 P1b)."""
+        from trading_ai.runtime.service import ServiceConfig, TradingService
+
+        if self._service is None:
+            self._service = TradingService(
+                self.engine, _FeedProvider(feed),
+                config=ServiceConfig(timeframe=TimeFrame.H1, fetch_deadline=None,
+                                     heartbeat_max_age=self.cfg.heartbeat_max_age),
+                symbols=self.symbols, recorder=self.recorder, funding=self.funding,
+                lease=self.lease)
+        self.lease.renew()
+        feed.step(moves)
+        # "now" = the newest bar's close, so the stale-data guard sees fresh bars;
+        # symbols passed explicitly so the market calendar doesn't skip weekends.
+        now = max(df.index[-1] for df in feed.frames.values()).to_pydatetime()
+        report = self._service.run_cycle(symbols=self.symbols, now=now)
+        errors = [r for r in report.results if r.status not in ("signal", "no signal")]
+        if errors:
+            raise RuntimeError(f"service cycle problems: {errors}")
+        return CycleResult(report.signals, list(report.exits), report.breaker)
 
     def stop(self) -> None:
         """Clean shutdown (Ctrl+C path): positions kept, final snapshot saved."""
