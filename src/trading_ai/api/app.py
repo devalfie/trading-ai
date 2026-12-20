@@ -211,7 +211,7 @@ def create_app(
             gross_exposure=snap.exposure,
             circuit_breaker=BreakerOut(**engine.breaker.state()),
             recent_rejections=[RejectionOut(**vars(r)) for r in engine.gate.rejections()],
-            as_of=datetime.now(timezone.utc),
+            as_of=datetime.now(UTC),
         )
 
     @app.post("/api/v1/control/kill", dependencies=control, response_model=StatusOut)
