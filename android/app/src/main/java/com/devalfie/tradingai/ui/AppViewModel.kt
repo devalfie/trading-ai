@@ -92,6 +92,8 @@ data class UiState(
     val alertsEnabled: Boolean = false,
     /** A tab to switch to (from a notification), consumed by the dashboard. */
     val requestedTab: String? = null,
+    /** The "Why?" sheet, when open. */
+    val why: com.devalfie.tradingai.explain.WhyState? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -170,7 +172,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is TransferFlow.ConfirmAmount -> cancelOnServer(flow.created.transfer.transferId)
             else -> Unit
         }
-        _state.update { it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null) }
+        _state.update { it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null, why = null) }
     }
 
     fun saveServer(url: String, token: String, controlToken: String, fundingToken: String) {
@@ -217,6 +219,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (enabled) alertPrefs.lastSeenId = Insights.newestActivityId(_state.value.activity) // only news from now on
         BackgroundSync.schedule(getApplication())
         _state.update { it.copy(alertsEnabled = enabled, notice = if (enabled) "Alerts on: checked every 15 minutes" else "Alerts off") }
+    }
+
+    private var whyRequest: Pair<String?, String?>? = null
+
+    /** Opens the "Why?" sheet for a closed trade ([tradeId]) or an order ([orderId]). */
+    fun openWhy(tradeId: String? = null, orderId: String? = null) {
+        val repo = repository() ?: return
+        whyRequest = tradeId to orderId
+        _state.update { it.copy(why = com.devalfie.tradingai.explain.WhyState.Loading) }
+        viewModelScope.launch {
+            val result = runCatching { repo.explanation(tradeId, orderId) }
+            if (whyRequest != (tradeId to orderId)) return@launch // closed or replaced meanwhile
+            _state.update {
+                it.copy(
+                    why = result.fold(
+                        onSuccess = { e ->
+                            if (e == null) com.devalfie.tradingai.explain.WhyState.NotSaved else com.devalfie.tradingai.explain.WhyState.Loaded(e)
+                        },
+                        onFailure = { e -> com.devalfie.tradingai.explain.WhyState.Failed(e.message ?: "Couldn't load the explanation") },
+                    ),
+                )
+            }
+        }
+    }
+
+    fun retryWhy() = whyRequest?.let { (t, o) -> openWhy(t, o) }
+
+    fun closeWhy() {
+        whyRequest = null
+        _state.update { it.copy(why = null) }
     }
 
     fun openTab(tab: String) = _state.update { it.copy(requestedTab = tab) }
