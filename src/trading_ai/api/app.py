@@ -32,7 +32,7 @@ import base64
 import binascii
 import json
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
@@ -42,34 +42,34 @@ from loguru import logger
 from trading_ai.analytics import performance as perf
 from trading_ai.api.config import ApiSettings
 from trading_ai.api.history import HistorySource
-from trading_ai.funding.models import FundingError
 from trading_ai.api.schemas import (
     AccountOut,
     ActivityOut,
     BankAccountOut,
-    FundingSummaryOut,
-    TransferConfirmIn,
-    TransferCreatedOut,
-    TransferOut,
-    TransferRequestIn,
     BreakerOut,
     DailyPnlOut,
     EquityOut,
     EquityPoint,
     ExposureOut,
-    PerformanceOut,
+    FundingSummaryOut,
     KillIn,
     PauseIn,
+    PerformanceOut,
+    PositionOut,
     RejectionOut,
     RiskOut,
-    PositionOut,
     StatusOut,
     TradeOut,
     TradePage,
+    TransferConfirmIn,
+    TransferCreatedOut,
+    TransferOut,
+    TransferRequestIn,
 )
 from trading_ai.api.trades import BrokerFillsTradeSource, TradeSource
 from trading_ai.core.models import Trade
 from trading_ai.engine.decision_engine import DecisionEngine
+from trading_ai.funding.models import FundingError
 
 if TYPE_CHECKING:
     from trading_ai.funding.service import FundingService
@@ -84,7 +84,7 @@ MAX_PAGE = 200
 # between page loads don't cause duplicates or gaps.
 
 def _sort_key(t: Trade) -> tuple[float, str]:
-    ts = t.exit_time if t.exit_time.tzinfo else t.exit_time.replace(tzinfo=timezone.utc)
+    ts = t.exit_time if t.exit_time.tzinfo else t.exit_time.replace(tzinfo=UTC)
     return (ts.timestamp(), t.trade_id)
 
 
@@ -205,7 +205,7 @@ def create_app(
             mode="paper" if engine.paper_mode else "live",
             symbols=engine.symbols,
             controls_enabled=settings.control_token is not None,
-            as_of=datetime.now(timezone.utc),
+            as_of=datetime.now(UTC),
         )
 
     # Plain `def` routes: broker calls block, FastAPI runs these in a threadpool.
@@ -276,7 +276,7 @@ def create_app(
             gross_exposure=snap.exposure,
             circuit_breaker=BreakerOut(**engine.breaker.state()),
             recent_rejections=[RejectionOut(**vars(r)) for r in engine.gate.rejections()],
-            as_of=datetime.now(timezone.utc),
+            as_of=datetime.now(UTC),
         )
 
     @app.post("/api/v1/control/kill", dependencies=control, response_model=StatusOut)
@@ -293,8 +293,11 @@ def create_app(
     # ── health (no token; network allow-list still applies) ──
 
     @app.get("/healthz", include_in_schema=False)
-    def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    def healthz() -> JSONResponse:
+        # Fails when the trading loop stops ticking, so Docker/systemd restart it.
+        if not engine.is_alive():
+            return JSONResponse({"status": "engine loop stalled"}, status_code=503)
+        return JSONResponse({"status": "ok"})
 
     @app.get("/readyz", include_in_schema=False)
     def readyz() -> JSONResponse:
@@ -336,13 +339,13 @@ def create_app(
         rows = _db(lambda: h.balances(since), "equity")
         curve = perf.equity_curve(rows, max_points=points)
         return EquityOut(range=range, points=[EquityPoint(**p) for p in curve],
-                         as_of=datetime.now(timezone.utc))
+                         as_of=datetime.now(UTC))
 
     @app.get("/api/v1/pnl/daily", dependencies=read, response_model=list[DailyPnlOut])
     def pnl_daily(days: Annotated[int, Query(ge=1, le=366)] = 30) -> list[DailyPnlOut]:
         h = _history()
         # one extra day so the first returned day has a previous close
-        since = datetime.now(timezone.utc) - timedelta(days=days + 1)
+        since = datetime.now(UTC) - timedelta(days=days + 1)
         rows = _db(lambda: h.balances(since), "balances")
         trades = _db(lambda: h.trades(since), "trades")
         flows = _db(lambda: h.flows(since), "flows")
@@ -360,7 +363,7 @@ def create_app(
         pos = _broker_call(engine.broker.get_positions, "positions")
         exposure = [ExposureOut(**e) for e in perf.exposure_by_symbol(pos, acct.equity)]
         return PerformanceOut(range=range, exposure=exposure,
-                              as_of=datetime.now(timezone.utc), **summary)
+                              as_of=datetime.now(UTC), **summary)
 
     @app.get("/api/v1/activity", dependencies=read, response_model=list[ActivityOut])
     def activity(limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
@@ -384,7 +387,7 @@ def create_app(
                                    withdrawals_allowed_from=a.withdrawals_allowed_from)
                     for a in _db(f.store.list_bank_accounts, "bank accounts")]
         return FundingSummaryOut(transfers_enabled=settings.funding_token is not None,
-                                 accounts=accounts, as_of=datetime.now(timezone.utc), **summary)
+                                 accounts=accounts, as_of=datetime.now(UTC), **summary)
 
     @app.get("/api/v1/funding/transfers", dependencies=read, response_model=list[TransferOut])
     def list_transfers(limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50) -> list[TransferOut]:

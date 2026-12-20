@@ -17,7 +17,13 @@ object BiometricGate {
     fun canAuthenticate(activity: FragmentActivity): Boolean =
         BiometricManager.from(activity).canAuthenticate(ALLOWED) == BiometricManager.BIOMETRIC_SUCCESS
 
-    fun prompt(activity: FragmentActivity, onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun prompt(
+        activity: FragmentActivity,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit,
+        title: String = "Unlock Trading AI",
+        subtitle: String = "Confirm it's you to view your account",
+    ) {
         val prompt = BiometricPrompt(
             activity,
             ContextCompat.getMainExecutor(activity),
@@ -29,8 +35,8 @@ object BiometricGate {
             },
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Trading AI")
-            .setSubtitle("Confirm it's you to view your account")
+            .setTitle(title)
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(ALLOWED)
             .build()
         prompt.authenticate(info)

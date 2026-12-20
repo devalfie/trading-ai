@@ -17,18 +17,22 @@ Usage:
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
-import click
 from rich.panel import Panel
-from rich.prompt import Confirm, IntPrompt, Prompt
+from rich.prompt import Confirm, Prompt
 
 from trading_ai.cli.ui import (
-    PALETTE, console, error, info, rule, section, success, tip, warn,
+    console,
+    error,
+    info,
     print_banner,
+    rule,
+    section,
+    success,
+    tip,
+    warn,
 )
-
 
 # ── Dependency catalogue ──────────────────────────────────────
 

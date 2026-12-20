@@ -13,14 +13,11 @@ Tests verify:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-import numpy as np
-import pandas as pd
 import pytest
 
 from tests.conftest import make_ohlcv
-
 
 # ══════════════════════════════════════════════════════════════
 #  Position Sizer
@@ -89,7 +86,7 @@ class TestPositionSizer:
 def _make_portfolio(equity: float = 100_000, daily_pnl: float = 0.0):
     from trading_ai.core.models import PortfolioSnapshot
     return PortfolioSnapshot(
-        timestamp        = datetime.now(timezone.utc),
+        timestamp        = datetime.now(UTC),
         cash             = equity,
         equity           = equity,
         positions        = (),
@@ -104,14 +101,14 @@ def _make_portfolio(equity: float = 100_000, daily_pnl: float = 0.0):
 
 def _make_signal(symbol: str = "AAPL", confidence: float = 0.7,
                  direction: str = "long", risk_reward: float = 2.0):
-    from trading_ai.core.models import Signal, SignalDirection, MarketRegime
+    from trading_ai.core.models import MarketRegime, Signal, SignalDirection
     return Signal(
         symbol      = symbol,
         direction   = SignalDirection.LONG if direction == "long" else SignalDirection.SHORT,
         confidence  = confidence,
         components  = (),
         regime      = MarketRegime.TRENDING_BULL,
-        timestamp   = datetime.now(timezone.utc),
+        timestamp   = datetime.now(UTC),
         entry_price = 150.0,
         risk_reward = risk_reward,
     )
@@ -119,7 +116,6 @@ def _make_signal(symbol: str = "AAPL", confidence: float = 0.7,
 
 class TestRiskManager:
     def test_approves_valid_signal(self, risk_manager):
-        from trading_ai.risk.risk_manager import RiskCheckStatus
         signal    = _make_signal(confidence=0.7, risk_reward=2.0)
         portfolio = _make_portfolio(equity=100_000)
         result    = risk_manager.evaluate(signal, portfolio, price=150.0)
@@ -127,7 +123,6 @@ class TestRiskManager:
         assert result.order is not None
 
     def test_rejects_low_confidence(self, risk_manager):
-        from trading_ai.risk.risk_manager import RiskCheckStatus
         signal    = _make_signal(confidence=0.10)   # below 0.30 threshold
         portfolio = _make_portfolio()
         result    = risk_manager.evaluate(signal, portfolio, price=150.0)
@@ -226,8 +221,8 @@ class TestPaperBroker:
         assert pos is None
 
     def test_insufficient_capital_raises(self, paper_broker):
-        from trading_ai.core.models import Order, OrderSide, OrderType
         from trading_ai.core.exceptions import InsufficientCapitalError
+        from trading_ai.core.models import Order, OrderSide, OrderType
         giant_order = Order("AAPL", OrderSide.BUY, 100_000, OrderType.MARKET)
         with pytest.raises(InsufficientCapitalError):
             paper_broker.submit_order(giant_order)

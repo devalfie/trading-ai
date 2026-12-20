@@ -1,67 +1,67 @@
 # ============================================================
-# Trading AI — Dockerfile
-# Multi-stage build for lean production image
+# Trading AI — container image
+# Engine + private phone API (`trading-ai run --with-api`) and the backup tool.
+# See docs/deployment.md. Build:  docker compose build
 # ============================================================
 
-# ── Stage 1: Builder ─────────────────────────────────────────
+# ── Stage 1: build wheels ────────────────────────────────────
 FROM python:3.12-slim AS builder
 
-WORKDIR /build
-
-# System deps for native extensions (numpy, scipy, ta-lib)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    gcc \
-    g++ \
-    libgomp1 \
+        build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy only dependency files first (cache layer)
-COPY pyproject.toml ./
+WORKDIR /build
+COPY pyproject.toml README.md ./
 COPY src/ ./src/
 
-# Install into a prefix directory for easy copying
-RUN pip install --no-cache-dir --prefix=/install ".[all]" 2>/dev/null || \
-    pip install --no-cache-dir --prefix=/install . 
+# Extras baked into the image. torch/rl are large and optional; add them with
+#   docker compose build --build-arg EXTRAS=alpaca,api,postgres,torch
+ARG EXTRAS=alpaca,api,postgres
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir ".[${EXTRAS}]"
 
-# ── Stage 2: Runtime ─────────────────────────────────────────
+# ── Stage 2: runtime ─────────────────────────────────────────
 FROM python:3.12-slim AS runtime
 
-# Runtime system libraries only
+# libgomp1: xgboost/lightgbm.  postgresql-client: pg_dump/pg_restore for backups.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgomp1 \
-    curl \
+        libgomp1 \
+        postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Non-root user for security
-RUN groupadd -r trader && useradd -r -g trader -d /app -s /sbin/nologin trader
+# Fixed UID/GID so files in the bind-mounted ./data and ./logs belong to your
+# host user. Match them to `id -u` / `id -g` if yours aren't 1000.
+ARG APP_UID=1000
+ARG APP_GID=1000
+RUN groupadd -g "${APP_GID}" trader \
+    && useradd -u "${APP_UID}" -g trader -d /app -s /usr/sbin/nologin trader
+
+COPY --from=builder /opt/venv /opt/venv
 
 WORKDIR /app
-
-# Copy installed packages
-COPY --from=builder /install /usr/local
-
-# Copy application source
-COPY src/ ./src/
 COPY config/ ./config/
-COPY scripts/ ./scripts/
+COPY scripts/backup.py ./scripts/backup.py
+COPY deploy/run-engine.sh /usr/local/bin/run-engine
+RUN mkdir -p data/backups logs models/saved \
+    && chown -R trader:trader /app \
+    && chmod 0755 /usr/local/bin/run-engine
 
-# Create necessary directories
-RUN mkdir -p logs models/saved data && \
-    chown -R trader:trader /app
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    TRADING_API_HOST=127.0.0.1 \
+    TRADING_API_PORT=8765
 
 USER trader
 
-# Health check — verify the package imports cleanly
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "from trading_ai.core.models import Bar; print('OK')" || exit 1
+# The API answers /healthz without a token, but only to loopback/Tailscale.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('TRADING_API_PORT', '8765'), timeout=4)"]
 
-EXPOSE 8050
+# SIGTERM stops the engine gracefully: history is flushed and open positions
+# are left alone (add --flatten-on-exit to the command to close them instead).
+STOPSIGNAL SIGTERM
 
-ENV PYTHONPATH=/app/src \
-    PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
-
-# Default: start dashboard; override for backtest / live
-# Listens on all interfaces *inside* the container; publish with -p 127.0.0.1:8050:8050
-CMD ["python", "-m", "trading_ai.main", "dashboard", "--host", "0.0.0.0"]
+ENTRYPOINT ["run-engine"]

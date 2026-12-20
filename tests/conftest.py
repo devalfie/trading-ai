@@ -6,13 +6,9 @@ Shared pytest fixtures for unit and integration tests.
 
 from __future__ import annotations
 
-import random
-from datetime import datetime, timedelta, timezone
-
 import numpy as np
 import pandas as pd
 import pytest
-
 
 # ══════════════════════════════════════════════════════════════
 #  OHLCV data generators
@@ -95,7 +91,7 @@ def sideways_df() -> pd.DataFrame:
 @pytest.fixture
 def paper_broker():
     """Fresh PaperBroker instance for each test."""
-    from trading_ai.brokers.paper import PaperBroker, CommissionModel, SlippageModel
+    from trading_ai.brokers.paper import CommissionModel, PaperBroker, SlippageModel
     broker = PaperBroker(
         initial_capital=100_000.0,
         commission=CommissionModel(pct_fee=0.0005),
@@ -127,7 +123,7 @@ def risk_manager(risk_params):
 
 @pytest.fixture
 def signal_generator(sample_df):
-    from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+    from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
     return SignalGenerator(
         symbol="AAPL",
         config=GeneratorConfig(min_composite_score=0.05),

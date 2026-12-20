@@ -17,8 +17,9 @@ Thread-safe: designed to run in a background thread or async context.
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
@@ -26,21 +27,28 @@ from loguru import logger
 
 from trading_ai.brokers.base import AbstractBroker
 from trading_ai.core.events import (
-    EventBus, FillEvent, MarketDataEvent, OrderEvent, SignalEvent,
+    EventBus,
+    FillEvent,
+    MarketDataEvent,
+    OrderEvent,
+    SignalEvent,
 )
+from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
-    Order, OrderSide, OrderStatus, PortfolioSnapshot, RiskParameters,
-    Signal, SignalDirection, TimeFrame,
+    OrderSide,
+    PortfolioSnapshot,
+    RiskParameters,
+    Signal,
+    SignalDirection,
+    TimeFrame,
 )
 from trading_ai.engine.activity import ActivityLog
 from trading_ai.engine.exits import ExitConfig, ExitManager
 from trading_ai.engine.reconciliation import Reconciler
-from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+from trading_ai.engine.signal_generator import SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
-from trading_ai.core.ids import new_client_id
 from trading_ai.risk.limits import CircuitBreaker, PreTradeGate, TradingLimits
-from trading_ai.risk.risk_manager import RiskCheckStatus, RiskManager
-
+from trading_ai.risk.risk_manager import RiskManager
 
 # ══════════════════════════════════════════════════════════════
 #  Engine configuration
@@ -112,7 +120,7 @@ class _PortfolioTracker:
             self._weekly_pnl_start = equity
 
         return PortfolioSnapshot(
-            timestamp       = datetime.now(timezone.utc),
+            timestamp       = datetime.now(UTC),
             cash            = getattr(account, "cash", 0.0),
             equity          = equity,
             positions       = tuple(positions),
@@ -167,6 +175,9 @@ class DecisionEngine:
         self._reconciler: Reconciler | None = None
         self._activity  = ActivityLog()
         self._exits     = exits or ExitManager(ExitConfig())
+        self._state_store: Any = None
+        self._heartbeat_at: float | None = None
+        self._heartbeat_max_age: float | None = None
         self._activity.attach(self._bus)
         self._lock      = threading.Lock()
         self._running   = False
@@ -226,10 +237,11 @@ class DecisionEngine:
 
         # ── Handle close signals ──────────────────────────────
         current_pos = self._broker.get_position(symbol)
-        if self._config.close_on_reversal and current_pos is not None:
-            if (signal.direction == SignalDirection.LONG  and current_pos.side == OrderSide.SELL
-            or  signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY):
-                self._close_position(symbol, reason="reversal signal")
+        if self._config.close_on_reversal and current_pos is not None and (
+            (signal.direction == SignalDirection.LONG and current_pos.side == OrderSide.SELL)
+            or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY)
+        ):
+            self._close_position(symbol, reason="reversal signal")
 
         # ── Validate asset eligibility before risk checks ───────────────
         if signal.direction in (SignalDirection.LONG, SignalDirection.SHORT):
@@ -302,7 +314,7 @@ class DecisionEngine:
                                    order.stop_loss, order.take_profit,
                                    broker_managed=submitted.broker_exits)
             self._bus.publish(OrderEvent(order=submitted, action="created"))
-            self._last_signal[symbol]           = datetime.now(timezone.utc)
+            self._last_signal[symbol]           = datetime.now(UTC)
             self._signal_count_today[symbol]    = self._signal_count_today.get(symbol, 0) + 1
             self._open_signals[symbol]          = signal
         except Exception as exc:
@@ -351,6 +363,7 @@ class DecisionEngine:
         self._activity.record("kill", f"Kill switch: closing all positions ({reason})",
                               level="critical")
         self.emergency_stop(reason)
+        self._save_state()
 
     def emergency_stop(self, reason: str = "manual") -> None:
         """Halt all trading and close all positions."""
@@ -371,10 +384,11 @@ class DecisionEngine:
         """
         with self._lock:
             if not self._paused:
-                self._paused_at = datetime.now(timezone.utc)
+                self._paused_at = datetime.now(UTC)
             self._paused       = True
             self._pause_reason = reason
         logger.warning(f"Engine PAUSED: {reason}")
+        self._save_state()
         self._activity.record("pause", f"Trading paused: {reason}", level="warning")
 
     def resume(self) -> None:
@@ -397,6 +411,7 @@ class DecisionEngine:
             self._pause_reason = None
             self._paused_at    = None
         logger.warning("Engine RESUMED")
+        self._save_state()
         self._activity.record("resume", "Trading resumed")
 
     @property
@@ -438,6 +453,44 @@ class DecisionEngine:
         kind = "deposit" if amount > 0 else "withdrawal"
         self._activity.record("funding", f"{kind.capitalize()} of {abs(amount):,.2f} settled"
                               + (f" ({note})" if note else ""), amount=amount)
+
+    # ── persisted control state + liveness ───────────────────
+
+    def attach_state_store(self, store: Any) -> None:
+        """
+        Persist pause/kill across restarts. If the last run ended paused or
+        killed, start paused (and halted) again: trading only resumes when
+        someone explicitly resumes it.
+        """
+        self._state_store = store
+        try:
+            saved = store.load()
+        except Exception as exc:
+            logger.error(f"Could not load saved engine state: {exc}")
+            saved = None
+        if saved and saved.get("halted"):
+            self._risk.emergency_stop(saved.get("reason") or "kill switch (before restart)")
+        if saved and (saved.get("paused") or saved.get("halted")):
+            self.pause(f"still paused from before restart: {saved.get('reason') or 'paused'}")
+
+    def _save_state(self) -> None:
+        if self._state_store is None:
+            return
+        try:
+            self._state_store.save(self._paused, self._risk.is_halted, self._pause_reason)
+        except Exception as exc:
+            logger.error(f"Could not save engine state: {exc}")
+
+    def heartbeat(self, max_age_seconds: float | None = None) -> None:
+        """Called by the run loop every cycle; /healthz fails if it goes stale."""
+        self._heartbeat_at = time.monotonic()
+        if max_age_seconds is not None:
+            self._heartbeat_max_age = max_age_seconds
+
+    def is_alive(self) -> bool:
+        if self._heartbeat_at is None or self._heartbeat_max_age is None:
+            return True  # no loop supervising (tests, API-only)
+        return time.monotonic() - self._heartbeat_at <= self._heartbeat_max_age
 
     def attach_reconciler(self, reconciler: Reconciler) -> None:
         self._reconciler = reconciler
@@ -510,7 +563,7 @@ class DecisionEngine:
         # Check cooldown (bars since last signal)
         last = self._last_signal.get(symbol)
         if last is not None:
-            elapsed = (datetime.now(timezone.utc) - last).total_seconds()
+            elapsed = (datetime.now(UTC) - last).total_seconds()
             min_seconds = (self._config.min_bars_between_signals
                            * self._config.primary_timeframe.seconds)
             if elapsed < min_seconds:
@@ -518,10 +571,7 @@ class DecisionEngine:
 
         # Check daily signal limit
         today_count = self._signal_count_today.get(symbol, 0)
-        if today_count >= self._config.max_signals_per_day:
-            return False
-
-        return True
+        return today_count < self._config.max_signals_per_day
 
     # ── Event handlers ────────────────────────────────────────
 

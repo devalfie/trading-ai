@@ -17,21 +17,29 @@ strategy development before any live deployment.
 from __future__ import annotations
 
 import threading
-import uuid
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import pandas as pd
 from loguru import logger
 
-from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo, MarketHours
-from trading_ai.core.exceptions import BrokerConnectionError, InsufficientCapitalError, OrderRejectedError
-from trading_ai.core.models import (
-    AssetClass, Fill, Order, OrderSide, OrderStatus, OrderType,
-    Position, TimeFrame,
+from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo
+from trading_ai.core.exceptions import (
+    BrokerConnectionError,
+    InsufficientCapitalError,
+    OrderRejectedError,
 )
-
+from trading_ai.core.models import (
+    AssetClass,
+    Fill,
+    Order,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+    Position,
+    TimeFrame,
+)
 
 # ══════════════════════════════════════════════════════════════
 #  Commission & Slippage Models
@@ -186,14 +194,21 @@ class PaperBroker(AbstractBroker):
                 account_id   = "PAPER-001",
                 cash         = self._capital,
                 equity       = equity,
-                buying_power = self._capital,
+                buying_power = self._buying_power(),
                 currency     = "USD",
             )
+
+    def _buying_power(self) -> float:
+        """Cash minus what it would cost to buy back every short (assumes _lock held)."""
+        short_liability = sum(p.quantity * (p.last_price or p.avg_entry_price)
+                              for p in self._positions.values() if p.side == OrderSide.SELL)
+        return max(0.0, self._capital - short_liability)
 
     def _calculate_equity(self) -> float:
         """Cash + sum of all position market values (assumes _lock held)."""
         pos_value = sum(
-            p.quantity * (p.last_price or p.avg_entry_price)
+            (p.quantity if p.side == OrderSide.BUY else -p.quantity)
+            * (p.last_price or p.avg_entry_price)
             for p in self._positions.values()
         )
         return self._capital + pos_value
@@ -202,7 +217,7 @@ class PaperBroker(AbstractBroker):
         """Append a timestamped equity point for curve plotting."""
         with self._lock:
             equity = self._calculate_equity()
-            self._equity_curve.append((datetime.now(timezone.utc), equity))
+            self._equity_curve.append((datetime.now(UTC), equity))
 
     # ── Positions ────────────────────────────────────────────
 
@@ -226,7 +241,7 @@ class PaperBroker(AbstractBroker):
         if not self._connected:
             raise BrokerConnectionError("PaperBroker not connected — call connect() first.")
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         order.submitted_at = now
         order.status       = OrderStatus.SUBMITTED
 
@@ -239,9 +254,11 @@ class PaperBroker(AbstractBroker):
         with self._lock:
             # Capital check (rough — uses current price)
             required = price * order.quantity
-            if order.side == OrderSide.BUY and required > self._capital:
+            pos = self._positions.get(order.symbol)
+            covering = pos is not None and pos.side == OrderSide.SELL
+            if order.side == OrderSide.BUY and not covering and required > self._buying_power():
                 order.status = OrderStatus.REJECTED
-                raise InsufficientCapitalError(required=required, available=self._capital)
+                raise InsufficientCapitalError(required=required, available=self._buying_power())
 
             self._orders[order.order_id] = order
 
@@ -249,10 +266,10 @@ class PaperBroker(AbstractBroker):
         if order.order_type == OrderType.MARKET:
             self._execute_fill(order, fill_price=price, fill_qty=order.quantity)
         # Limit orders: check if immediately fillable
-        elif order.order_type == OrderType.LIMIT and order.limit_price is not None:
-            if self._can_fill_limit(order, price):
-                self._execute_fill(order, fill_price=order.limit_price, fill_qty=order.quantity)
-            # otherwise it stays SUBMITTED until next price update
+        # (otherwise it stays SUBMITTED until next price update)
+        elif (order.order_type == OrderType.LIMIT and order.limit_price is not None
+              and self._can_fill_limit(order, price)):
+            self._execute_fill(order, fill_price=order.limit_price, fill_qty=order.quantity)
 
         logger.debug(f"Order submitted: {order.side.value.upper()} {order.quantity} "
                      f"{order.symbol} @ {order.order_type.value} → {order.status.value}")
@@ -287,7 +304,7 @@ class PaperBroker(AbstractBroker):
             quantity   = fill_qty,
             price      = actual_price,
             commission = commission,
-            timestamp  = datetime.now(timezone.utc),
+            timestamp  = datetime.now(UTC),
         )
 
         with self._lock:
@@ -312,49 +329,48 @@ class PaperBroker(AbstractBroker):
         return fill
 
     def _apply_fill_to_portfolio(self, fill: Fill) -> None:
-        """Update cash and positions after a fill (assumes _lock held)."""
-        notional = fill.price * fill.quantity
+        """
+        Update cash and positions after a fill (assumes _lock held).
 
+        Positions are netted on a signed quantity (long > 0, short < 0), so a
+        SELL from flat opens a short (proceeds go to cash, the position is a
+        liability), a BUY against a short covers it, and an order larger than
+        the position flips it. Average price is kept for the side that stays
+        open and reset when the position flips.
+        """
+        notional = fill.price * fill.quantity
         if fill.side == OrderSide.BUY:
             self._capital -= notional + fill.commission
-            if fill.symbol in self._positions:
-                pos = self._positions[fill.symbol]
-                total_qty   = pos.quantity + fill.quantity
-                avg_price   = (pos.avg_entry_price * pos.quantity + fill.price * fill.quantity) / total_qty
-                self._positions[fill.symbol] = Position(
-                    symbol          = pos.symbol,
-                    side            = pos.side,
-                    quantity        = total_qty,
-                    avg_entry_price = avg_price,
-                    last_price      = fill.price,
-                    opened_at       = pos.opened_at,
-                )
-            else:
-                self._positions[fill.symbol] = Position(
-                    symbol          = fill.symbol,
-                    side            = OrderSide.BUY,
-                    quantity        = fill.quantity,
-                    avg_entry_price = fill.price,
-                    last_price      = fill.price,
-                    opened_at       = fill.timestamp,
-                )
-
-        else:  # SELL
+            delta = fill.quantity
+        else:
             self._capital += notional - fill.commission
-            if fill.symbol in self._positions:
-                pos = self._positions[fill.symbol]
-                remaining = pos.quantity - fill.quantity
-                if remaining <= 1e-8:  # position fully closed
-                    del self._positions[fill.symbol]
-                else:
-                    self._positions[fill.symbol] = Position(
-                        symbol          = pos.symbol,
-                        side            = pos.side,
-                        quantity        = remaining,
-                        avg_entry_price = pos.avg_entry_price,
-                        last_price      = fill.price,
-                        opened_at       = pos.opened_at,
-                    )
+            delta = -fill.quantity
+
+        pos = self._positions.get(fill.symbol)
+        current = 0.0 if pos is None else (pos.quantity if pos.side == OrderSide.BUY
+                                           else -pos.quantity)
+        after = current + delta
+
+        if abs(after) <= 1e-8:
+            self._positions.pop(fill.symbol, None)
+            return
+        if pos is None or current * after < 0:           # new position, or flipped through zero
+            avg, opened = fill.price, fill.timestamp
+        elif abs(after) > abs(current):                   # adding to the same side
+            avg = (pos.avg_entry_price * abs(current) + fill.price * fill.quantity) / abs(after)
+            opened = pos.opened_at
+        else:                                             # reducing: entry price unchanged
+            avg, opened = pos.avg_entry_price, pos.opened_at
+        self._positions[fill.symbol] = Position(
+            symbol          = fill.symbol,
+            side            = OrderSide.BUY if after > 0 else OrderSide.SELL,
+            quantity        = abs(after),
+            avg_entry_price = avg,
+            last_price      = fill.price,
+            opened_at       = opened,
+            stop_loss       = pos.stop_loss if pos is not None and current * after > 0 else None,
+            take_profit     = pos.take_profit if pos is not None and current * after > 0 else None,
+        )
 
     def cancel_order(self, order_id: str) -> bool:
         with self._lock:
@@ -433,7 +449,7 @@ class PaperBroker(AbstractBroker):
             self._positions  = {}
             self._orders     = {}
             self._fills      = []
-            self._equity_curve = [(datetime.now(timezone.utc), capital)]
+            self._equity_curve = [(datetime.now(UTC), capital)]
         logger.debug(f"PaperBroker reset — capital={capital:,.2f}")
 
     def print_summary(self) -> None:
@@ -442,7 +458,7 @@ class PaperBroker(AbstractBroker):
         pnl  = acct.equity - self._initial_capital
         pnl_pct = pnl / self._initial_capital
         print(f"\n{'─'*48}")
-        print(f"  Paper Account Summary")
+        print("  Paper Account Summary")
         print(f"{'─'*48}")
         print(f"  Cash        : ${acct.cash:>14,.2f}")
         print(f"  Equity      : ${acct.equity:>14,.2f}")

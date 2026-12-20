@@ -8,8 +8,6 @@ purged/embargoed cross-validation, and meta-labeling.
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
-import pytest
 
 from tests.conftest import make_ohlcv, make_trending_ohlcv
 
@@ -74,7 +72,7 @@ class TestTripleBarrierLabels:
         assert (result["upper_barrier"] > result["lower_barrier"]).all()
 
     def test_exit_bars_within_horizon(self, sample_df):
-        from trading_ai.models.labeling import triple_barrier_labels, TripleBarrierConfig
+        from trading_ai.models.labeling import TripleBarrierConfig, triple_barrier_labels
         cfg = TripleBarrierConfig(max_holding_bars=10)
         result = triple_barrier_labels(sample_df, cfg)
         valid = result[result["exit_bars"] >= 0]
@@ -82,7 +80,7 @@ class TestTripleBarrierLabels:
 
     def test_tighter_barriers_exit_faster(self, sample_df):
         """Tighter (smaller ATR multiplier) barriers should be hit sooner on average."""
-        from trading_ai.models.labeling import triple_barrier_labels, TripleBarrierConfig
+        from trading_ai.models.labeling import TripleBarrierConfig, triple_barrier_labels
         tight = triple_barrier_labels(sample_df, TripleBarrierConfig(
             upper_atr_mult=0.5, lower_atr_mult=0.5, max_holding_bars=20))
         wide = triple_barrier_labels(sample_df, TripleBarrierConfig(
@@ -93,7 +91,7 @@ class TestTripleBarrierLabels:
         assert tight_valid["exit_bars"].mean() <= wide_valid["exit_bars"].mean()
 
     def test_quality_report_keys(self, sample_df):
-        from trading_ai.models.labeling import triple_barrier_labels, label_quality_report
+        from trading_ai.models.labeling import label_quality_report, triple_barrier_labels
         result = triple_barrier_labels(sample_df)
         report = label_quality_report(result)
         assert "pct_long" in report
@@ -134,8 +132,9 @@ class TestPurgedKFold:
             assert len(set(train_idx) & forbidden) == 0
 
     def test_purged_score_runs(self):
-        from trading_ai.models.validation import purged_cv_score
         from sklearn.linear_model import LogisticRegression
+
+        from trading_ai.models.validation import purged_cv_score
         rng = np.random.default_rng(0)
         X = rng.normal(size=(300, 4))
         y = (X[:, 0] > 0).astype(int)
@@ -146,9 +145,9 @@ class TestPurgedKFold:
 
 class TestMetaLabeler:
     def test_meta_labeler_fits_without_crashing(self):
-        from trading_ai.models.xgboost_model import XGBoostModel
-        from trading_ai.models.meta_labeling import MetaLabeler
         from trading_ai.models.labeling import TripleBarrierConfig
+        from trading_ai.models.meta_labeling import MetaLabeler
+        from trading_ai.models.xgboost_model import XGBoostModel
 
         df = make_trending_ohlcv(250, "up")
         primary = XGBoostModel(name="primary", lookback=200)
@@ -159,8 +158,8 @@ class TestMetaLabeler:
         assert "n_samples" in report
 
     def test_predict_returns_metalabel_even_if_unfitted(self):
+        from trading_ai.models.meta_labeling import MetaLabel, MetaLabeler
         from trading_ai.models.xgboost_model import XGBoostModel
-        from trading_ai.models.meta_labeling import MetaLabeler, MetaLabel
 
         df = make_ohlcv(250)
         primary = XGBoostModel(name="primary", lookback=200)
@@ -172,8 +171,8 @@ class TestMetaLabeler:
         assert 0.0 <= result.size_multiplier <= 1.0
 
     def test_size_multiplier_zero_when_not_taking_trade(self):
-        from trading_ai.models.xgboost_model import XGBoostModel
         from trading_ai.models.meta_labeling import MetaLabeler
+        from trading_ai.models.xgboost_model import XGBoostModel
 
         df = make_trending_ohlcv(250, "up")
         primary = XGBoostModel(name="primary", lookback=200)

@@ -10,8 +10,8 @@ import threading
 
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
-from trading_ai.api.security import install_security
 from trading_ai.api.history import HistorySource
+from trading_ai.api.security import install_security
 from trading_ai.api.trades import TradeSource
 from trading_ai.engine.decision_engine import DecisionEngine
 from trading_ai.funding.service import FundingService

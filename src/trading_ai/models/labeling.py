@@ -34,11 +34,10 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from numba import njit
 from loguru import logger
+from numba import njit
 
 from trading_ai.indicators.volatility import atr as atr_fn
-
 
 # ══════════════════════════════════════════════════════════════
 #  ATR-relative threshold labels (drop-in replacement for the

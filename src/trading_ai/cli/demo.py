@@ -22,14 +22,21 @@ Usage:
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from rich.columns import Columns
 from rich.panel import Panel
 
 from trading_ai.cli.ui import (
-    PALETTE, ascii_equity_curve, console, error, info, metrics_table,
-    print_banner, rule, section, success, tip, warn,
+    PALETTE,
+    ascii_equity_curve,
+    console,
+    info,
+    metrics_table,
+    print_banner,
+    rule,
+    section,
+    success,
+    warn,
 )
 
 
@@ -41,8 +48,8 @@ def run_demo(symbol: str = "AAPL", since: str = "2021-01-01") -> None:
     # ── Step 1: Download data ─────────────────────────────────
     section("Step 1 — Downloading market data")
 
-    from trading_ai.data import default_provider
     from trading_ai.core.models import TimeFrame
+    from trading_ai.data import default_provider
 
     provider  = default_provider(cache_ttl_seconds=300)
     start_dt  = datetime.fromisoformat(since)
@@ -105,7 +112,7 @@ def run_demo(symbol: str = "AAPL", since: str = "2021-01-01") -> None:
     section("Step 3 — AI signal generation")
 
     with console.status("[accent]Running all indicator + analysis modules …[/accent]"):
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
         gen    = SignalGenerator(symbol, config=GeneratorConfig(min_composite_score=0.01))
         signal = gen.generate(df_primary=df)
         time.sleep(0.2)
@@ -116,15 +123,15 @@ def run_demo(symbol: str = "AAPL", since: str = "2021-01-01") -> None:
         console.print(Panel(
             "\n".join([
                 f"  [bold {dir_color}]{dir_icon}  {signal.symbol}[/bold {dir_color}]",
-                f"",
+                "",
                 f"  Confidence   [accent]{signal.confidence:.0%}[/accent]",
                 f"  Regime       {regime_label}",
                 f"  Entry        {signal.entry_price:.4f}",
                 f"  Stop Loss    {signal.stop_loss:.4f}" if signal.stop_loss else "",
                 f"  Take Profit  {signal.take_profit:.4f}" if signal.take_profit else "",
                 f"  Risk/Reward  {signal.risk_reward:.1f}:1" if signal.risk_reward else "",
-                f"",
-                f"  [section]Contributing signals:[/section]",
+                "",
+                "  [section]Contributing signals:[/section]",
             ] + [
                 f"  {'↑' if c.direction.value == 'long' else '↓' if c.direction.value == 'short' else '→'} "
                 f"[accent]{'█' * int(c.confidence * 12)}{'░' * (12 - int(c.confidence * 12))}[/accent] "
@@ -144,8 +151,7 @@ def run_demo(symbol: str = "AAPL", since: str = "2021-01-01") -> None:
     info(f"Simulating {total_bars} bars with commission=0.05%, slippage=0.02% …")
     console.print()
 
-    from trading_ai.backtesting.backtester import Backtester, BacktestConfig
-    from trading_ai.backtesting.metrics import MetricsCalculator
+    from trading_ai.backtesting.backtester import BacktestConfig, Backtester
 
     gen2   = SignalGenerator(symbol, config=GeneratorConfig(min_composite_score=0.05))
     config = BacktestConfig(
@@ -199,8 +205,8 @@ def run_demo(symbol: str = "AAPL", since: str = "2021-01-01") -> None:
         console.print()
         section("Step 7 — Sample trades")
 
-        from rich.table import Table
         import rich.box as box
+        from rich.table import Table
 
         t = Table(box=box.SIMPLE_HEAD, border_style=PALETTE["border"],
                   header_style=f"bold {PALETTE['accent']}")

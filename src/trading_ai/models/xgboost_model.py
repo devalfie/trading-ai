@@ -12,17 +12,20 @@ Features:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from loguru import logger
-from sklearn.metrics import accuracy_score, classification_report
+from sklearn.metrics import accuracy_score
 from sklearn.model_selection import TimeSeriesSplit
 
-from trading_ai.models.base import AbstractMLModel, FeatureEngineer, Prediction
-from trading_ai.models.labeling import TripleBarrierConfig, atr_relative_labels, triple_barrier_labels
+from trading_ai.models.base import AbstractMLModel, Prediction
+from trading_ai.models.labeling import (
+    TripleBarrierConfig,
+    atr_relative_labels,
+    triple_barrier_labels,
+)
 from trading_ai.models.validation import PurgedKFold
 
 

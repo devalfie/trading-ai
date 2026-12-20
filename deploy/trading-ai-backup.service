@@ -1,0 +1,23 @@
+# One database backup + retention (7 daily, 4 weekly). Run by
+# trading-ai-backup.timer; run now with:  sudo systemctl start trading-ai-backup
+[Unit]
+Description=Trading AI database backup
+Documentation=file:///opt/trading-ai/docs/runbook.md
+
+[Service]
+Type=oneshot
+User=trading
+Group=trading
+WorkingDirectory=/opt/trading-ai
+EnvironmentFile=/opt/trading-ai/.env
+Environment=PATH=/opt/trading-ai/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/trading-ai/.venv/bin/python /opt/trading-ai/scripts/backup.py create
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/trading-ai/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077

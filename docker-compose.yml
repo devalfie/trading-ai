@@ -1,73 +1,94 @@
 # ============================================================
-# Trading AI — Docker Compose
-# Services: trading engine, dashboard, redis (state cache)
+# Trading AI — private deployment
+#
+#   cp .env.example .env    # fill in tokens (docs/deployment.md)
+#   make deploy-check       # validates .env before you start
+#   docker compose up -d --build
+#   tailscale serve --bg 8765   # HTTPS for the phone, tailnet only
+#
+# Services
+#   engine   trading engine + private phone API, 127.0.0.1:8765 on the host
+#   backup   nightly database backup (02:30 UTC), 7 daily + 4 weekly kept
+#   postgres optional, only with:  docker compose --profile postgres up -d
+#
+# Networking: the API refuses to bind anything but loopback/Tailscale and
+# rejects clients from other addresses, so the engine uses the host's network
+# and listens on the host's 127.0.0.1. Nothing is published to your LAN.
+# (Docker Desktop on Mac/Windows: enable "host networking" in Settings ›
+# Resources › Network, or use the systemd/venv setup instead.)
+#
+# Redis and the standalone dashboard were removed: nothing used Redis, and the
+# standalone dashboard can't see the engine. Use the phone app, or
+# `trading-ai run --with-dashboard` outside Docker.
 # ============================================================
 
-version: "3.9"
+name: trading-ai
+
+x-app: &app
+  build:
+    context: .
+    target: runtime
+    args:
+      APP_UID: ${APP_UID:-1000}
+      APP_GID: ${APP_GID:-1000}
+  image: trading-ai:local
+  env_file: .env
+  init: true                # PID 1 forwards SIGTERM, so stops are clean and fast
+  restart: unless-stopped   # comes back after crashes and reboots
+  network_mode: host
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs:
+    - /tmp
+    - /app/.cache   # library caches (data provider, matplotlib)
+    - /app/.config
 
 services:
-  # ── Trading Engine ──────────────────────────────────────────
-  trading-engine:
-    build:
-      context: .
-      target: runtime
-    container_name: trading-ai-engine
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      - PYTHONPATH=/app/src
+  engine:
+    <<: *app
     volumes:
+      - ./data:/app/data      # trades, balances, funding, audit log (SQLite)
       - ./logs:/app/logs
       - ./models:/app/models
-      - ./data:/app/data
-    command: ["python", "-m", "trading_ai.main", "run"]
+    # SIGTERM = graceful stop: history flushed, positions left open.
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+
+  backup:
+    <<: *app
+    entrypoint: ["python", "/app/scripts/backup.py"]
+    command: ["schedule"]
+    volumes:
+      - ./data:/app/data      # reads data/trading.db, writes data/backups/
     healthcheck:
-      test: ["CMD", "python", "-c", "import trading_ai"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-    networks:
-      - trading-net
+      disable: true
 
-  # ── Dashboard ───────────────────────────────────────────────
-  dashboard:
-    build:
-      context: .
-      target: runtime
-    container_name: trading-ai-dashboard
+  postgres:
+    image: postgres:17-alpine
+    profiles: [postgres]
     restart: unless-stopped
-    env_file: .env
     environment:
-      - PYTHONPATH=/app/src
-      - DASHBOARD_HOST=0.0.0.0
-      - DASHBOARD_PORT=8050
+      POSTGRES_DB: ${POSTGRES_DB:-trading_ai}
+      POSTGRES_USER: ${POSTGRES_USER:-trading}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}   # required; set it in .env
     ports:
-      - "127.0.0.1:8050:8050"   # host-local only
+      - "127.0.0.1:5432:5432"  # host loopback only; the engine uses host networking
     volumes:
-      - ./logs:/app/logs
-      - ./data:/app/data
-    command: ["python", "-m", "trading_ai.main", "dashboard", "--host", "0.0.0.0"]
-    networks:
-      - trading-net
-    depends_on:
-      - trading-engine
-
-  # ── Redis — fast state cache & pub/sub ─────────────────────
-  redis:
-    image: redis:7-alpine
-    container_name: trading-ai-redis
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:6379:6379"   # host-local only (Redis has no auth here)
-    volumes:
-      - redis-data:/data
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
-    networks:
-      - trading-net
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
-  redis-data:
-
-networks:
-  trading-net:
-    driver: bridge
+  pgdata:

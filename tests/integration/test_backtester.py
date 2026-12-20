@@ -10,12 +10,11 @@ works together correctly without look-ahead bias or runtime errors.
 
 from __future__ import annotations
 
-import pytest
-import pandas as pd
 import numpy as np
+import pandas as pd
+import pytest
 
 from tests.conftest import make_ohlcv, make_trending_ohlcv
-
 
 # ══════════════════════════════════════════════════════════════
 #  Signal Generator integration
@@ -23,7 +22,7 @@ from tests.conftest import make_ohlcv, make_trending_ohlcv
 
 class TestSignalGeneratorIntegration:
     def test_generates_signal_on_sufficient_data(self):
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
         df  = make_ohlcv(300)
         gen = SignalGenerator("TEST", config=GeneratorConfig(min_composite_score=0.01))
         sig = gen.generate(df)
@@ -33,7 +32,7 @@ class TestSignalGeneratorIntegration:
         assert sig is None or sig.symbol == "TEST"
 
     def test_signal_has_valid_confidence(self):
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
         df  = make_trending_ohlcv(300, "up")
         gen = SignalGenerator("TEST", config=GeneratorConfig(min_composite_score=0.01))
         sig = gen.generate(df)
@@ -41,7 +40,7 @@ class TestSignalGeneratorIntegration:
             assert 0.0 <= sig.confidence <= 1.0
 
     def test_signal_components_non_empty(self):
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
         df  = make_ohlcv(300)
         gen = SignalGenerator("TEST", config=GeneratorConfig(min_composite_score=0.01))
         sig = gen.generate(df)
@@ -49,7 +48,7 @@ class TestSignalGeneratorIntegration:
             assert len(sig.components) > 0
 
     def test_price_action_signal_uses_primary_df(self):
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
         df = make_ohlcv(60, seed=123)
         last_idx = df.index[-1]
@@ -70,7 +69,7 @@ class TestSignalGeneratorIntegration:
         )
 
     def test_signal_explain_runs(self):
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
         df  = make_trending_ohlcv(300, "up")
         gen = SignalGenerator("TEST", config=GeneratorConfig(min_composite_score=0.01))
         sig = gen.generate(df)
@@ -80,7 +79,7 @@ class TestSignalGeneratorIntegration:
             assert len(explanation) > 50
 
     def test_signal_history_updated(self):
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
         df  = make_ohlcv(300)
         gen = SignalGenerator("TEST", config=GeneratorConfig(min_composite_score=0.01))
         gen.generate(df)
@@ -102,8 +101,8 @@ class TestSignalGeneratorIntegration:
 class TestBacktesterIntegration:
     @pytest.fixture
     def backtest_setup(self):
-        from trading_ai.backtesting.backtester import Backtester, BacktestConfig
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.backtesting.backtester import BacktestConfig, Backtester
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
         df  = make_ohlcv(500, seed=99)
         gen = SignalGenerator("TEST", config=GeneratorConfig(min_composite_score=0.05))
@@ -159,8 +158,8 @@ class TestBacktesterIntegration:
         by one bar should produce DIFFERENT results (if look-ahead was
         present, they'd be identical or shifted by exactly one bar).
         """
-        from trading_ai.backtesting.backtester import Backtester, BacktestConfig
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.backtesting.backtester import BacktestConfig, Backtester
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
         df1 = make_ohlcv(500, seed=1)
         df2 = make_ohlcv(500, seed=2)   # different random data
@@ -178,8 +177,8 @@ class TestBacktesterIntegration:
 
     def test_commission_reduces_performance(self):
         """Backtest with higher commission should have lower returns."""
-        from trading_ai.backtesting.backtester import Backtester, BacktestConfig
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.backtesting.backtester import BacktestConfig, Backtester
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
         df  = make_ohlcv(500, seed=77)
         gen1 = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.05))
@@ -312,9 +311,9 @@ class TestMarketRegimeIntegration:
 class TestFullPipeline:
     def test_full_backtest_pipeline_no_crash(self):
         """End-to-end smoke test: data → signal → risk → backtest."""
-        from trading_ai.backtesting.backtester import Backtester, BacktestConfig
+        from trading_ai.backtesting.backtester import BacktestConfig, Backtester
         from trading_ai.backtesting.reporter import BacktestReporter
-        from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
+        from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
         df     = make_ohlcv(400, seed=123)
         gen    = SignalGenerator("SMOKE", config=GeneratorConfig(min_composite_score=0.05))

@@ -27,7 +27,6 @@ from trading_ai.indicators.momentum import momentum_score
 from trading_ai.indicators.trend import trend_score
 from trading_ai.indicators.volume import volume_score
 
-
 # ── Weight configuration ─────────────────────────────────────
 DEFAULT_TF_WEIGHTS: dict[TimeFrame, float] = {
     TimeFrame.W1:  0.30,
