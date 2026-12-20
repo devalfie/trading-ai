@@ -1,0 +1,18 @@
+[
+  {
+    "at": "2026-12-20T03:26:44Z",
+    "id": 1797737204780,
+    "kind": "blocked",
+    "level": "warning",
+    "message": "Blocked BUY 1000 MSFT: order value too large",
+    "symbol": "MSFT"
+  },
+  {
+    "at": "2026-12-20T03:26:44Z",
+    "id": 1797737204779,
+    "kind": "order",
+    "level": "info",
+    "message": "BUY 5 MSFT filled at 400.00",
+    "symbol": "MSFT"
+  }
+]

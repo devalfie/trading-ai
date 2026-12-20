@@ -1,0 +1,7 @@
+{
+  "body": {
+    "code": "confirmation_mismatch",
+    "detail": "challenge or amount doesn't match"
+  },
+  "status": 403
+}

@@ -1,0 +1,15 @@
+[
+  {
+    "avg_entry_price": 400.0682617859444,
+    "last_price": 405.0,
+    "market_value": 2025.0,
+    "opened_at": "2026-12-20T03:26:44Z",
+    "quantity": 5.0,
+    "side": "buy",
+    "stop_loss": null,
+    "symbol": "MSFT",
+    "take_profit": null,
+    "unrealised_pnl": 24.658691070277996,
+    "unrealised_pnl_pct": 0.012327241836280216
+  }
+]

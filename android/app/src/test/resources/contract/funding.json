@@ -1,0 +1,28 @@
+{
+  "accounts": [
+    {
+      "account_id": "ba_7fd8e6f4a0dd4060",
+      "label": "Main",
+      "last4": "1234",
+      "withdrawals_allowed_from": "2026-12-22T03:26:44Z"
+    }
+  ],
+  "as_of": "2026-12-20T03:26:45Z",
+  "available_to_withdraw": 98347.36,
+  "currency": "USD",
+  "limits": {
+    "challenge_ttl_seconds": 300,
+    "cooling_off_hours": 48.0,
+    "max_daily_withdrawal": 2500.0,
+    "max_deposit": 10000.0,
+    "max_pending": 3,
+    "max_withdrawal": 1000.0
+  },
+  "manual_url": null,
+  "net_deposited": 250.0,
+  "pending_deposits": 0.0,
+  "pending_withdrawals": 0.0,
+  "provider": "simulated",
+  "transfers_enabled": true,
+  "withdrawn_today": 0.0
+}
