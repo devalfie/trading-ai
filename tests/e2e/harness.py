@@ -26,8 +26,10 @@ If ``main.run`` changes how it wires things, update ``Stack.__init__`` and
 from __future__ import annotations
 
 import random
+import time
 import uuid
 from collections import Counter, deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -39,6 +41,7 @@ from sqlalchemy import func, select
 
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
+from trading_ai.api.devices import DeviceRegistry
 from trading_ai.api.history import HistorySource
 from trading_ai.brokers.paper import PaperBroker
 from trading_ai.core.events import EventBus
@@ -63,10 +66,12 @@ from trading_ai.funding import (
 )
 from trading_ai.funding import schema as funding_schema
 from trading_ai.risk.limits import TradingLimits
+from trading_ai.runtime.lease import EngineLease, LeaseHeldError
 from trading_ai.storage import StoredTradeSource, TradeRecorder, TradingStore, restore_paper_account
 from trading_ai.storage import schema as storage_schema
 from trading_ai.storage.audit import AuditLog
 from trading_ai.storage.engine_state import EngineStateStore
+from trading_ai.storage.events import EventStore
 from trading_ai.storage.exits import ExitStore
 
 # Test-only tokens (>= 32 chars, all different). Never real secrets.
@@ -207,6 +212,8 @@ class StackConfig:
     security: bool = True
     # main.run uses interval * 3 + 300 seconds.
     heartbeat_max_age: float = 3 * 3600 + 300
+    lease_ttl: float = 30.0
+    lease_clock: Callable[[], float] = time.time
 
 
 @dataclass
@@ -253,6 +260,17 @@ class Stack:
             exits=ExitManager(cfg.exit_config),
         )
 
+        # ── one engine per book, durable activity (main.run order) ──
+        self.lease = EngineLease(self.store.engine, self.book, ttl_seconds=cfg.lease_ttl,
+                                 clock=cfg.lease_clock)
+        try:
+            self.lease.acquire()   # main.run exits 75 (EXIT_LEASE_HELD) here
+        except LeaseHeldError:
+            self.recorder.stop(self.broker)
+            self.store.dispose()
+            raise
+        self.engine.activity.attach_store(EventStore(self.store.engine, self.book))
+
         # ── reconciliation + saved exits ──
         self.reconciler = Reconciler(
             self.broker,
@@ -281,9 +299,10 @@ class Stack:
         history = HistorySource(self.store, book=self.book)
         history.flows = self.funding.flows
         self.audit = AuditLog(self.store.engine)
+        self.devices = DeviceRegistry(self.store.engine)
         app = create_app(self.engine, self.settings,
                          StoredTradeSource(self.store, book=self.book), history,
-                         self.funding, self.audit)
+                         self.funding, self.audit, devices=self.devices)
         if cfg.security:
             from trading_ai.api.security import install_security
             install_security(app, self.settings)
@@ -294,6 +313,7 @@ class Stack:
     def cycle(self, feed: PriceFeed, moves: dict[str, float] | None = None) -> CycleResult:
         """Mirror of the body of ``while True`` in ``main.run``."""
         self.engine.heartbeat(max_age_seconds=self.cfg.heartbeat_max_age)
+        self.lease.renew()   # main.run renews from a heartbeat thread every ttl/3
         feed.step(moves)
         signals: list[Signal] = []
         for sym in self.symbols:
@@ -312,6 +332,12 @@ class Stack:
     def stop(self) -> None:
         """Clean shutdown (Ctrl+C path): positions kept, final snapshot saved."""
         self.recorder.stop(self.broker)
+        self.lease.release()
+        self.client.close()
+        self.store.dispose()
+
+    def crash(self) -> None:
+        """The process dies: no final sync, no lease release, nothing flushed."""
         self.client.close()
         self.store.dispose()
 
