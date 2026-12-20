@@ -4,7 +4,21 @@ A private Android app (Kotlin, Jetpack Compose) for the trading-ai server: see t
 charts, performance, risk and live activity, pause or stop the engine, and deposit or
 withdraw money. It talks only to your own server over HTTPS (ideally over Tailscale).
 
-## Three tokens, three powers
+## Pairing (v0.3, recommended)
+
+On the server run `trading-ai pair --name "My phone" --scopes read,control` (add `funding`
+to allow transfers) and scan the QR code with the phone's camera: it opens a
+`tradingai://pair` link in the app. The app shows the server's host and asks before it spends
+the one-time code. You can also type the address and the code printed under the QR. The phone
+gets its own token (Keystore-encrypted), limited to its scopes and revocable from
+**Settings → Paired devices** or `trading-ai devices revoke`. For `*.ts.net` hosts the app
+pins the Let's Encrypt root certificates sent in the QR code.
+
+Transfers show how they were settled: matched automatically to the broker's cash activity,
+or marked settled by the operator. Cash the broker shows that nobody requested in the app is
+listed as "Outside the app".
+
+## Three tokens, three powers (shared tokens, still supported)
 
 | Token | Server variable | What the app can do with it |
 |---|---|---|

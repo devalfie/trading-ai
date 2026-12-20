@@ -89,7 +89,8 @@ private fun TransferRow(t: Transfer, f: FundingSummary, canCancel: Boolean, onCa
     SectionCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
-                (if (t.direction == "deposit") "Deposit " else "Withdrawal ") + Format.money(t.amount, t.currency),
+                (if (t.external) "Outside the app: " else "") +
+                    (if (t.direction == "deposit") "Deposit " else "Withdrawal ") + Format.money(t.amount, t.currency),
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
@@ -97,7 +98,15 @@ private fun TransferRow(t: Transfer, f: FundingSummary, canCancel: Boolean, onCa
                 color = if (t.status == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
         }
-        LabelValue("Account", account?.let { "${it.label} •••• ${it.last4}" } ?: t.bankAccountId)
+        LabelValue(
+            "Account",
+            when {
+                t.external -> "Seen at the broker, not requested here"
+                account != null -> "${account.label} •••• ${account.last4}"
+                else -> t.bankAccountId
+            },
+        )
+        Insights.settlementLabel(t)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         LabelValue("Requested", Format.timestamp(t.createdAt))
         t.failureReason?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (canCancel) TextButton(onClick = onCancel) { Text("Cancel transfer") }

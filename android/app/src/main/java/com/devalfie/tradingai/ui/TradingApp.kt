@@ -1,6 +1,7 @@
 package com.devalfie.tradingai.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,12 +28,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.devalfie.tradingai.pairing.PairingScreen
 
 @Composable
 fun TradingApp(state: UiState, viewModel: AppViewModel, onUnlockRequest: () -> Unit, authenticate: Authenticate) {
     when {
         state.locked -> LockScreen(state.lockMessage, onUnlockRequest)
-        !state.configured -> SetupScreen(state.error, viewModel::saveServer, viewModel::useDemo)
+        state.pairing -> Scaffold { padding ->
+            Box(Modifier.padding(padding)) {
+                // No in-app scanner: the phone's camera app opens tradingai://pair links directly.
+                PairingScreen(onPaired = viewModel::onPaired, onCancel = viewModel::cancelPairing, initialLink = state.pairingLink)
+            }
+        }
+        !state.configured -> SetupScreen(state.error, viewModel::saveServer, viewModel::useDemo, viewModel::startPairing)
         else -> DashboardScreen(state, viewModel, authenticate)
     }
 }
@@ -57,7 +65,7 @@ private fun LockScreen(message: String?, onUnlock: () -> Unit) {
 }
 
 @Composable
-private fun SetupScreen(error: String?, onSave: (String, String, String, String) -> Unit, onDemo: () -> Unit) {
+private fun SetupScreen(error: String?, onSave: (String, String, String, String) -> Unit, onDemo: () -> Unit, onPair: () -> Unit) {
     var url by rememberSaveable { mutableStateOf("https://") }
     // Not saved across process death on purpose: the token should only live in the encrypted store.
     var token by androidx.compose.runtime.remember { mutableStateOf("") }
@@ -69,6 +77,13 @@ private fun SetupScreen(error: String?, onSave: (String, String, String, String)
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Connect to your server", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Easiest: on the server run  trading-ai pair --name \"My phone\"  and scan the QR code " +
+                    "with this phone's camera. Each phone gets its own key that you can revoke.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = onPair, modifier = Modifier.fillMaxWidth()) { Text("Pair with a code") }
+            Text("Or use the server's shared tokens:", style = MaterialTheme.typography.labelLarge)
             Text(
                 "Enter the HTTPS address of your trading-ai server and its read-only API token. " +
                     "With only that token the app can view your account but can't change anything. " +
@@ -89,7 +104,7 @@ private fun SetupScreen(error: String?, onSave: (String, String, String, String)
             TokenField("Control token (optional: pause, resume, kill)", controlToken) { controlToken = it }
             TokenField("Funding token (optional: deposit, withdraw)", fundingToken) { fundingToken = it }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(
+            OutlinedButton(
                 onClick = { onSave(url, token, controlToken, fundingToken) },
                 enabled = url.length > "https://".length && token.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
