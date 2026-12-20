@@ -177,3 +177,15 @@ Known differences: with next-open fills the last bar can't trade, and the live e
 limits apply (55% confidence floor, $25k/order and $50k/position, cooldown). The legacy-only
 settings `sizing_mode="vol_target"`, `trailing_stop_pct` and `max_holding_bars` have no effect
 on the live engine until they exist in the engine itself.
+
+## R8-01 — Champion/challenger in shadow + PSI drift (Track E item 4), 2026-12-20
+
+New `trading_ai.mlops`. `ShadowRecorder.observe(symbol, df, champion_signal)` logs on every live
+bar the champion's signal and each challenger's signal to `shadow_signals`; nothing is ordered,
+and failures are swallowed so shadow work can't disturb trading. The nightly job now also runs
+`compare()`. It scores each strategy's shadow book over 30 days (hold 5 bars or until reversed,
+7 bps per position change), measures PSI drift of each strategy's confidence against the 90
+days before, and recommends "review" when a challenger beats the champion by ≥0.5 Sharpe over
+≥20 bars or the champion's confidence drifts (PSI ≥ 0.25). The result goes to `research_runs`
+(kind `shadow`, same schema) and to ntfy. Demotion stays with the promotion gates and the owner.
+It needs the conductor to wire `observe` into the live loop; until then it records nothing.
