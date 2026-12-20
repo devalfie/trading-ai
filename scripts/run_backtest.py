@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from trading_ai.backtesting.backtester import Backtester, BacktestConfig
 from trading_ai.backtesting.reporter import BacktestReporter
 from trading_ai.core.models import TimeFrame
-from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+from trading_ai.data import default_provider
 from trading_ai.engine.signal_generator import SignalGenerator, GeneratorConfig
 from loguru import logger
 
@@ -35,7 +35,7 @@ def run_single(
     output:    str        = "reports",
     train_ml:  bool       = False,
 ) -> None:
-    provider = YFinanceProvider(cache_ttl_seconds=300)
+    provider = default_provider(cache_ttl_seconds=300)
     start_dt = datetime.fromisoformat(start)
     end_dt   = datetime.fromisoformat(end) if end else datetime.utcnow()
 

@@ -282,40 +282,31 @@ def supertrend(df: pd.DataFrame, period: int = 10, multiplier: float = 3.0) -> p
     upper_basic = hl2 + multiplier * atr
     lower_basic = hl2 - multiplier * atr
 
-    upper_band = upper_basic.copy()
-    lower_band = lower_basic.copy()
-    direction  = pd.Series(1, index=df.index)
-    supertrend_vals = pd.Series(np.nan, index=df.index)
+    # Recursive band logic — run on numpy arrays (≈50x faster than .iloc).
+    ub_basic = upper_basic.to_numpy(dtype=float)
+    lb_basic = lower_basic.to_numpy(dtype=float)
+    c = close.to_numpy(dtype=float)
+    n = len(c)
+    ub = ub_basic.copy()
+    lb = lb_basic.copy()
+    dir_arr = np.ones(n, dtype=int)
+    st = np.full(n, np.nan)
+    on_upper = True  # no prior supertrend → treat as "previous was upper band"
 
-    for i in range(1, len(df)):
-        # Upper band
-        if upper_basic.iloc[i] < upper_band.iloc[i - 1] or close.iloc[i - 1] > upper_band.iloc[i - 1]:
-            upper_band.iloc[i] = upper_basic.iloc[i]
+    for i in range(1, n):
+        ub[i] = ub_basic[i] if (ub_basic[i] < ub[i - 1] or c[i - 1] > ub[i - 1]) else ub[i - 1]
+        lb[i] = lb_basic[i] if (lb_basic[i] > lb[i - 1] or c[i - 1] < lb[i - 1]) else lb[i - 1]
+        if on_upper:
+            on_upper = c[i] <= ub[i]
         else:
-            upper_band.iloc[i] = upper_band.iloc[i - 1]
+            on_upper = c[i] < lb[i]
+        dir_arr[i] = -1 if on_upper else 1
+        st[i] = ub[i] if on_upper else lb[i]
 
-        # Lower band
-        if lower_basic.iloc[i] > lower_band.iloc[i - 1] or close.iloc[i - 1] < lower_band.iloc[i - 1]:
-            lower_band.iloc[i] = lower_basic.iloc[i]
-        else:
-            lower_band.iloc[i] = lower_band.iloc[i - 1]
-
-        # Direction
-        prev_st = supertrend_vals.iloc[i - 1]
-        if np.isnan(prev_st) or prev_st == upper_band.iloc[i - 1]:
-            if close.iloc[i] <= upper_band.iloc[i]:
-                direction.iloc[i] = -1
-                supertrend_vals.iloc[i] = upper_band.iloc[i]
-            else:
-                direction.iloc[i] = 1
-                supertrend_vals.iloc[i] = lower_band.iloc[i]
-        else:  # prev was lower band (uptrend)
-            if close.iloc[i] >= lower_band.iloc[i]:
-                direction.iloc[i] = 1
-                supertrend_vals.iloc[i] = lower_band.iloc[i]
-            else:
-                direction.iloc[i] = -1
-                supertrend_vals.iloc[i] = upper_band.iloc[i]
+    upper_band = pd.Series(ub, index=df.index)
+    lower_band = pd.Series(lb, index=df.index)
+    direction = pd.Series(dir_arr, index=df.index)
+    supertrend_vals = pd.Series(st, index=df.index)
 
     return pd.DataFrame({
         "supertrend": supertrend_vals,

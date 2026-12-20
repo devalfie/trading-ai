@@ -41,10 +41,10 @@ def run_demo(symbol: str = "AAPL", since: str = "2021-01-01") -> None:
     # ── Step 1: Download data ─────────────────────────────────
     section("Step 1 — Downloading market data")
 
-    from trading_ai.data.providers.yfinance_provider import YFinanceProvider
+    from trading_ai.data import default_provider
     from trading_ai.core.models import TimeFrame
 
-    provider  = YFinanceProvider(cache_ttl_seconds=300)
+    provider  = default_provider(cache_ttl_seconds=300)
     start_dt  = datetime.fromisoformat(since)
 
     with console.status(f"[accent]Fetching {symbol} daily bars from Yahoo Finance …[/accent]"):

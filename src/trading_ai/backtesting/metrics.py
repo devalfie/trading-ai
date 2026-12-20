@@ -41,6 +41,16 @@ class PerformanceReport:
     signals:      list[Signal]
     start_date:   Any
     end_date:     Any
+    benchmark_curve:  pd.Series | None = None   # buy-and-hold equity, same capital
+    benchmark_return: float | None     = None   # buy-and-hold total return
+    exposure:         float | None     = None   # fraction of bars with a position
+
+    @property
+    def excess_return(self) -> float | None:
+        """Strategy total return minus buy-and-hold. Positive = the AI added value."""
+        if self.benchmark_return is None:
+            return None
+        return self.metrics.total_return - self.benchmark_return
 
     @property
     def duration_days(self) -> float:
@@ -309,7 +319,8 @@ class MetricsCalculator:
         excess  = returns - rfr_per
         roll_mean = excess.rolling(window).mean()
         roll_std  = returns.rolling(window).std()
-        return (roll_mean / roll_std.replace(0, np.nan) * np.sqrt(self.ppy)).rename("rolling_sharpe")
+        rs = roll_mean / roll_std.replace(0, np.nan) * np.sqrt(self.ppy)
+        return rs.reindex(equity_curve.index).rename("rolling_sharpe")
 
     def alpha_beta(
         self,
