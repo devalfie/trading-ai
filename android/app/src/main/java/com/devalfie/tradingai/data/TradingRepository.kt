@@ -18,6 +18,9 @@ interface TradingRepository {
      */
     suspend fun explanation(tradeId: String? = null, orderId: String? = null): com.devalfie.tradingai.explain.Explanation?
 
+    /** Adjustable hard limits, or null when the server doesn't offer them (404). */
+    suspend fun limits(): com.devalfie.tradingai.controls.LimitsDto? = null
+
     /** Engine controls, or null when no control token is stored on this phone. */
     val controls: EngineControls?
 
@@ -32,6 +35,11 @@ interface EngineControls {
 
     /** Pauses and closes every position. [confirm] must be exactly "KILL". */
     suspend fun kill(confirm: String, reason: String): StatusDto
+
+    /** Tightening applies at once; loosening is scheduled by the server. */
+    suspend fun changeLimits(changes: Map<String, Double>): com.devalfie.tradingai.controls.LimitChangesDto
+
+    suspend fun cancelPendingLimit(field: String)
 }
 
 /** Needs the funding token. Amounts are decimal strings, never floats. */

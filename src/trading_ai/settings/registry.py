@@ -110,6 +110,8 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_LIMIT_DAILY_LOSS_LIMIT_PCT", "limits", "0.03", "Circuit breaker: daily loss."),
     _V("TRADING_LIMIT_MAX_DRAWDOWN_PCT", "limits", "0.10", "Circuit breaker: drawdown."),
     _V("TRADING_LIMIT_ALLOWED_SYMBOLS", "limits", "", "Comma list; empty = any symbol."),
+    _V("TRADING_CONTROLS_LOOSEN_DELAY_MINUTES", "limits", "60",
+       "Wait before a limit raised from the phone applies (min 15)."),
     # exits
     _V("TRADING_EXIT_TRAILING_PCT", "exits", "", "Trailing stop, 0-1. Empty = off."),
     _V("TRADING_EXIT_DEFAULT_STOP_PCT", "exits", "", "Stop for positions without one, 0-1."),

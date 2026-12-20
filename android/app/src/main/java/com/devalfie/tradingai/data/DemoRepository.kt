@@ -28,6 +28,25 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
     private val challenges = mutableMapOf<String, Pair<String, String>>() // id → (challenge, amount)
     private val byIdempotencyKey = mutableMapOf<String, String>()
     private var availableCents = 2_500_00L
+    private var limits = listOf(
+        com.devalfie.tradingai.controls.LimitDto("max_order_value", "Largest single order", "money", "Biggest order value the engine may send.", 25_000.0, 25_000.0),
+        com.devalfie.tradingai.controls.LimitDto("max_position_value", "Largest position", "money", "Biggest value one symbol may reach after an order.", 50_000.0, 50_000.0),
+        com.devalfie.tradingai.controls.LimitDto("max_gross_exposure", "Total exposure", "ratio", "Sum of all position values as a share of equity.", 1.0, 1.0),
+        com.devalfie.tradingai.controls.LimitDto("max_orders_per_day", "Orders per day", "count", "New orders allowed per day.", 200.0, 200.0),
+        com.devalfie.tradingai.controls.LimitDto("max_orders_per_minute", "Orders per minute", "count", "New orders allowed per minute.", 10.0, 10.0),
+        com.devalfie.tradingai.controls.LimitDto("daily_loss_limit_pct", "Daily loss stop", "ratio", "Pause when equity is down this much on the day.", 0.03, 0.03),
+        com.devalfie.tradingai.controls.LimitDto("max_drawdown_pct", "Drawdown stop", "ratio", "Pause when equity is this far below its peak.", 0.10, 0.10),
+    )
+
+    override suspend fun limits(): com.devalfie.tradingai.controls.LimitsDto {
+        delay(200)
+        val now = clock()
+        limits = limits.map { l ->
+            val p = l.pending
+            if (p != null && p.effectiveAt != null && !Instant.parse(p.effectiveAt).isAfter(now)) l.copy(value = p.value, pending = null) else l
+        }
+        return com.devalfie.tradingai.controls.LimitsDto(limits, loosenDelayMinutes = 60)
+    }
 
     init {
         val now = clock()
@@ -74,6 +93,31 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
             status = status.copy(paused = true, pauseReason = "KILL: $reason", pausedAt = clock().toString())
             log(clock(), "kill", "critical", "KILL SWITCH: closing all positions ($reason)")
             return status
+        }
+
+        override suspend fun changeLimits(changes: Map<String, Double>): com.devalfie.tradingai.controls.LimitChangesDto {
+            delay(300)
+            val now = clock()
+            val results = changes.map { (field, new) ->
+                val l = limits.firstOrNull { it.field == field } ?: throw ApiException(422, "Unknown limit $field")
+                if (new <= 0 || new > l.ceiling) throw ApiException(422, "${l.label}: above the server's ceiling")
+                if (new <= l.value) {
+                    limits = limits.map { if (it.field == field) it.copy(value = new, pending = null) else it }
+                    log(now, "limits", "info", "${l.label} tightened from phone")
+                    com.devalfie.tradingai.controls.LimitChangeDto(field, l.value, new, if (new < l.value || l.pending != null) "applied" else "unchanged")
+                } else {
+                    val at = now.plus(60, ChronoUnit.MINUTES).toString()
+                    limits = limits.map { if (it.field == field) it.copy(pending = com.devalfie.tradingai.controls.PendingDto(new, at, "demo")) else it }
+                    log(now, "limits", "warning", "${l.label} will loosen in 60 minutes (requested from phone)")
+                    com.devalfie.tradingai.controls.LimitChangeDto(field, l.value, new, "pending", at)
+                }
+            }
+            return com.devalfie.tradingai.controls.LimitChangesDto(results, limits)
+        }
+
+        override suspend fun cancelPendingLimit(field: String) {
+            delay(200)
+            limits = limits.map { if (it.field == field) it.copy(pending = null) else it }
         }
     }
 

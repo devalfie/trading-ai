@@ -106,6 +106,9 @@ class ApiClient(
 
     override suspend fun status(): StatusDto = get("status", StatusDto.serializer())
 
+    override suspend fun limits(): com.devalfie.tradingai.controls.LimitsDto? =
+        optional { get("controls/limits", com.devalfie.tradingai.controls.LimitsDto.serializer()) }
+
     // ── push registration (W2; paired devices only) ──
 
     @kotlinx.serialization.Serializable
@@ -156,6 +159,20 @@ class ApiClient(
 
         override suspend fun kill(confirm: String, reason: String) =
             post("control/kill", token, KillBody.serializer(), KillBody(confirm, reason), StatusDto.serializer())
+
+        override suspend fun changeLimits(changes: Map<String, Double>) =
+            post(
+                "controls/limits", token, com.devalfie.tradingai.controls.LimitChangesBody.serializer(),
+                com.devalfie.tradingai.controls.LimitChangesBody(changes), com.devalfie.tradingai.controls.LimitChangesDto.serializer(),
+            )
+
+        override suspend fun cancelPendingLimit(field: String) {
+            withContext(Dispatchers.IO) {
+                http.newCall(request("controls/limits/pending/${encode(field)}", token).delete().build()).execute().use { r ->
+                    if (!r.isSuccessful && r.code != 404) throw errorFor(r.code, r.body?.string(), r.header("Retry-After"))
+                }
+            }
+        }
     }
 
     private inner class Funding(private val token: String) : FundingActions {
@@ -238,6 +255,7 @@ class ApiClient(
                 404 -> "The server has no mobile API at this address."
                 409 -> "That changed on the server meanwhile. Refresh and try again."
                 413 -> "That request was too large for the server."
+                422 -> "The server refused that value."
                 429 -> if (wait != null) "Too many attempts. Try again in ${wait}s." else "Too many attempts. Wait a minute and try again."
                 503 -> "The server can't reach the broker or database right now."
                 else -> "Server error $status."

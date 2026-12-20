@@ -158,6 +158,7 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                                 authenticate("Resume trading", "Confirm it's you to let the engine trade again", viewModel::resume) {}
                             },
                             onKill = { dialog = "kill" },
+                            onLimits = viewModel::openLimits,
                         ),
                     )
                     Tab.Positions -> positionItems(snapshot)
@@ -240,6 +241,42 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                 }
             }
         } ?: LaunchedEffect(Unit) { dialog = null }
+    }
+
+    state.limits?.let { limits ->
+        Dialog(onDismissRequest = viewModel::closeLimits, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize()) {
+                Column {
+                    TextButton(onClick = viewModel::closeLimits) { Text("Close") }
+                    com.devalfie.tradingai.controls.LimitsScreen(
+                        ui = limits,
+                        canChange = state.hasControls,
+                        currency = state.snapshot?.account?.currency ?: "USD",
+                        onEdit = viewModel::editLimit,
+                        onCancelPending = viewModel::cancelPendingLimit,
+                        onRetry = viewModel::refreshLimits,
+                    )
+                }
+            }
+        }
+        val editing = limits.editing?.let { f -> limits.data?.limits?.firstOrNull { it.field == f } }
+        if (editing != null) {
+            com.devalfie.tradingai.controls.EditLimitDialog(
+                limit = editing,
+                delayMinutes = limits.data?.loosenDelayMinutes ?: 60,
+                currency = state.snapshot?.account?.currency ?: "USD",
+                onSubmit = { value, kind ->
+                    if (kind == com.devalfie.tradingai.controls.ChangeKind.Loosen) {
+                        authenticate("Raise ${editing.label.lowercase()}", "Confirm it's you to allow more risk", {
+                            viewModel.changeLimit(editing.field, value)
+                        }) { err -> viewModel.showNotice(err) }
+                    } else {
+                        viewModel.changeLimit(editing.field, value)
+                    }
+                },
+                onDismiss = { viewModel.editLimit(null) },
+            )
+        }
     }
 
     state.update?.let { update ->
