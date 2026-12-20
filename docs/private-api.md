@@ -126,3 +126,20 @@ trading-ai run --paper-book main     # or TRADING_AI_PAPER_BOOK=main in .env
 ```
 
 Cash and positions are restored from the database on every start.
+
+## Protective exits (stop-loss / take-profit)
+
+Every entry order carries a stop-loss (from the signal, or ATR-based) and a
+take-profit (from the signal, or the stop distance × the minimum reward:risk).
+The engine checks each open position every cycle and closes it when a level
+is crossed. Levels are saved in the database and survive restarts; they show
+up as `stop_loss` / `take_profit` in `GET /api/v1/positions`.
+
+Pause stops new entries but **not** protective exits. Optional settings:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TRADING_EXIT_TRAILING_PCT` | off | Stop follows the best price by this fraction (e.g. `0.05`) and never moves back |
+| `TRADING_EXIT_DEFAULT_STOP_PCT` | off | Stop for positions with no levels (e.g. opened by hand); off so your own holdings are never sold unless you ask |
+
+Prices are checked once per cycle, so a gap can fill beyond the stop.

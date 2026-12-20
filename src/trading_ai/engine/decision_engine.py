@@ -33,6 +33,7 @@ from trading_ai.core.models import (
     Signal, SignalDirection, TimeFrame,
 )
 from trading_ai.engine.activity import ActivityLog
+from trading_ai.engine.exits import ExitConfig, ExitManager
 from trading_ai.engine.reconciliation import Reconciler
 from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
@@ -151,6 +152,7 @@ class DecisionEngine:
         config:            EngineConfig | None          = None,
         initial_capital:   float                        = 100_000.0,
         limits:            TradingLimits | None         = None,
+        exits:             ExitManager | None           = None,
     ) -> None:
         self._broker    = broker
         self._generators = signal_generators
@@ -164,6 +166,7 @@ class DecisionEngine:
         self._breaker   = CircuitBreaker(self._limits)
         self._reconciler: Reconciler | None = None
         self._activity  = ActivityLog()
+        self._exits     = exits or ExitManager(ExitConfig())
         self._activity.attach(self._bus)
         self._lock      = threading.Lock()
         self._running   = False
@@ -294,6 +297,9 @@ class DecisionEngine:
         try:
             submitted = self._broker.submit_order(order)
             self._gate.record_submission()
+            self._exits.set_levels(symbol, order.side,
+                                   submitted.filled_price or signal.entry_price,
+                                   order.stop_loss, order.take_profit)
             self._bus.publish(OrderEvent(order=submitted, action="created"))
             self._last_signal[symbol]           = datetime.now(timezone.utc)
             self._signal_count_today[symbol]    = self._signal_count_today.get(symbol, 0) + 1
@@ -315,6 +321,28 @@ class DecisionEngine:
         """Run the account circuit breaker. Call once per cycle, even with no signals."""
         snap = self._portfolio.snapshot(self._broker)
         return self._breaker_reason if self._check_breaker(snap) else None
+
+    def check_exits(self) -> list[str]:
+        """
+        Enforce stop-loss / take-profit on open positions. Call every cycle.
+        Runs even while paused (pause blocks new entries, not protection).
+        """
+        try:
+            positions = self._broker.get_positions()
+        except Exception as exc:
+            logger.warning(f"Exit check skipped, broker unavailable: {exc}")
+            return []
+
+        def close(symbol: str, reason: str) -> None:
+            self._activity.record("exit", f"Closing {symbol}: {reason}", level="warning",
+                                  symbol=symbol)
+            self._close_position(symbol, reason=reason)
+
+        return self._exits.check(positions, self._safe_price, close)
+
+    @property
+    def exits(self) -> ExitManager:
+        return self._exits
 
     def kill(self, reason: str = "kill switch") -> None:
         """Kill switch: pause, block new trades and flatten every position."""

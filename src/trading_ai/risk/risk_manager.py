@@ -270,6 +270,13 @@ class RiskManager:
                 stop_loss = entry_price + sizing["stop_loss_dist"]
             adjustments["stop_loss"] = f"set by ATR: {stop_loss:.4f}"
 
+        if take_profit is None and stop_loss is not None:
+            # Target at the minimum acceptable reward:risk from the stop distance.
+            reward = abs(entry_price - stop_loss) * self.params.min_risk_reward
+            take_profit = entry_price + reward if side == OrderSide.BUY else entry_price - reward
+            adjustments["take_profit"] = (f"set at {self.params.min_risk_reward}R: "
+                                          f"{take_profit:.4f}")
+
         order = Order(
             symbol    = signal.symbol,
             side      = side,
@@ -277,6 +284,8 @@ class RiskManager:
             order_type = OrderType.MARKET,
             signal_id  = signal.signal_id,
             notes      = f"confidence={signal.confidence:.0%} | {signal.regime.value}",
+            stop_loss  = stop_loss,
+            take_profit = take_profit,
         )
 
         checks_run.append("all_checks_passed")

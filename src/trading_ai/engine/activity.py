@@ -31,7 +31,7 @@ Level = Literal["info", "warning", "critical"]
 class Activity:
     id: int
     at: datetime
-    kind: str          # signal | order | blocked | pause | resume | kill | breaker | reconciliation | funding | error
+    kind: str          # signal | order | blocked | pause | resume | kill | breaker | reconciliation | funding | exit | error
     level: Level
     message: str
     symbol: str | None = None
