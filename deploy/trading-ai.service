@@ -1,0 +1,61 @@
+# Trading AI engine + private phone API, without Docker.
+# Install (see docs/deployment.md, "Option B"):
+#   sudo cp deploy/trading-ai*.service deploy/trading-ai-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now trading-ai.service trading-ai-backup.timer
+#
+# Assumes the repo at /opt/trading-ai, a venv at /opt/trading-ai/.venv and a
+# system user "trading". Change the paths with `systemctl edit trading-ai`.
+
+[Unit]
+Description=Trading AI engine and private phone API
+Documentation=file:///opt/trading-ai/docs/runbook.md
+Wants=network-online.target
+After=network-online.target
+# Stop restarting if it crash-loops: 5 failures in 10 minutes -> failed state.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=trading
+Group=trading
+WorkingDirectory=/opt/trading-ai
+# systemd reads KEY=VALUE lines; it does NOT strip "# comments" after a value.
+# `make deploy-check` warns about those.
+EnvironmentFile=/opt/trading-ai/.env
+Environment=PATH=/opt/trading-ai/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+Environment=TRADING_API_HOST=127.0.0.1
+ExecStart=/opt/trading-ai/deploy/run-engine.sh
+Restart=always
+RestartSec=10
+# SIGTERM = graceful stop: history flushed, open positions left alone.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Hardening: the service can only write its own data, logs and models.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/trading-ai/data /opt/trading-ai/logs /opt/trading-ai/models
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

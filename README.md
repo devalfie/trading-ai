@@ -81,11 +81,26 @@ Closed trades are paired from fills with the average-cost method. Paper-broker r
 (plus pause/resume behind a second token) for the Android app, reachable only
 over Tailscale. See [docs/private-api.md](docs/private-api.md).
 
-## Docker
+## Deploy
+
+One private machine runs the engine and the phone API around the clock; your
+phone reaches it over Tailscale HTTPS, and nothing is exposed to the internet.
 
 ```bash
-docker compose up --build
+cp .env.example .env && chmod 600 .env   # add the three phone tokens
+make deploy-check                        # catches unsafe or broken settings
+make deploy-up                           # Docker: engine + nightly backups
+sudo tailscale serve --bg 8765           # HTTPS for the phone, tailnet only
 ```
+
+- Restarts on crashes and reboots; stopping is graceful and leaves positions open.
+- Nightly database backups (7 daily + 4 weekly), checksummed and integrity-checked;
+  `make backup`, `make backup-verify`, `make restore BACKUP=…`.
+- No Docker? `deploy/trading-ai.service` + `deploy/trading-ai-backup.timer` for systemd.
+
+Full guide: [docs/deployment.md](docs/deployment.md). What to do when something
+happens (circuit breaker, reconciliation, restores, lost phone):
+[docs/runbook.md](docs/runbook.md).
 
 ## Tests
 
@@ -117,6 +132,6 @@ python -m pytest
 
 - The dashboard listens on `127.0.0.1` only. To expose it on your network, pass `--host 0.0.0.0` or set `DASHBOARD_HOST`; it has no login, so only do this behind a VPN or reverse proxy with auth. Debug mode is refused on non-local addresses.
 - `trading-ai run --broker alpaca --live` asks you to type `LIVE` before any real-money session starts. For unattended starts, pass `--confirm-live` or set `TRADING_AI_CONFIRM_LIVE=I_UNDERSTAND_REAL_MONEY`. With no terminal and no confirmation, it exits without trading.
-- Docker Compose publishes the dashboard and Redis on `127.0.0.1` only.
+- The Docker deployment listens on the host's `127.0.0.1` only (phone access goes through `tailscale serve`).
 
 Back-test results depend heavily on data quality, costs and the period tested, and past performance doesn't predict future returns. Live (non-paper) trading is intentionally not the focus of this project.
