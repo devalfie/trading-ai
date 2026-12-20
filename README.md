@@ -64,6 +64,12 @@ trading-ai run --symbols AAPL,MSFT --paper
 
 On Windows, `START.bat` runs the setup steps for you (`start.sh` on macOS and Linux).
 
+## Private phone API
+
+`trading-ai run ... --with-api` starts a small, token-protected, read-only API
+(plus pause/resume behind a second token) for the Android app, reachable only
+over Tailscale. See [docs/private-api.md](docs/private-api.md).
+
 ## Docker
 
 ```bash

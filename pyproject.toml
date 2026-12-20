@@ -54,8 +54,10 @@ rl = ["stable-baselines3>=2.2.0", "gymnasium>=0.29.0"]
 portfolio = ["PyPortfolioOpt>=1.5.5"]
 sentiment = ["vaderSentiment>=3.3.2", "newsapi-python>=0.2.7"]
 catboost = ["catboost>=1.2.0"]
-all = ["trading-ai[alpaca,torch,rl,portfolio,sentiment,catboost]"]
+api = ["fastapi>=0.110.0", "uvicorn>=0.29.0"]
+all = ["trading-ai[alpaca,torch,rl,portfolio,sentiment,catboost,api]"]
 dev = [
+    "trading-ai[api]",
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.1.0",

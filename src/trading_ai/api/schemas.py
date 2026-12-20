@@ -1,0 +1,149 @@
+"""
+trading_ai.api.schemas
+======================
+JSON shapes served to the phone app. These follow the contract in
+docs/mobile-api.md; clients must ignore fields they don't know, so new
+fields can be added without breaking the app.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal
+
+from pydantic import BaseModel, field_serializer
+
+from trading_ai.brokers.base import AccountInfo
+from trading_ai.core.models import PortfolioSnapshot, Position, Trade
+
+
+def _iso_utc(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)  # engine timestamps are UTC
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class _UtcModel(BaseModel):
+    @field_serializer("*", when_used="json")
+    def _ser(self, v: object) -> object:
+        return _iso_utc(v) if isinstance(v, datetime) else v
+
+
+class AccountOut(_UtcModel):
+    account_id: str
+    currency: str
+    cash: float
+    equity: float
+    buying_power: float
+    total_pnl: float
+    daily_pnl: float
+    weekly_pnl: float
+    unrealised_pnl: float
+    current_drawdown: float
+    max_drawdown: float
+    open_positions: int
+    mode: Literal["paper", "live"]
+    as_of: datetime
+
+    @classmethod
+    def build(cls, acct: AccountInfo, snap: PortfolioSnapshot, paper: bool) -> AccountOut:
+        return cls(
+            account_id=acct.account_id,
+            currency=acct.currency,
+            cash=acct.cash,
+            equity=acct.equity,
+            buying_power=acct.buying_power,
+            total_pnl=snap.total_pnl,
+            daily_pnl=snap.daily_pnl,
+            weekly_pnl=snap.weekly_pnl,
+            unrealised_pnl=sum(p.unrealised_pnl for p in snap.positions),
+            current_drawdown=snap.current_drawdown,
+            max_drawdown=snap.max_drawdown,
+            open_positions=snap.position_count,
+            mode="paper" if paper else "live",
+            as_of=snap.timestamp,
+        )
+
+
+class PositionOut(_UtcModel):
+    symbol: str
+    side: str
+    quantity: float
+    avg_entry_price: float
+    last_price: float | None
+    market_value: float
+    unrealised_pnl: float
+    unrealised_pnl_pct: float
+    stop_loss: float | None
+    take_profit: float | None
+    opened_at: datetime | None
+
+    @classmethod
+    def build(cls, p: Position) -> PositionOut:
+        return cls(
+            symbol=p.symbol,
+            side=p.side.value,
+            quantity=p.quantity,
+            avg_entry_price=p.avg_entry_price,
+            last_price=p.last_price,
+            market_value=p.market_value,
+            unrealised_pnl=p.unrealised_pnl,
+            unrealised_pnl_pct=p.unrealised_pnl_pct,
+            stop_loss=p.stop_loss,
+            take_profit=p.take_profit,
+            opened_at=p.opened_at,
+        )
+
+
+class TradeOut(_UtcModel):
+    trade_id: str
+    symbol: str
+    side: str
+    quantity: float
+    entry_price: float
+    exit_price: float
+    entry_time: datetime
+    exit_time: datetime
+    commission: float
+    net_pnl: float
+    pnl_pct: float
+    strategy: str | None
+
+    @classmethod
+    def build(cls, t: Trade) -> TradeOut:
+        return cls(
+            trade_id=t.trade_id,
+            symbol=t.symbol,
+            side=t.side.value,
+            quantity=t.quantity,
+            entry_price=t.entry_price,
+            exit_price=t.exit_price,
+            entry_time=t.entry_time,
+            exit_time=t.exit_time,
+            commission=t.commission,
+            net_pnl=t.net_pnl,
+            pnl_pct=t.pnl_pct,
+            strategy=t.strategy,
+        )
+
+
+class TradePage(BaseModel):
+    items: list[TradeOut]
+    next_cursor: str | None
+
+
+class StatusOut(_UtcModel):
+    paused: bool
+    pause_reason: str | None
+    paused_at: datetime | None
+    risk_halted: bool
+    mode: Literal["paper", "live"]
+    symbols: list[str]
+    controls_enabled: bool
+    as_of: datetime
+
+
+class PauseIn(BaseModel):
+    reason: str = "paused from phone"
