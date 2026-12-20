@@ -1,0 +1,9 @@
+{
+  "device_id": "dev_7cd6166a0601dbce",
+  "name": "Contract phone",
+  "scopes": [
+    "read",
+    "control"
+  ],
+  "token": "example-device-token"
+}
