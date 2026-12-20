@@ -91,6 +91,7 @@ masked as `***` in every log line.
 | `TRADING_LIMIT_DAILY_LOSS_LIMIT_PCT` | `0.03` |  | Circuit breaker: daily loss. |
 | `TRADING_LIMIT_MAX_DRAWDOWN_PCT` | `0.10` |  | Circuit breaker: drawdown. |
 | `TRADING_LIMIT_ALLOWED_SYMBOLS` |  |  | Comma list; empty = any symbol. |
+| `TRADING_CONTROLS_LOOSEN_DELAY_MINUTES` | `60` |  | Wait before a limit raised from the phone applies (min 15). |
 
 ## Exits
 
