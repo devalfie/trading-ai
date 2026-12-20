@@ -1,0 +1,28 @@
+# Nightly strategy study (phase 3 Track E): live-engine tournament on fresh bars,
+# results in data/research/ + the research_runs table, one-line ntfy summary.
+# Never trades. Run now with:  sudo systemctl start trading-ai-research
+[Unit]
+Description=Trading AI nightly strategy study
+Documentation=file:///opt/trading-ai/docs/research-log.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=trading
+Group=trading
+WorkingDirectory=/opt/trading-ai
+EnvironmentFile=/opt/trading-ai/.env
+Environment=PATH=/opt/trading-ai/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/trading-ai/.venv/bin/python -m trading_ai.research.nightly
+TimeoutStartSec=3h
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=50%
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/trading-ai/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077

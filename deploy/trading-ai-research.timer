@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly Trading AI strategy study
+
+[Timer]
+# After the US close and the 02:30 backup, well before the next session.
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
