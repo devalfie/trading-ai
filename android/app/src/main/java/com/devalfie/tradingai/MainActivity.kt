@@ -1,5 +1,6 @@
 package com.devalfie.tradingai
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -26,6 +27,7 @@ class MainActivity : FragmentActivity() {
         // Blocks screenshots, screen recording and the preview in the recent-apps list.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handlePairingIntent(intent)
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
             TradingTheme {
@@ -37,6 +39,18 @@ class MainActivity : FragmentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handlePairingIntent(intent)
+    }
+
+    /** Hands a tradingai://pair link to the view model; it is only acted on after unlocking. */
+    private fun handlePairingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (intent.action == Intent.ACTION_VIEW && data.scheme == "tradingai") viewModel.onPairingLink(data.toString())
+        intent.data = null // don't re-handle it after a configuration change
     }
 
     override fun onStart() {

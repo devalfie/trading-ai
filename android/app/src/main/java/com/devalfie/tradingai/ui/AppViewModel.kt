@@ -14,6 +14,9 @@ import com.devalfie.tradingai.data.StatusDto
 import com.devalfie.tradingai.data.TradingRepository
 import com.devalfie.tradingai.data.Transfer
 import com.devalfie.tradingai.data.TransferCreated
+import com.devalfie.tradingai.pairing.PairedDevice
+import com.devalfie.tradingai.pairing.PairingStore
+import com.devalfie.tradingai.pairing.pinnedClient
 import com.devalfie.tradingai.security.OfflineCache
 import com.devalfie.tradingai.security.ServerSettings
 import com.devalfie.tradingai.security.SettingsStore
@@ -76,18 +79,59 @@ data class UiState(
     /** Name of a control action in flight ("Pausing…"), to disable buttons. */
     val busyAction: String? = null,
     val transfer: TransferFlow? = null,
+    /** Showing the pairing screen; [pairingLink] is a scanned tradingai://pair link, if any. */
+    val pairing: Boolean = false,
+    val pairingLink: String? = null,
+    /** Set when this phone was paired by QR code (one device token instead of shared tokens). */
+    val pairedAs: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
     private val cache = OfflineCache(app)
-    private val _state = MutableStateFlow(UiState(configured = store.isConfigured(), demo = store.isDemo()))
+    private val pairingStore = PairingStore(app)
+    private val _state = MutableStateFlow(
+        UiState(configured = store.isConfigured(), demo = store.isDemo(), pairedAs = pairingStore.deviceName),
+    )
     val state: StateFlow<UiState> = _state
 
     private var repository: TradingRepository? = null
     private var pollJob: Job? = null
 
     // ── lock / setup ────────────────────────────────────────
+
+    // ── pairing ─────────────────────────────────────────────
+
+    /** A tradingai://pair link arrived (camera app, QR). Shown after unlock; nothing is sent yet. */
+    fun onPairingLink(link: String) = _state.update { it.copy(pairing = true, pairingLink = link) }
+
+    fun startPairing() = _state.update { it.copy(pairing = true, pairingLink = null) }
+
+    fun cancelPairing() = _state.update { it.copy(pairing = false, pairingLink = null) }
+
+    /** The server accepted the code: keep the device token (Keystore) and the pins, then load data. */
+    fun onPaired(device: PairedDevice) {
+        store.save(device.toServerSettings())
+        pairingStore.save(device)
+        cache.clear()
+        resetRepository()
+        _state.update {
+            it.copy(
+                pairing = false, pairingLink = null, configured = true, demo = false, error = null,
+                snapshot = null, activity = emptyList(), pairedAs = device.name,
+                notice = "Paired as ${device.name}",
+            )
+        }
+        refresh()
+        startPolling()
+    }
+
+    /** For "Paired devices" in Settings. Null when this phone uses shared tokens or demo data. */
+    fun pairedConnection(): Triple<String, String, List<String>>? {
+        if (pairingStore.deviceId == null) return null
+        val settings = store.load() ?: return null
+        return Triple(settings.baseUrl, settings.token, pairingStore.pins)
+    }
 
     fun onUnlocked() {
         _state.update { it.copy(locked = false, lockMessage = null) }
@@ -121,9 +165,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         store.save(ServerSettings(url, token, controlToken.ifBlank { null }, fundingToken.ifBlank { null }))
+        pairingStore.clear() // shared tokens replace a paired device
         cache.clear()
         resetRepository()
-        _state.update { it.copy(configured = true, demo = false, error = null, snapshot = null, activity = emptyList()) }
+        _state.update {
+            it.copy(configured = true, demo = false, error = null, snapshot = null, activity = emptyList(), pairedAs = null)
+        }
         refresh()
         startPolling()
     }
@@ -138,9 +185,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun useDemo() {
         store.useDemo()
+        pairingStore.clear()
         cache.clear()
         resetRepository()
-        _state.update { it.copy(configured = true, demo = true, error = null, snapshot = null, activity = emptyList()) }
+        _state.update {
+            it.copy(configured = true, demo = true, error = null, snapshot = null, activity = emptyList(), pairedAs = null)
+        }
         refresh()
         startPolling()
     }
@@ -148,6 +198,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun signOut() {
         pollJob?.cancel()
         store.clear()
+        pairingStore.clear()
         cache.clear()
         repository = null
         _state.update { UiState(locked = false) }
@@ -385,7 +436,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repository?.let { return it }
         val repo = when {
             store.isDemo() -> DemoRepository()
-            else -> store.load()?.let { ApiClient(it.baseUrl, it.token, it.controlToken, it.fundingToken) }
+            else -> store.load()?.let {
+                // A paired phone pins the server's certificate roots from the QR code (Tailscale hosts).
+                val http = if (pairingStore.deviceId != null) pinnedClient(it.baseUrl, pairingStore.pins) else ApiClient.defaultClient()
+                ApiClient(it.baseUrl, it.token, it.controlToken, it.fundingToken, http)
+            }
         }
         repository = repo
         _state.update { it.copy(hasControls = repo?.controls != null, hasFunding = repo?.funding != null) }

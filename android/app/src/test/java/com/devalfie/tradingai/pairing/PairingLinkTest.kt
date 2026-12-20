@@ -22,6 +22,13 @@ class PairingLinkTest {
         assertEquals("box.tail1234.ts.net", link.host)
     }
 
+    @Test fun acceptsDocumentedLongParameterNames() {
+        val link = PairingLink.parse(serverUri.replace("?u=", "?url=").replace("&c=", "&code=").replace("&p=", "&pins="))
+        assertEquals("https://box.tail1234.ts.net", link.baseUrl)
+        assertEquals("ABCDE12345", link.code)
+        assertEquals(listOf(x1, x2), link.pins)
+    }
+
     @Test fun rejectsOtherSchemes() {
         listOf("https://evil.example/pair?c=1", "tradingai://other?u=https://a.ts.net&c=ABCDEF", "garbage")
             .forEach { assertTrue(runCatching { PairingLink.parse(it) }.isFailure) }

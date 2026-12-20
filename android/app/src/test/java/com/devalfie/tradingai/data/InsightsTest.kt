@@ -57,6 +57,15 @@ class InsightsTest {
         assertFalse(Insights.withdrawalsAllowed(BankAccount("a", "A", "1234", "garbage"), now))
     }
 
+    @Test fun settlementLabels() {
+        val t = Transfer("tr_1", "deposit", 100.0, "USD", "ba_1", "settled", "2026-12-20T10:00:00Z")
+        assertNull(Insights.settlementLabel(t))
+        assertEquals("Matched automatically to broker activity act_9", Insights.settlementLabel(t.copy(settledBy = "auto", matchedActivityId = "act_9")))
+        assertEquals("Marked settled by the server operator", Insights.settlementLabel(t.copy(settledBy = "manual")))
+        assertTrue(t.copy(provider = "external", bankAccountId = "external").external)
+        assertFalse(t.external)
+    }
+
     @Test fun onlyHttpsManualLinksAreOpened() {
         assertEquals("https://app.alpaca.markets", Insights.safeManualUrl(" https://app.alpaca.markets "))
         assertNull(Insights.safeManualUrl("http://example.com"))

@@ -87,6 +87,14 @@ object Insights {
         else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 
+    /** How a transfer was settled, in words, or null when it isn't settled. */
+    fun settlementLabel(t: Transfer): String? = when (t.settledBy) {
+        "auto" -> "Matched automatically to broker activity" + (t.matchedActivityId?.let { " $it" } ?: "")
+        "manual" -> "Marked settled by the server operator"
+        null -> null
+        else -> "Settled (${t.settledBy})"
+    }
+
     /** Only https links from the server are opened, so a bad config can't launch other schemes. */
     fun safeManualUrl(url: String?): String? = url?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
 }

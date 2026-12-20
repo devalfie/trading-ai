@@ -31,9 +31,10 @@ data class PairingLink(val baseUrl: String, val code: String, val pins: List<Str
                 "That QR code isn't a trading-ai pairing code."
             }
             val query = parseQuery(uri.rawQuery.orEmpty())
-            val url = validateBaseUrl(query["u"] ?: throw IllegalArgumentException("The pairing code has no server address."))
-            val code = normalizeCode(query["c"] ?: throw IllegalArgumentException("The pairing code has no one-time code."))
-            val pins = parsePins(query["p"].orEmpty())
+            // The server writes u/c/p (short, for a smaller QR); docs/mobile-api.md says url/code/pins.
+            val url = validateBaseUrl(query["u"] ?: query["url"] ?: throw IllegalArgumentException("The pairing code has no server address."))
+            val code = normalizeCode(query["c"] ?: query["code"] ?: throw IllegalArgumentException("The pairing code has no one-time code."))
+            val pins = parsePins(query["p"] ?: query["pins"] ?: "")
             return PairingLink(url, code, pins)
         }
 

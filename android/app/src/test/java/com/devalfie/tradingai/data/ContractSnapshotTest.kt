@@ -113,13 +113,36 @@ class ContractSnapshotTest {
 
     @Test fun funding() { check("funding", FundingSummary.serializer()) }
 
-    @Test fun fundingTransfers() { check("funding_transfers", ListSerializer(Transfer.serializer())) }
+    @Test fun fundingTransfers() {
+        val transfers = check("funding_transfers", ListSerializer(Transfer.serializer()))
+        // v1.2 settlement fields: the strict field check above fails if the server drops them;
+        // here, their values must be ones the app knows how to show.
+        transfers.forEach { t ->
+            assertTrue("settled_by=${t.settledBy}", t.settledBy in setOf(null, "auto", "manual"))
+            if (t.settledBy == "auto") assertTrue("auto settlement names the broker activity", t.matchedActivityId != null)
+        }
+    }
 
     @Test fun transferCreated() {
         assertTrue(check("funding_transfer_created", TransferCreated.serializer()).challenge.isNotBlank())
     }
 
     @Test fun transferConfirmed() { check("funding_transfer_confirmed", Transfer.serializer()) }
+
+    /** Pairing responses (v1.2). Checked when the export script provides them. */
+    @Test fun pairingSnapshotsIfPresent() {
+        optionalSnapshot("pair")?.let {
+            val p = check("pair", com.devalfie.tradingai.pairing.PairResponse.serializer())
+            assertTrue(p.token.isNotBlank())
+            assertTrue(p.scopes.all { s -> s in setOf("read", "control", "funding") })
+        }
+        optionalSnapshot("devices")?.let {
+            check("devices", ListSerializer(com.devalfie.tradingai.pairing.DeviceInfo.serializer()))
+        }
+    }
+
+    private fun optionalSnapshot(name: String): String? =
+        javaClass.classLoader!!.getResource("contract/$name.json")?.let { snapshot(name) }
 
     @Test fun errorBodyBecomesApiException() {
         val snap = json.parseToJsonElement(snapshot("error_confirmation_mismatch")).jsonObject
@@ -135,6 +158,7 @@ class ContractSnapshotTest {
             "account", "positions", "trades", "status", "control_pause", "control_resume", "risk",
             "equity", "pnl_daily", "performance", "activity", "funding", "funding_transfers",
             "funding_transfer_created", "funding_transfer_confirmed", "error_confirmation_mismatch",
+            "pair", "devices",
         )
         val dir = javaClass.classLoader!!.getResource("contract")
             ?: error("no contract snapshots on the test classpath")
