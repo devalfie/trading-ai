@@ -13,8 +13,8 @@ android {
         applicationId = "com.devalfie.tradingai"
         minSdk = 30 // Android 11+: needed for BIOMETRIC_STRONG or DEVICE_CREDENTIAL in one prompt
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     buildTypes {
@@ -52,6 +52,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
+    implementation(libs.work.runtime)
+    implementation(libs.glance.appwidget)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

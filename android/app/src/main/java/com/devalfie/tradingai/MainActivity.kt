@@ -9,6 +9,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.devalfie.tradingai.push.Alerts
 import com.devalfie.tradingai.security.BiometricGate
 import com.devalfie.tradingai.ui.AppViewModel
 import com.devalfie.tradingai.ui.TradingApp
@@ -27,6 +28,7 @@ class MainActivity : FragmentActivity() {
         // Blocks screenshots, screen recording and the preview in the recent-apps list.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        Alerts.createChannels(this)
         if (savedInstanceState == null) handlePairingIntent(intent)
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
@@ -48,9 +50,17 @@ class MainActivity : FragmentActivity() {
 
     /** Hands a tradingai://pair link to the view model; it is only acted on after unlocking. */
     private fun handlePairingIntent(intent: Intent?) {
+        handleAlertIntent(intent)
         val data = intent?.data ?: return
         if (intent.action == Intent.ACTION_VIEW && data.scheme == "tradingai") viewModel.onPairingLink(data.toString())
         intent.data = null // don't re-handle it after a configuration change
+    }
+
+    private fun handleAlertIntent(intent: Intent?) {
+        if (intent?.getStringExtra(Alerts.EXTRA_OPEN) == Alerts.OPEN_ACTIVITY) {
+            viewModel.openTab("Activity")
+            intent.removeExtra(Alerts.EXTRA_OPEN)
+        }
     }
 
     override fun onStart() {

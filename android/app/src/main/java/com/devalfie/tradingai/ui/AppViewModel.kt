@@ -17,6 +17,10 @@ import com.devalfie.tradingai.data.TransferCreated
 import com.devalfie.tradingai.pairing.PairedDevice
 import com.devalfie.tradingai.pairing.PairingStore
 import com.devalfie.tradingai.pairing.pinnedClient
+import com.devalfie.tradingai.push.AlertPrefs
+import com.devalfie.tradingai.push.BackgroundSync
+import com.devalfie.tradingai.widget.WidgetPrefs
+import com.devalfie.tradingai.widget.WidgetUpdater
 import com.devalfie.tradingai.security.OfflineCache
 import com.devalfie.tradingai.security.ServerSettings
 import com.devalfie.tradingai.security.SettingsStore
@@ -84,14 +88,23 @@ data class UiState(
     val pairingLink: String? = null,
     /** Set when this phone was paired by QR code (one device token instead of shared tokens). */
     val pairedAs: String? = null,
+    /** Phone alerts from the background check (every 15 minutes). */
+    val alertsEnabled: Boolean = false,
+    /** A tab to switch to (from a notification), consumed by the dashboard. */
+    val requestedTab: String? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
     private val cache = OfflineCache(app)
     private val pairingStore = PairingStore(app)
+    private val alertPrefs = AlertPrefs(app)
+    private val widgetPrefs = WidgetPrefs(app)
     private val _state = MutableStateFlow(
-        UiState(configured = store.isConfigured(), demo = store.isDemo(), pairedAs = pairingStore.deviceName),
+        UiState(
+            configured = store.isConfigured(), demo = store.isDemo(), pairedAs = pairingStore.deviceName,
+            alertsEnabled = alertPrefs.enabled,
+        ),
     )
     val state: StateFlow<UiState> = _state
 
@@ -136,6 +149,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onUnlocked() {
         _state.update { it.copy(locked = false, lockMessage = null) }
         if (!_state.value.configured) return
+        widgetPrefs.markUnlocked() // privacy mode: the widget may show amounts for a while
+        BackgroundSync.schedule(getApplication())
+        viewModelScope.launch { WidgetUpdater.updateAll(getApplication()) }
         if (_state.value.snapshot == null && !_state.value.demo) {
             cache.load()?.let { cached -> _state.update { it.copy(snapshot = cached, offline = true) } }
         }
@@ -195,13 +211,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         startPolling()
     }
 
+    /** Turn phone alerts on or off. The caller has already asked for notification permission. */
+    fun setAlerts(enabled: Boolean) {
+        alertPrefs.enabled = enabled
+        if (enabled) alertPrefs.lastSeenId = Insights.newestActivityId(_state.value.activity) // only news from now on
+        BackgroundSync.schedule(getApplication())
+        _state.update { it.copy(alertsEnabled = enabled, notice = if (enabled) "Alerts on: checked every 15 minutes" else "Alerts off") }
+    }
+
+    fun openTab(tab: String) = _state.update { it.copy(requestedTab = tab) }
+
+    fun tabOpened() = _state.update { it.copy(requestedTab = null) }
+
     fun signOut() {
         pollJob?.cancel()
+        BackgroundSync.cancel(getApplication())
+        alertPrefs.clear()
+        widgetPrefs.clear()
         store.clear()
         pairingStore.clear()
         cache.clear()
         repository = null
         _state.update { UiState(locked = false) }
+        viewModelScope.launch { WidgetUpdater.updateAll(getApplication()) }
     }
 
     fun clearNotice() = _state.update { it.copy(notice = null) }
