@@ -109,9 +109,13 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
             bank = funding.add_bank_account("Main", "1234")
             settings = ApiSettings(token=READ, control_token=CONTROL, funding_token=FUNDING)
             devices = DeviceRegistry(store.engine)
+            from trading_ai.notify.webpush import PushStore
+            push_store = PushStore(store.engine)
+            push_store.create_tables()
             app = create_app(engine, settings, history=HistorySource(store, book=BOOK),
                              funding=funding, devices=devices,
-                             explanations=ExplanationStore(store.engine, book=BOOK))
+                             explanations=ExplanationStore(store.engine, book=BOOK),
+                             reports=(store.engine, BOOK), push=(push_store, None))
             client = TestClient(app, client=("127.0.0.1", 50000))
             yield Stack(app, client, engine, broker, funding, bank.account_id, devices)
         finally:

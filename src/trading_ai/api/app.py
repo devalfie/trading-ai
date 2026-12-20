@@ -115,6 +115,8 @@ def create_app(
     devices: DeviceRegistry | None = None,
     notifier: Any | None = None,
     explanations: Any | None = None,
+    reports: tuple[Any, str] | None = None,
+    push: tuple[Any, Any] | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -145,6 +147,9 @@ def create_app(
         unavailable_detail="deposits and withdrawals are disabled on this server")
     if devices is not None:
         app.include_router(devices_router(devices, authz, notifier=notifier, audit=audit))
+        if push is not None:   # (PushStore, WebPushNotifier | None)
+            from trading_ai.notify.webpush import push_router
+            app.include_router(push_router(push[0], authz, sender=push[1]))
 
     @app.exception_handler(FundingError)
     async def funding_error(request: Request, exc: FundingError) -> JSONResponse:
@@ -163,6 +168,10 @@ def create_app(
     if explanations is not None:
         from trading_ai.api.explanations import explanations_router
         app.include_router(explanations_router(explanations, dependencies=read))
+
+    if reports is not None:   # (sqlalchemy engine, book)
+        from trading_ai.api.reports import reports_router
+        app.include_router(reports_router(reports[0], reports[1], dependencies=read))
 
     def _why(signal_ids: list[str | None]) -> dict[str, str]:
         if explanations is None:
