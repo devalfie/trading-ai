@@ -103,6 +103,15 @@ What the tests cover:
   later in the day blocks new entries, the next day and the next week start
   fresh (across a restart too), and a withdrawal is not a loss. Three of them
   are strict xfail until the PR 78 bugs are fixed; the fix removes the markers.
+* `test_backtest_integrity.py`: the scoreboard can't lie. It runs the
+  benchmark's own replay (`scripts/backtest_report.run`, next-open fills, 5 bps
+  commission and 2 bps slippage) and checks: the same tape twice is identical;
+  changing every price after day k leaves every order and equity point before
+  day k unchanged (no look-ahead); every fill is the next bar's open moved
+  2 bps against the trader, with 5 bps commission; final equity = fills −
+  commission + open positions at the last close. It runs the live composite by
+  default, plus a baseline strategy with `check.sh --full`
+  (`TRADING_E2E_FULL_BACKTEST=1`).
 * `test_limit_controls.py`: bounded phone limits (PR 74). A tighten applies at
   once and really blocks orders; a loosen waits for the delay (test clock) and
   then applies on the next cycle; `/risk`, `/controls/limits`, the gate and the
