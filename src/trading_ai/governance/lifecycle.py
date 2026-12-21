@@ -13,8 +13,8 @@ stage       StrategyMode           meaning
 research    (not run)              exists in the research log only
 shadow      shadow                 runs and logs intents, never trades
 paper       paper                  trades on paper accounts; shadowed on a live one
-live_small  live, capped budget    may trade live, within the owner-set cap
-live_full   live                   may trade live with its configured budget
+live-small  live, capped budget    may trade live, within the owner-set cap
+live-full   live                   may trade live with its configured budget
 ==========  =====================  =================================================
 
 A live stage never turns live trading on. The account mode (``--live``) is a
@@ -33,8 +33,8 @@ class Stage(str, Enum):
     RESEARCH = "research"
     SHADOW = "shadow"
     PAPER = "paper"
-    LIVE_SMALL = "live_small"
-    LIVE_FULL = "live_full"
+    LIVE_SMALL = "live-small"
+    LIVE_FULL = "live-full"
 
     @property
     def rank(self) -> int:
@@ -71,7 +71,7 @@ LABELS: dict[Stage, str] = {
 def parse_stage(value: str | Stage) -> Stage:
     if isinstance(value, Stage):
         return value
-    v = str(value).strip().lower().replace("-", "_")
+    v = str(value).strip().lower().replace("_", "-")  # YAML keys use live_small
     try:
         return Stage(v)
     except ValueError:
