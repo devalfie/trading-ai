@@ -189,3 +189,16 @@ days before, and recommends "review" when a challenger beats the champion by ≥
 ≥20 bars or the champion's confidence drifts (PSI ≥ 0.25). The result goes to `research_runs`
 (kind `shadow`, same schema) and to ntfy. Demotion stays with the promotion gates and the owner.
 It needs the conductor to wire `observe` into the live loop; until then it records nothing.
+
+## R9-01 — Is trend (tsmom 12-1) really better than the composite? 2026-12-21
+
+**Question.** PR 78 showed the shadow trend strategy at +25.6% (Sharpe 0.62) against +8.3%
+(0.28) for the live composite, 2001-2013. Is that skill, or just more time in a rising market?
+
+**Rules fixed before looking past 2008.** Windows: `tune` to 2008, `holdout` 2009 to Feb 2013,
+`later` Mar 2013 to 2022 (read once). Candidates: trend alone, `vote` (both strategies tradable in
+`StrategyRouter`), `gated` (composite only in the trend's direction), `half_half` (two half-size
+accounts). The candidate is the one with the best Sharpe averaged over both price sets on `tune`.
+It is worth switching to only if, on `later`, (a) its Sharpe beats the composite's in at least 95%
+of paired block-bootstrap resamples, and (b) it also beats `always_long`, a control with trend's
+stops and sizing and no signal. (b) is what separates a trend edge from owning shares.
