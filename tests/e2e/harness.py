@@ -236,6 +236,9 @@ class StackConfig:
     # main.run ticks them from a 30s thread; the harness ticks once per cycle.
     loosen_delay: timedelta = timedelta(hours=1)
     controls_clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    # DecisionEngine(clock=): None = wall clock, as main.run. Tests that cross
+    # days or weeks (loss limits) pass a clock they move forward.
+    engine_clock: Callable[[], datetime] | None = None
 
 
 @dataclass
@@ -280,6 +283,7 @@ class Stack:
             initial_capital=cfg.capital,
             limits=cfg.limits,
             exits=ExitManager(cfg.exit_config),
+            clock=cfg.engine_clock,
         )
 
         # ── one engine per book, durable activity (main.run order) ──

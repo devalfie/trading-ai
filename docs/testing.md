@@ -97,6 +97,12 @@ What the tests cover:
   `TRADING_E2E_RUN_CYCLES=N`. Synthetic daily bars are often "stale", so this
   soak mainly tests the API, the engine and threads running side by side, not
   trading volume (`scripts/soak.py` covers that).
+* `test_loss_limits.py`: the risk manager's 2% daily and 5% weekly loss
+  limits with real orders, prices that fall while positions are open, and an
+  engine clock (`StackConfig.engine_clock`) that crosses days and weeks. A loss
+  later in the day blocks new entries, the next day and the next week start
+  fresh (across a restart too), and a withdrawal is not a loss. Three of them
+  are strict xfail until the PR 78 bugs are fixed; the fix removes the markers.
 * `test_limit_controls.py`: bounded phone limits (PR 74). A tighten applies at
   once and really blocks orders; a loosen waits for the delay (test clock) and
   then applies on the next cycle; `/risk`, `/controls/limits`, the gate and the
