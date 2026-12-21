@@ -134,6 +134,18 @@ class _PortfolioTracker:
             if self._weekly_pnl_start is not None:
                 self._weekly_pnl_start += amount
 
+    def accept_drawdown(self, equity: float, limit: float) -> float | None:
+        """
+        If the drawdown has reached ``limit``, measure it from ``equity`` on and
+        return the old peak. A smaller drawdown keeps its peak (returns None);
+        daily / weekly losses still count.
+        """
+        old = self.peak_equity
+        if equity <= 0 or old - equity < limit * old:
+            return None
+        self.peak_equity = equity
+        return old
+
     def _roll(self, now: datetime, equity: float) -> None:
         """Start a new day / week if ``now`` is in one, then remember ``equity``."""
         if equity <= 0:
@@ -554,18 +566,31 @@ class DecisionEngine:
         self._save_state()
         self._activity.record("pause", f"Trading paused: {reason}", level="warning")
 
-    def resume(self) -> None:
+    def resume(self) -> str | None:
         """
         Allow order placement again after pause(), a circuit-breaker trip or
         a kill. Re-bases the breaker at current equity: losses so far are
-        accepted and the limits protect against further losses from here.
+        accepted and the limits protect against further losses from here. The
+        risk manager's drawdown peak is re-based only if its stop was reached.
+        The daily (2%) and weekly (5%) entry limits are not cleared; they lift
+        at the next day / week.
+
+        Returns a note for the audit trail if the drawdown stop was re-based.
         """
         equity = None
+        note = None
         try:
             equity = self._broker.get_account().equity
         except Exception as exc:
             logger.warning(f"Resume: could not read equity to re-base breaker: {exc}")
         self._breaker.reset(equity)
+        if equity is not None:
+            # Otherwise the risk manager's own drawdown stop would halt again on
+            # the next signal, and with no positions equity could never recover.
+            old_peak = self._portfolio.accept_drawdown(equity, self._risk.max_drawdown_pct)
+            if old_peak is not None:
+                note = (f"drawdown stop re-based at ${equity:,.2f} on resume "
+                        f"(old peak ${old_peak:,.2f})")
         self._risk.clear_emergency_stop()
         if self._reconciler is not None:
             self._reconciler.accept_current()
@@ -575,7 +600,8 @@ class DecisionEngine:
             self._paused_at    = None
         logger.warning("Engine RESUMED")
         self._save_state()
-        self._activity.record("resume", "Trading resumed")
+        self._activity.record("resume", "Trading resumed" + (f"; {note}" if note else ""))
+        return note
 
     @property
     def is_paused(self) -> bool:
