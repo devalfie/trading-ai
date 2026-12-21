@@ -175,3 +175,5 @@ masked as `***` in every log line.
 | `IB_HOST` | `127.0.0.1` |  | Interactive Brokers gateway host. |
 | `IB_PORT` | `7497` |  | Interactive Brokers gateway port. |
 | `IB_CLIENT_ID` | `1` |  | Interactive Brokers client id. |
+| `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Where the benchmark keeps its downloaded price files. |
+| `TRADING_ARENA_DIR` |  |  | Folder for the strategy arena's trial ledger (empty = shared project folder, else research-arena). |

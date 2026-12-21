@@ -71,7 +71,9 @@ class EngineConfig:
     # Trading mode
     paper_mode:         bool           = True         # never submit live orders in paper mode
     trading_enabled:    bool           = True         # execute approved orders when True
-    allow_short:        bool           = True
+    # Off since research log X1-01: shorts lost money in the tuning years and
+    # added drawdown. A short signal still closes an open long.
+    allow_short:        bool           = False
     close_on_reversal:  bool           = True         # close long on short signal
     # Add to an open position on another same-direction signal (pyramiding).
     # Off: one entry per position; the next entry needs a flat or reversed book.

@@ -458,8 +458,9 @@ def _standby_alert(message: str) -> None:
               help="Use paper trading mode (default) or live mode")
 @click.option("--trade/--no-trade", default=True,
               help="Enable or disable live order submission")
-@click.option("--allow-short/--no-short", default=True,
-              help="Enable or disable short orders")
+@click.option("--allow-short/--no-short", default=False,
+              help="Open short positions on sell signals (default: off; a sell signal "
+                   "still closes an open long)")
 @click.option("--capital",  default=100_000.0,    show_default=True, help="Starting capital ($)")
 @click.option("--timeframe", default="1h",
               type=click.Choice(["15m","1h","4h","1d"]),
