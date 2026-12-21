@@ -183,6 +183,8 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_RETENTION_SNAPSHOT_DAYS", "reporting", "90", "Keep balance snapshots (0 = all)."),
     _V("TRADING_RETENTION_EVENTS_DAYS", "reporting", "180", "Keep activity events (0 = all)."),
     # other
+    _V("TRADING_CORPUS_DIR", "other", "",
+       "Folder with the real-price test data (docs/price-corpus.md); research only."),
     _V("TRADING_SHADOW_CHALLENGERS", "other", "",
        "Comma list of strategies.yaml ids to run as shadow challengers on live bars."),
     _V("TRADING_BENCH_CACHE", "other", "~/.cache/trading-ai/bench",
