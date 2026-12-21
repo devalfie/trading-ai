@@ -1904,6 +1904,285 @@
         "title": "StrategyOut",
         "type": "object"
       },
+      "TcaFillOut": {
+        "properties": {
+          "arrival_mid": {
+            "title": "Arrival Mid",
+            "type": "number"
+          },
+          "child_client_id": {
+            "title": "Child Client Id",
+            "type": "string"
+          },
+          "commission": {
+            "title": "Commission",
+            "type": "number"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "kind": {
+            "description": "limit (worked) or market (fallback after the timeout)",
+            "title": "Kind",
+            "type": "string"
+          },
+          "latency_s": {
+            "title": "Latency S",
+            "type": "number"
+          },
+          "parent_client_id": {
+            "title": "Parent Client Id",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "quote_source": {
+            "title": "Quote Source",
+            "type": "string"
+          },
+          "side": {
+            "title": "Side",
+            "type": "string"
+          },
+          "slice_no": {
+            "title": "Slice No",
+            "type": "integer"
+          },
+          "slice_slippage_bps": {
+            "title": "Slice Slippage Bps",
+            "type": "number"
+          },
+          "slippage_bps": {
+            "description": "vs the arrival mid; positive = cost",
+            "title": "Slippage Bps",
+            "type": "number"
+          },
+          "spread_bps": {
+            "title": "Spread Bps",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "parent_client_id",
+          "child_client_id",
+          "symbol",
+          "side",
+          "kind",
+          "slice_no",
+          "quantity",
+          "price",
+          "commission",
+          "arrival_mid",
+          "spread_bps",
+          "slippage_bps",
+          "slice_slippage_bps",
+          "cost_usd",
+          "latency_s",
+          "quote_source"
+        ],
+        "title": "TcaFillOut",
+        "type": "object"
+      },
+      "TcaStatsOut": {
+        "properties": {
+          "avg_slice_slippage_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Slice Slippage Bps"
+          },
+          "avg_slippage_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Slippage Bps"
+          },
+          "avg_spread_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Spread Bps"
+          },
+          "commission": {
+            "title": "Commission",
+            "type": "number"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "fills": {
+            "title": "Fills",
+            "type": "integer"
+          },
+          "limit_fill_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of notional filled by limit orders",
+            "title": "Limit Fill Share"
+          },
+          "notional": {
+            "title": "Notional",
+            "type": "number"
+          },
+          "orders": {
+            "title": "Orders",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fills",
+          "orders",
+          "notional",
+          "avg_slippage_bps",
+          "avg_slice_slippage_bps",
+          "avg_spread_bps",
+          "limit_fill_share",
+          "cost_usd",
+          "commission"
+        ],
+        "title": "TcaStatsOut",
+        "type": "object"
+      },
+      "TcaSummaryOut": {
+        "properties": {
+          "avg_slice_slippage_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Slice Slippage Bps"
+          },
+          "avg_slippage_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Slippage Bps"
+          },
+          "avg_spread_bps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Spread Bps"
+          },
+          "by_symbol": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TcaStatsOut"
+            },
+            "title": "By Symbol",
+            "type": "object"
+          },
+          "commission": {
+            "title": "Commission",
+            "type": "number"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "fills": {
+            "title": "Fills",
+            "type": "integer"
+          },
+          "limit_fill_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of notional filled by limit orders",
+            "title": "Limit Fill Share"
+          },
+          "notional": {
+            "title": "Notional",
+            "type": "number"
+          },
+          "orders": {
+            "title": "Orders",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fills",
+          "orders",
+          "notional",
+          "avg_slippage_bps",
+          "avg_slice_slippage_bps",
+          "avg_spread_bps",
+          "limit_fill_share",
+          "cost_usd",
+          "commission",
+          "days",
+          "by_symbol"
+        ],
+        "title": "TcaSummaryOut",
+        "type": "object"
+      },
       "TradeOut": {
         "properties": {
           "commission": {
@@ -2805,6 +3084,118 @@
           }
         },
         "summary": "Equity"
+      }
+    },
+    "/api/v1/execution/fills": {
+      "get": {
+        "operationId": "fills_api_v1_execution_fills_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Symbol"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TcaFillOut"
+                  },
+                  "title": "Response Fills Api V1 Execution Fills Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fills",
+        "tags": [
+          "execution"
+        ]
+      }
+    },
+    "/api/v1/execution/summary": {
+      "get": {
+        "operationId": "summary_api_v1_execution_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 3660,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TcaSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summary",
+        "tags": [
+          "execution"
+        ]
       }
     },
     "/api/v1/exports/realised": {

@@ -120,6 +120,7 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
             from trading_ai.storage.accounts import AccountsReader
             history = HistorySource(store, book=BOOK)
             accounts = AccountsApi(AccountsReader(store, funding_engine=store.engine), history)
+            from trading_ai.execution import TcaStore
             from trading_ai.governance import (
                 FillsRecordSource,
                 GovernanceService,
@@ -136,7 +137,8 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
                              explanations=ExplanationStore(store.engine, book=BOOK),
                              reports=(store.engine, BOOK), push=(push_store, None),
                              controls=controls,
-                             governance=(governance, store.engine, BOOK))
+                             governance=(governance, store.engine, BOOK),
+                             tca=TcaStore(engine=store.engine, book=BOOK))
             client = TestClient(app, client=("127.0.0.1", 50000))
             yield Stack(app, client, engine, broker, funding, bank.account_id, devices)
         finally:

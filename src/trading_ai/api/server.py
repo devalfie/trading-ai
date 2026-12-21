@@ -34,13 +34,14 @@ def start_api_thread(
     controls: Any | None = None,
     accounts: Any | None = None,
     governance: Any | None = None,
+    tca: Any | None = None,
 ) -> threading.Thread:
     import uvicorn
 
     app = create_app(engine, settings, trade_source, history, funding, audit,
                      devices=devices, notifier=notifier, explanations=explanations,
                      reports=reports, push=push, controls=controls,
-                     accounts=accounts, governance=governance)
+                     accounts=accounts, governance=governance, tca=tca)
     # GET /metrics (loopback, or Bearer TRADING_METRICS_TOKEN), engine counters,
     # and an X-Request-ID on every response for log correlation.
     from trading_ai.observability import install_metrics, install_request_ids
