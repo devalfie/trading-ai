@@ -189,6 +189,26 @@ def test_breaker_trips_on_drawdown_across_days() -> None:
     assert "drawdown" in (br.update(89_000) or "")
 
 
+def test_breaker_counts_an_overnight_gap_towards_the_new_day() -> None:
+    day = [date(2026, 12, 21)]
+    br = CircuitBreaker(TradingLimits(daily_loss_limit_pct=0.03), today=lambda: day[0])
+    br.update(100_000)
+    day[0] = date(2026, 12, 22)
+    assert "daily loss" in (br.update(96_500) or "")     # first reading of the day: -3.5%
+
+
+def test_breaker_new_day_after_flow_or_resume_is_not_a_loss() -> None:
+    day = [date(2026, 12, 21)]
+    br = CircuitBreaker(TradingLimits(daily_loss_limit_pct=0.03), today=lambda: day[0])
+    br.update(100_000)
+    day[0] = date(2026, 12, 22)
+    br.record_flow(-20_000)                              # settled before the first reading
+    assert br.update(80_000) is None
+    br.reset(70_000)                                     # Resume accepts losses so far
+    day[0] = date(2026, 12, 23)
+    assert br.update(70_000) is None
+
+
 def test_breaker_ignores_zero_equity() -> None:
     br = CircuitBreaker(TradingLimits())
     br.update(100_000)
@@ -215,7 +235,7 @@ def _engine(limits: TradingLimits | None = None) -> tuple[DecisionEngine, PaperB
     broker = PaperBroker(initial_capital=100_000.0)
     broker.connect()
     broker.set_price("AAPL", 100.0)
-    eng = DecisionEngine(broker=broker, signal_generators={"AAPL": _Gen(_signal())},
+    eng = DecisionEngine(broker=broker, signal_generators={"AAPL": _Gen(_signal())},  # type: ignore[dict-item]
                          risk_params=RiskParameters(),
                          config=EngineConfig(primary_timeframe=TimeFrame.D1),
                          initial_capital=100_000.0, limits=limits)
