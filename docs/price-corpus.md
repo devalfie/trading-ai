@@ -9,19 +9,20 @@ not: they come from third parties and this repository is public. They live in
 
 | Group | Contents | Dates | Use |
 |---|---|---|---|
-| `etf_2005` | 28 broad ETFs: indices, bonds, commodities, US sectors | 2005-02 to 2017-11 | tuning, 2008 crisis |
+| `etf_2005` | 28 broad ETFs: indices, bonds, commodities, US sectors | 2005-02 to 2017-11 | tune on 2005-2008 only |
 | `etf_2019` | 27 of them (no HYG) | 2019-01 to 2022-12 | tuning, 2020 and 2022 falls |
-| `stocks_2005` | S&P 500 members, including later failures | 2005-01 to 2012-09 | tuning |
-| `stocks_2012` | S&P 500 members | 2012-01 to 2017-11 | tuning |
+| `stocks_2005` | S&P 500 members, including later failures | 2005-01 to 2012-09 | tune on 2005-2008 only |
+| `stocks_2012` | S&P 500 members | 2012-01 to 2017-11 | not for tuning |
 | `stocks_2019` | S&P 500 members | 2019-01 to 2022-12 | tuning |
 | `vault_etf_2023`, `vault_stocks_2023` | the same funds and index | 2023-01 to 2026-08 | **final test only** |
 
 There are no fund or stock bars for 2017-11 to 2018-12. The engine needs about
 260 bars to warm up, so trading can start around 2006-03 and 2020-02.
 
-`etf_2005`, `stocks_2005` and `stocks_2012` overlap in time with the bench's
-2009-2013 HOLDOUT. The symbols differ, but the market is the same, so tuning on
-those years weakens that holdout. Prefer 2006-2008 and 2020-2022 for tuning.
+**Do not tune on 2009-2017, whatever the symbol.** Those are the same years as
+the bench's HOLDOUT and HOLDOUT2, so tuning there weakens them. The loader does
+not block these years; stop your window at 2008-12-31. The vault is opened only
+by the conductor, once per candidate that has already passed HOLDOUT.
 
 ## Using it
 
