@@ -129,3 +129,49 @@ def test_paired_phone_works_and_revocation_is_immediate(system: Checked, feed: P
     # And still revoked after a restart.
     s = system.restart()
     assert s.client.get("/api/v1/account", headers=s.auth(token)).status_code == 401
+
+
+def test_standby_takes_over_a_crashed_engine_with_its_positions(
+        tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    """`trading-ai run --standby` waits while the book is held, then takes over
+    after the active engine crashes, restoring its positions (PR 87/91)."""
+    import functools
+
+    from click.testing import CliRunner
+
+    import trading_ai.runtime.standby as standby_mod
+    from trading_ai.main import cli
+    from trading_ai.runtime.service import TradingService
+
+    db_url = f"sqlite:///{tmp_path / 'standby.db'}"
+    # The active engine's lease clock runs 25 s behind, so 5 s after it stops
+    # renewing (TTL 30 s) the book is free; the standby polls every 0.2 s.
+    holder = Stack(db_url, StackConfig(paper_book="main", lease_clock=lambda: time.time() - 25))
+    feed = PriceFeed(["AAPL", "MSFT"], seed=5)
+    holder.generators["AAPL"].push(LONG)
+    holder.cycle(feed)
+    held = {p.symbol: p.quantity for p in holder.broker.get_positions()}
+    assert held, "setup: the active engine should hold a position"
+    holder.crash()
+
+    monkeypatch.setenv("TRADING_AI_DATABASE_URL", db_url)
+    monkeypatch.delenv("TRADING_API_TOKEN", raising=False)
+    monkeypatch.setattr(standby_mod, "Standby",
+                        functools.partial(standby_mod.Standby, poll_seconds=0.2, jitter=0.0))
+    seen: dict[str, object] = {}
+
+    def took_over(self: TradingService) -> None:
+        seen["held"] = bool(self.lease is not None and self.lease.held)
+        seen["positions"] = {p.symbol: p.quantity for p in self.engine.broker.get_positions()}
+        raise KeyboardInterrupt
+    monkeypatch.setattr(TradingService, "run_forever", took_over)
+
+    started = time.monotonic()
+    result = CliRunner().invoke(cli, ["run", "--symbols", "AAPL,MSFT", "--paper-book", "main",
+                                      "--timeframe", "1d", "--standby"])
+    waited = time.monotonic() - started
+    assert result.exit_code == 0, result.output
+    assert "Standby" in result.output and "Stopped cleanly" in result.output, result.output
+    assert seen["held"] is True
+    assert seen["positions"] == pytest.approx(held)
+    assert 1.0 < waited < 30.0, waited       # it really waited for the lease to expire

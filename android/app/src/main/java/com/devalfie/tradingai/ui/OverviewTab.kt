@@ -36,6 +36,7 @@ data class ControlCallbacks(
     val onResume: () -> Unit,
     val onKill: () -> Unit,
     val onLimits: () -> Unit = {},
+    val onStrategies: () -> Unit = {},
 )
 
 fun LazyListScope.overviewItems(
@@ -113,7 +114,10 @@ private fun ControlsCard(status: StatusDto?, risk: RiskStatus?, busy: String?, c
                 modifier = Modifier.weight(1f),
             ) { Text("Kill switch") }
         }
-        TextButton(onClick = cb.onLimits) { Text("Trading limits") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = cb.onLimits) { Text("Trading limits") }
+            TextButton(onClick = cb.onStrategies) { Text("Strategies") }
+        }
     }
 }
 
