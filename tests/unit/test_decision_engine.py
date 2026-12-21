@@ -173,3 +173,25 @@ def test_paused_engine_places_no_orders() -> None:
     engine.resume()
     engine.on_bar("AAPL", df)
     assert len(broker.submitted_orders) == 1
+
+
+def test_default_config_opens_no_shorts_but_a_sell_signal_still_closes_a_long() -> None:
+    from trading_ai.brokers.paper import PaperBroker
+
+    broker = PaperBroker(initial_capital=100_000.0)
+    broker.connect()
+    broker.set_price("AAPL", 150.0)
+    generator = DummyGenerator(_make_signal(SignalDirection.LONG))
+    engine = DecisionEngine(broker=broker, signal_generators={"AAPL": generator},
+                            config=EngineConfig(min_bars_between_signals=0))
+    df = pd.DataFrame({"close": [150.0]})
+
+    engine.on_bar("AAPL", df)
+    held = broker.get_position("AAPL")
+    assert held is not None and held.side == OrderSide.BUY
+
+    generator.signal = _make_signal(SignalDirection.SHORT)
+    engine.on_bar("AAPL", df)
+    assert broker.get_position("AAPL") is None   # closed, not flipped to a short
+    engine.on_bar("AAPL", df)
+    assert broker.get_position("AAPL") is None
