@@ -1,23 +1,17 @@
 """
 End-to-end: the risk manager's daily (2%) and weekly (5%) loss limits.
 
-PR 78 found two bugs the unit tests missed:
+Two bugs found in PR 78 that these tests guard against:
 
-* ``RiskManager._refresh_daily_weekly`` copies the portfolio's daily/weekly P&L
-  only at the first check of each day, so a loss that happens later in the day
-  (open positions falling) is never seen and new entries keep going out.
-* ``_PortfolioTracker`` never resets its daily/weekly starting equity, so
-  "daily P&L" is really P&L since the process started: one bad day would block
-  trading forever (once the first bug is fixed).
+* the risk manager read daily/weekly P&L only at the first check of each day,
+  so a loss later in the day (open positions falling) was never seen;
+* the daily/weekly starting equity never reset, so "daily P&L" was really P&L
+  since the process started.
 
 These tests drive the whole stack: real orders, prices that fall while
 positions are open, an engine clock that moves across days and weeks, a
 deposit, and a restart. The circuit breaker (``TradingLimits``) is set wide so
 only the risk manager's own limits are under test.
-
-The thread "Fix live daily and weekly loss limits" is fixing both bugs; until
-that lands these tests are expected to fail (strict xfail), and the fix must
-remove the markers.
 """
 
 from __future__ import annotations
@@ -37,10 +31,6 @@ SYMBOLS = ["AAPL", "MSFT", "NVDA", "GOOG"]
 # Only the risk manager's 2% / 5% limits: breaker and gate out of the way.
 WIDE = TradingLimits(daily_loss_limit_pct=0.5, max_drawdown_pct=0.9,
                      max_orders_per_minute=1000, max_orders_per_day=1000)
-FIXING = pytest.mark.xfail(
-    strict=True,
-    reason="PR 78 bugs: intraday losses unseen, daily/weekly P&L never reset "
-           "(thread 'Fix live daily and weekly loss limits'); remove when fixed")
 
 
 class Clock:
@@ -101,7 +91,6 @@ def _fall(s: Stack, feed: PriceFeed, symbols: list[str], pct: float) -> None:
     s.cycle(feed, moves={sym: -pct for sym in symbols})
 
 
-@FIXING
 def test_intraday_loss_over_2pct_blocks_new_entries(system: Checked, feed: PriceFeed) -> None:
     s = system.stack
     start = s.broker.get_account().equity
@@ -117,7 +106,6 @@ def test_intraday_loss_over_2pct_blocks_new_entries(system: Checked, feed: Price
     system.check()
 
 
-@FIXING
 def test_daily_loss_limit_resets_the_next_day(system: Checked, feed: PriceFeed,
                                               clock: Clock) -> None:
     s = system.stack
@@ -135,7 +123,6 @@ def test_daily_loss_limit_resets_the_next_day(system: Checked, feed: PriceFeed,
     system.check()
 
 
-@FIXING
 def test_weekly_loss_limit_blocks_then_resets_next_week(system: Checked, feed: PriceFeed,
                                                         clock: Clock) -> None:
     s = system.stack
@@ -160,7 +147,7 @@ def test_weekly_loss_limit_blocks_then_resets_next_week(system: Checked, feed: P
 
 def test_a_withdrawal_is_not_a_trading_loss(make_system, feed: PriceFeed,  # type: ignore[no-untyped-def]
                                              clock: Clock) -> None:
-    """Moving money out must not look like a 2% daily loss (passes today; keep it so)."""
+    """Moving money out must not look like a 2% daily loss."""
     system = make_system(StackConfig(
         symbols=SYMBOLS, limits=WIDE, engine_clock=clock,
         funding_limits=FundingLimits(cooling_off_hours=0.0, max_withdrawal_cents=1_000_000,
