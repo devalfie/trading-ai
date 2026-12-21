@@ -163,6 +163,10 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_RETENTION_SNAPSHOT_DAYS", "reporting", "90", "Keep balance snapshots (0 = all)."),
     _V("TRADING_RETENTION_EVENTS_DAYS", "reporting", "180", "Keep activity events (0 = all)."),
     # other
+    _V("TRADING_BENCH_CACHE", "other", "~/.cache/trading-ai/bench",
+       "Research only: cache folder for benchmark price data."),
+    _V("TRADING_ARENA_DIR", "other", "",
+       "Research only: where the strategy arena keeps its trial ledger and leaderboard."),
     _V("BINANCE_API_KEY", "other", "", "Binance key (unused by the engine).", secret=True),
     _V("BINANCE_SECRET_KEY", "other", "", "Binance secret.", secret=True),
     _V("NEWS_API_KEY", "other", "", "newsapi.org key.", secret=True),

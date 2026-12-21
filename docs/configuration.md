@@ -165,6 +165,8 @@ masked as `***` in every log line.
 
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
+| `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Research only: cache folder for benchmark price data. |
+| `TRADING_ARENA_DIR` |  |  | Research only: where the strategy arena keeps its trial ledger and leaderboard. |
 | `BINANCE_API_KEY` |  | yes | Binance key (unused by the engine). |
 | `BINANCE_SECRET_KEY` |  | yes | Binance secret. |
 | `NEWS_API_KEY` |  | yes | newsapi.org key. |
