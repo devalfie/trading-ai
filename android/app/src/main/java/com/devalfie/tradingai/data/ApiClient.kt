@@ -39,7 +39,7 @@ class ApiException(
 class ApiClient(
     baseUrl: String,
     private val readToken: String,
-    controlToken: String? = null,
+    private val controlToken: String? = null,
     fundingToken: String? = null,
     private val http: OkHttpClient = defaultClient(),
 ) : TradingRepository {
@@ -150,6 +150,40 @@ class ApiClient(
         return optional { get(path, com.devalfie.tradingai.explain.Explanation.serializer()) }
     }
 
+    override val promotion: com.devalfie.tradingai.promotion.PromotionApi = Promotion()
+
+    /** Planned stream G routes; reads use the read token, writes the control token. */
+    private inner class Promotion : com.devalfie.tradingai.promotion.PromotionApi {
+        private fun writeToken(): String = controlToken?.takeIf { it.isNotBlank() }
+            ?: throw ApiException(403, "This phone isn't allowed to approve strategies (needs the control permission).")
+
+        override suspend fun strategies() =
+            optional { get("strategies", com.devalfie.tradingai.promotion.StrategiesDto.serializer()) }?.strategies
+
+        override suspend fun gates(strategyId: String) =
+            optional { get("strategies/${encode(strategyId)}/gates", com.devalfie.tradingai.promotion.GatesDto.serializer()) }
+
+        override suspend fun requestPromotion(strategyId: String) =
+            post("strategies/${encode(strategyId)}/promotion/request", writeToken(), null, null as Unit?,
+                com.devalfie.tradingai.promotion.PromotionRequestDto.serializer())
+
+        override suspend fun approve(strategyId: String, request: com.devalfie.tradingai.promotion.PromotionRequestDto) =
+            post(
+                "strategies/${encode(strategyId)}/promotion/approve", writeToken(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody.serializer(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody(request.requestId, request.toStage),
+                com.devalfie.tradingai.promotion.StrategyDto.serializer(),
+            )
+
+        override suspend fun reject(strategyId: String, request: com.devalfie.tradingai.promotion.PromotionRequestDto, reason: String) =
+            post(
+                "strategies/${encode(strategyId)}/promotion/reject", writeToken(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody.serializer(),
+                com.devalfie.tradingai.promotion.PromotionDecisionBody(request.requestId, request.toStage, reason),
+                com.devalfie.tradingai.promotion.StrategyDto.serializer(),
+            )
+    }
+
     private inner class Controls(private val token: String) : EngineControls {
         override suspend fun pause(reason: String) =
             post("control/pause", token, PauseBody.serializer(), PauseBody(reason), StatusDto.serializer())
@@ -224,7 +258,9 @@ class ApiClient(
         withContext(Dispatchers.IO) {
             http.newCall(request).execute().use { response ->
                 val text = response.body?.string()
-                if (!response.isSuccessful) throw errorFor(response.code, text, response.header("Retry-After"))
+                if (!response.isSuccessful) {
+                    throw errorFor(response.code, text, response.header("Retry-After"), response.header("X-Error-Code"))
+                }
                 json.decodeFromString(strategy, text ?: throw IOException("Empty response"))
             }
         }
@@ -244,11 +280,12 @@ class ApiClient(
          * Turns an error response into a message for people. Funding and control errors carry
          * {"detail": "...", "code": "..."}; FastAPI's own errors carry {"detail": "..."}.
          */
-        internal fun errorFor(status: Int, body: String?, retryAfter: String? = null): ApiException {
+        internal fun errorFor(status: Int, body: String?, retryAfter: String? = null, errorCode: String? = null): ApiException {
             val wait = retryAfter?.trim()?.toLongOrNull()?.coerceIn(1, 3600)
             val obj = body?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
             val detail = (obj?.get("detail") as? JsonPrimitive)?.takeIf { it.isString }?.content
-            val code = (obj?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content
+            // Funding puts the code in the body; v1.4 routes (promotion) send an X-Error-Code header.
+            val code = (obj?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: errorCode?.trim()?.takeIf { it.isNotEmpty() }
             val fallback = when (status) {
                 401 -> "The server refused the API token."
                 403 -> "This token isn't allowed to do that."

@@ -277,6 +277,19 @@ server has no database.
 
 Errors are `{"detail": "<plain words>"}` with an `X-Error-Code` header.
 
+## Execution quality (v1.4)
+
+Only when smart execution is on (`TRADING_EXEC_MODE=smart`) and the server has a database;
+otherwise `404`. Read scope.
+
+* `GET /api/v1/execution/fills?limit=100&symbol=` → one row per child fill: `{created_at,
+  parent_client_id, child_client_id, symbol, side, kind: limit|market, slice_no, quantity,
+  price, commission, arrival_mid, spread_bps, slippage_bps, slice_slippage_bps, cost_usd,
+  latency_s, quote_source}` (slippage vs the arrival mid; positive = cost).
+* `GET /api/v1/execution/summary?days=30` → `{days, fills, orders, notional,
+  avg_slippage_bps, avg_slice_slippage_bps, avg_spread_bps, limit_fill_share, cost_usd,
+  commission}`.
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

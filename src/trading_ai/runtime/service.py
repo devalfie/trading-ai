@@ -136,12 +136,14 @@ class TradingService:
         matcher: Any = None,
         lease: Any = None,
         on_cycle: Callable[[CycleReport], None] | None = None,
+        shadow: Any = None,
         clock: Callable[[], datetime] | None = None,
         monotonic: Callable[[], float] | None = None,
         sleep: Callable[[float], None] | None = None,
     ) -> None:
         self.engine = engine
         self.provider = provider
+        self.shadow = shadow     # mlops.shadow.ShadowRecorder: challengers on the same bars
         self.config = config or ServiceConfig()
         self.symbols = list(symbols if symbols is not None else engine.symbols)
         self.calendar = calendar or (scheduler.calendar if scheduler else MarketCalendar())
@@ -289,6 +291,8 @@ class TradingService:
             if hasattr(broker, "set_price"):   # paper broker marks to the latest close
                 broker.set_price(sym, float(df["close"].iloc[-1]))
             signal = self.engine.on_bar(sym, df)
+            if self.shadow is not None:
+                self.shadow.observe(sym, df, signal)   # never raises, never trades
             return SymbolResult(sym, "signal" if signal else "no signal", signal)
         except Exception as exc:
             logger.warning(f"{sym}: {exc}")
