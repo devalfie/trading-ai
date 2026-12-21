@@ -58,6 +58,7 @@ from trading_ai.research.arena.engine import (  # noqa: E402
     WARMUP,
 )
 from trading_ai.research.arena.engine import run_window as _replay  # noqa: E402
+from trading_ai.research.arena.leaderboard import render  # noqa: E402
 from trading_ai.research.arena.ledger import Ledger  # noqa: E402
 from trading_ai.research.arena.scoring import score  # noqa: E402
 from trading_ai.research.arena.suites import BENCH, Window  # noqa: E402
@@ -87,7 +88,7 @@ def run_window(w: Window) -> dict[str, Any]:
             "orders": s["orders"], "errors": len(run.errors),
             "buy_hold_equal_weight": _report_bh(run),
             "exposure": arena["exposure"], "turnover": arena["turnover"],
-            "sharpe_ci": arena["sharpe_ci"],
+            "sharpe_ci": arena["sharpe_ci"], "vs_buy_hold_cagr": arena["vs_buy_hold_cagr"],
             **{k: s.get(k) for k in KEYS}}
 
 
@@ -137,23 +138,38 @@ def verdict(cur: dict[str, Any], base: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
+def ledger_label(doc: dict[str, Any], main_sha: str | None = None) -> str:
+    """'main' for a clean run of origin/main's commit, else the branch (and env, if any),
+    so branch runs never pose as the champion on the leaderboard."""
+    main_sha = _git("rev-parse", "origin/main") if main_sha is None else main_sha
+    if doc["git_sha"] == main_sha and not doc["dirty"] and not doc["env"]:
+        return "main"
+    label = f"{doc['branch'] or 'detached'}@{doc['git_sha'][:7]}"
+    if doc["dirty"]:
+        label += "*"
+    if doc["env"]:
+        label += " " + " ".join(f"{k}={v}" for k, v in doc["env"].items())
+    return label
+
+
 def _to_ledger(doc: dict[str, Any]) -> None:
     led = Ledger()
     cand = BUILTINS["champion"]
+    label = ledger_label(doc)
     for name, r in doc["windows"].items():
-        led.append({"candidate": "champion", "suite": "bench", "window": name,
+        led.append({"candidate": label, "suite": "bench", "window": name,
                     "config_hash": cand.config_hash(), "env": doc["env"],
                     "git_sha": doc["git_sha"], "branch": doc["branch"], "dirty": doc["dirty"],
                     "time": doc["created"],
                     "score": {"sharpe": r["sharpe"], "sharpe_ci": r.get("sharpe_ci"),
-                              "dsr": 0.0, "n_trials": None, "cagr": r["cagr"],
+                              "dsr": None, "n_trials": None, "cagr": r["cagr"],
                               "total_return": r["total_return"],
                               "max_drawdown": r["max_drawdown"],
                               "exposure": r.get("exposure", 0.0),
                               "turnover": r.get("turnover", 0.0), "trades": r["closed_trades"],
                               "win_rate": r.get("win_rate"),
                               "profit_factor": r.get("profit_factor"),
-                              "vs_buy_hold_cagr": 0.0}})
+                              "vs_buy_hold_cagr": r.get("vs_buy_hold_cagr", 0.0)}})
 
 
 @click.command()
@@ -199,6 +215,8 @@ def main(out_dir: Path | None, compare: Path | None, windows: str, jobs: int,
     path.write_text(json.dumps(doc, indent=2, default=str))
     if ledger:
         _to_ledger(doc)
+        lb = Ledger().path.parent / "leaderboard.md"
+        lb.write_text(render(Ledger().records()), encoding="utf-8")
 
     base = json.loads(compare.read_text()) if compare else None
     click.echo(table(doc, base))
