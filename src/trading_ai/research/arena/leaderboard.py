@@ -34,7 +34,7 @@ def pass_bar(name: str, board: dict[str, dict[str, dict[str, Any]]]) -> tuple[bo
             r = rows.get(ref)
             if ref != name and r and sc["sharpe"] <= r["score"]["sharpe"]:
                 why.append(f"{s}: Sharpe {sc['sharpe']:.2f} ≤ {ref} {r['score']['sharpe']:.2f}")
-        if sc["dsr"] < 0.95:
+        if (sc.get("dsr") or 0.0) < 0.95:
             why.append(f"{s}: DSR {sc['dsr']:.2f} < 0.95")
         champ = rows.get("champion")
         if champ and sc["max_drawdown"] < 1.5 * champ["score"]["max_drawdown"]:
@@ -65,12 +65,12 @@ def render(records: list[dict[str, Any]]) -> str:
             ci = f" [{lo:.2f}, {hi:.2f}]" if lo is not None and hi is not None else ""
             pf = s.get("profit_factor")
             lines.append(
-                f"| {r['candidate']} | {s['sharpe']:.2f}{ci} | {s['dsr']:.2f} | {s['cagr']:+.2%} "
+                f"| {r['candidate']} | {s['sharpe']:.2f}{ci} | {_f(s.get('dsr'))} | {s['cagr']:+.2%} "
                 f"| {s['max_drawdown']:.1%} | {s['exposure']:.1%} | {s['turnover']:.1f}× "
                 f"| {'n/a' if pf is None else f'{pf:.2f}'} | {s['trades']} "
                 f"| {s['vs_buy_hold_cagr']:+.2%} | {r.get('git_sha', '')[:7]}"
                 f"{'*' if r.get('dirty') else ''} | {r.get('config_hash', '')} "
-                f"| {s.get('n_trials', '')} |")
+                f"| {s.get('n_trials') or ''} |")
         lines.append("")
     names = sorted({c for rows in board.values() for c in rows} - set(REFERENCES))
     if names:
@@ -82,3 +82,7 @@ def render(records: list[dict[str, Any]]) -> str:
         lines.append("")
     lines.append("`*` = run on uncommitted code.")
     return "\n".join(lines) + "\n"
+
+
+def _f(x: float | None) -> str:
+    return "n/a" if x is None else f"{x:.2f}"

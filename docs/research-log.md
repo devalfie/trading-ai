@@ -291,3 +291,65 @@ was no candidate and **HOLDOUT, HOLDOUT2 and the 2023-26 vault were not opened**
 **Also found.** A strategy that emits `SignalDirection.CLOSE` through `DecisionEngine` opens a new
 short when it holds nothing, even with shorts off: `RiskManager.evaluate` treats anything that is not
 LONG as a sell order. No strategy emits CLOSE today. `xsmom` exits with a very low conviction SHORT.
+
+## R9-01 — Why most of the cash sits idle, and what investing more does (real prices), 2026-12-21
+
+Live engine through the sim core on main 7c95f22, just before new shorts were turned off by
+default, so "live settings" here still shorts. Next-open fills, 5+2 bps, fresh $100k per
+window. TUNE = 2001-03 → 2008-12, HOLDOUT = 2009-01 → 2013-02, LATER = 2013-03 → 2022-12.
+"4 stocks" = AAPL, MSFT, IBM, GOOG (real daily bars). "24 stocks" adds 20 large US names from
+the `skfolio` package, which has closes only: the daily range is estimated, volume is constant
+and orders fill one close later than live. Rebuilding the 4 stocks that way gave 0.93–0.97
+signal correlation and similar results (TUNE +4.6% against +6.5%, HOLDOUT +3.5% against +3.3%).
+Tool: `scripts/idle_cash_study.py`. It computes each stock's signals once and reuses them; its
+live-settings run matches `scripts/benchmark.py` closely (TUNE Sharpe 0.30 against 0.31).
+
+**What keeps cash idle (4 stocks, TUNE).** About 5% of the account was invested.
+- The 55% confidence floor: 39% of stock-days had a signal that it rejected. The composite's
+  usual confidence is 0.2–0.35, and MSFT cleared the floor on 3% of days.
+- No signal: 35% of stock-days. Already holding the stock: 22%. The cooldown: 2%.
+- The stock list: 4 names at 5% each can never invest more than about 20%.
+  `trading-ai run` defaults to two names, so about 10%.
+- The 20-position and 80% exposure limits never bound with 4 stocks.
+
+**Within today's limits.**
+
+| setup | TUNE return / Sharpe / max DD | HOLDOUT return / Sharpe / max DD | invested TUNE / HOLDOUT |
+|---|---|---|---|
+| 4 stocks, live settings | +6.5% / 0.30 / −5.8% | +3.3% / 0.64 / −1.9% | 5% / 4% |
+| 4 stocks, no new shorts (main's default now) | +8.0% / 0.63 / −3.1% | +4.1% / 0.82 / −1.9% | 4% / 4% |
+| 24 stocks, live settings | −8.9% / −0.29 / −12.9%, breaker | −4.2% / −0.30 / −10.1%, breaker | 6% / 1% |
+| **24 stocks, no new shorts (picked on TUNE)** | +21.0% / 0.67 / −4.9% | +8.9% / 0.55 / −6.5% | 21% / 24% |
+
+**Verdict: rejected.** HOLDOUT Sharpe is lower and the drawdown deeper than either 4-stock row. LATER
+(20 close-only names, no new shorts): +14.1%, Sharpe 0.32, max DD −8.0%. The candidate earned
+more because it held more stock: against an equal-weight basket of the same names its alpha was
++0.4%/yr on HOLDOUT (t = 0.2) and −1.0%/yr on LATER (t = −0.8), so no stock-picking edge shows.
+
+- A wider list is unsafe while shorting is on. With live settings it hit the 10% drawdown breaker
+  in all three windows, and the engine then stays paused until someone resumes it.
+- Portfolio vol targeting (12%, 6%, 4%) added nothing once shorts were off (Sharpe 0.68 against
+  0.67 at 6%).
+- Adding to open positions tripped the breaker on both lists.
+
+**Loosening a limit (evidence for the owner; nothing changed).** No new shorts in all rows.
+
+| change | TUNE, 24 stocks | HOLDOUT, 24 stocks | LATER, 20 stocks |
+|---|---|---|---|
+| none | +21.0% / −4.9% | +8.9% / −6.5% | +14.1% / −8.0% |
+| 10% per trade | +39.4% / −9.5% | +1.4% / −10.0%, breaker | −1.1% / −10.1%, breaker |
+| confidence floor 0.45 | +28.8% / −7.6% | +7.7% / −6.8% | +28.0% / −10.2%, breaker |
+| confidence floor 0.20 | −5.8% / −9.9%, breaker | +19.1% / −9.1% | not run |
+
+On 4 stocks with shorts on, 10% per trade turned +6.5% into −10.5% on TUNE and tripped the breaker.
+
+**Idle cash in T-bills (arithmetic on the replay, not an engine feature).** Idle cash less a 5%
+buffer earns the 3-month T-bill yield minus a 0.15% fund fee. 4 stocks, live settings: TUNE +6.5%
+→ +26.7%, max DD −5.8% → −3.0%; HOLDOUT unchanged at +3.3%, because yields were about 0.1%. On
+TUNE the engine alone made less than T-bills did. A fund position that size breaks the 5%
+per-trade cap and the $50k position cap, so it needs the owner's approval.
+
+**Caveats.** The stock names are survivors chosen with hindsight, which flatters every long-only
+row. The original four were a lucky draw: of 40 random 4-stock lists from the 24, only 12% matched
+main's TUNE Sharpe and the median was 0.00. Tried on TUNE: 20 settings on two stock lists, plus
+those 40 lists. HOLDOUT was repeated once, unchanged, after the loss-limit fix landed.
