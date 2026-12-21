@@ -73,11 +73,15 @@ def test_run_with_api_wires_every_router(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("TRADING_AI_DATA_PROVIDER", "synthetic")
     monkeypatch.setenv("TRADING_AI_DATABASE_URL", f"sqlite:///{tmp_path / 't.db'}")
     monkeypatch.setenv("TRADING_API_TOKEN", "r" * 40)
+    monkeypatch.setenv("TRADING_EXEC_MODE", "smart")
+    monkeypatch.setenv("TRADING_SHADOW_CHALLENGERS", "ma_cross_20_50")
     result = CliRunner().invoke(cli, ["run", "--symbols", "AAPL", "--paper-book", "api",
                                       "--timeframe", "1d", "--with-api"])
     assert "Phone API" in result.output and "Stopped cleanly" in result.output, result.output
+    assert "Execution: smart orders" in result.output, result.output
+    assert "Shadow   : challengers ma_cross_20_50" in result.output, result.output
     for path in ("/api/v1/pair", "/api/v1/trades/{trade_id}/explanation", "/api/v1/statements",
                  "/api/v1/exports/{kind}", "/api/v1/devices/me/push",
                  "/api/v1/controls/limits", "/api/v1/controls/limits/pending/{field}",
-                 "/api/v1/strategies", "/api/v1/accounts"):
+                 "/api/v1/strategies", "/api/v1/accounts", "/api/v1/execution/summary"):
         assert path in built["routes"], path

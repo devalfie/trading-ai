@@ -181,6 +181,7 @@ masked as `***` in every log line.
 
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
+| `TRADING_SHADOW_CHALLENGERS` |  |  | Comma list of strategies.yaml ids to run as shadow challengers on live bars. |
 | `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Research only: cache folder for benchmark price data. |
 | `TRADING_ARENA_DIR` |  |  | Research only: where the strategy arena keeps its trial ledger and leaderboard. |
 | `BINANCE_API_KEY` |  | yes | Binance key (unused by the engine). |
@@ -190,5 +191,3 @@ masked as `***` in every log line.
 | `IB_HOST` | `127.0.0.1` |  | Interactive Brokers gateway host. |
 | `IB_PORT` | `7497` |  | Interactive Brokers gateway port. |
 | `IB_CLIENT_ID` | `1` |  | Interactive Brokers client id. |
-| `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Where the benchmark keeps its downloaded price files. |
-| `TRADING_ARENA_DIR` |  |  | Folder for the strategy arena's trial ledger (empty = shared project folder, else research-arena). |
