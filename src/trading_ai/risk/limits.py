@@ -245,6 +245,7 @@ class BreakerState:
     tripped_at: datetime | None = None
     day: date | None = None
     day_start_equity: float | None = None
+    last_equity: float | None = None      # latest reading; the next day starts from it
     peak_equity: float | None = None
     daily_loss_pct: float = 0.0
     drawdown_pct: float = 0.0
@@ -254,6 +255,9 @@ class BreakerState:
 class CircuitBreaker:
     """
     Trips on daily loss or drawdown from peak. Latches until ``reset()``.
+
+    The day's loss is measured from the last equity seen the day before, so an
+    overnight gap counts (and daily bars, with one reading a day, work).
 
     ``reset()`` re-bases the day-start and peak equity at the current
     equity, so the operator consciously accepts losses so far and the
@@ -276,7 +280,8 @@ class CircuitBreaker:
             today = self._today()
             if s.day != today:
                 s.day = today
-                s.day_start_equity = equity
+                s.day_start_equity = s.last_equity or equity
+            s.last_equity = equity
             if s.peak_equity is None or equity > s.peak_equity:
                 s.peak_equity = equity
             start = s.day_start_equity or equity
@@ -303,6 +308,7 @@ class CircuitBreaker:
             s.tripped, s.reason, s.tripped_at = False, None, None
             if equity and equity > 0:
                 s.day_start_equity = equity
+                s.last_equity = equity
                 s.peak_equity = equity
                 s.daily_loss_pct = s.drawdown_pct = 0.0
 
@@ -312,6 +318,8 @@ class CircuitBreaker:
             s = self._s
             if s.day_start_equity is not None:
                 s.day_start_equity = max(s.day_start_equity + amount, 0.0)
+            if s.last_equity is not None:
+                s.last_equity = max(s.last_equity + amount, 0.0)
             if s.peak_equity is not None:
                 s.peak_equity = max(s.peak_equity + amount, 0.0)
 
