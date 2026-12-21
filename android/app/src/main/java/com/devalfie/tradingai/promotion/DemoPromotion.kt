@@ -7,9 +7,9 @@ import java.util.UUID
 /** Made-up strategies so the promotion screen can be tried before the server offers it. */
 class DemoPromotion(private val clock: () -> Instant = Instant::now) : PromotionApi {
     private var strategies = listOf(
-        StrategyDto("tsmom", "Trend following (TSMOM)", "paper", "live-small", capitalCap = null, gatesPassed = 6, gatesTotal = 6),
-        StrategyDto("meanrev", "Mean reversion", "shadow", "paper", gatesPassed = 3, gatesTotal = 5),
-        StrategyDto("composite", "ML composite", "live-small", "live-full", capitalCap = 0.05, gatesPassed = 4, gatesTotal = 6),
+        StrategyDto("tsmom", "Trend following (TSMOM)", stage = "paper", nextStage = "live-small", capitalCap = null, gatesPassed = 6, gatesTotal = 6),
+        StrategyDto("meanrev", "Mean reversion", stage = "shadow", nextStage = "paper", gatesPassed = 3, gatesTotal = 5),
+        StrategyDto("composite", "ML composite", stage = "live-small", nextStage = "live-full", capitalCap = 0.05, gatesPassed = 4, gatesTotal = 6),
     )
 
     private fun gatesFor(s: StrategyDto): List<GateDto> = when (s.id) {

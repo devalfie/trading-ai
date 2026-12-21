@@ -67,6 +67,7 @@ fun PromotionScreen(
                             Column {
                                 Text(g.label, fontWeight = FontWeight.SemiBold)
                                 Text(PromotionText.gateLine(g), style = MaterialTheme.typography.bodySmall)
+                                g.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             }
                         }
                     }
@@ -111,8 +112,9 @@ private fun StrategyHeader(s: StrategyDto) {
         Text(s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(STAGES.joinToString("  ›  ") { if (it == s.stage) "[${stageLabel(it)}]" else stageLabel(it) }, style = MaterialTheme.typography.bodySmall)
         Text(
-            "Now: ${stageLabel(s.stage)}" + (s.capitalCap?.let { " · up to ${(it * 100).toInt()}% of the account" } ?: ""),
+            "Now: ${s.stageLabel ?: stageLabel(s.stage)}" + (s.capitalCap?.let { " · up to ${(it * 100).toInt()}% of the account" } ?: ""),
         )
+        if (!s.configured) Text("Not in the running configuration.", style = MaterialTheme.typography.bodySmall)
         PromotionText.progress(s)?.let { Text("$it for ${stageLabel(s.nextStage)}", style = MaterialTheme.typography.bodySmall) }
         s.request?.takeIf { it.status == "pending" }?.let {
             Text("Waiting for your approval: ${stageLabel(it.fromStage)} → ${stageLabel(it.toStage)}", color = MaterialTheme.colorScheme.error)

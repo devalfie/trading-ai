@@ -4,11 +4,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /*
- * Strategy promotion (phase 3 stream G). The server side is being built; these types follow
- * the planned routes (GET /api/v1/strategies, GET /strategies/{id}/gates,
- * POST /strategies/{id}/promotion/request|approve|reject) and decode leniently, so extra or
- * missing optional fields don't break the app. Until the routes exist the screen runs on
- * demo data, and a 404 hides it.
+ * Strategy promotion, contract v1.4 (docs/mobile-api.md "Strategy promotion"):
+ * GET /api/v1/strategies, GET /strategies/{id}/gates, POST /strategies/{id}/promotion/
+ * request|approve|reject. Approve and reject echo to_stage as the confirmation; errors carry
+ * an X-Error-Code header (gates_not_met, confirm_mismatch, stale_request). Decoded
+ * leniently; a 404 (no database on the server) hides the screen.
  */
 
 /** Lifecycle order. Unknown stages from a newer server sort last and still display. */
@@ -34,7 +34,13 @@ data class StrategiesDto(val strategies: List<StrategyDto> = emptyList())
 data class StrategyDto(
     val id: String,
     val name: String = id,
+    val kind: String? = null,
     val stage: String,
+    /** The server's own wording for the stage, when given. */
+    @SerialName("stage_label") val stageLabel: String? = null,
+    @SerialName("entered_at") val enteredAt: String? = null,
+    /** False when the strategy is in the ledger but not in the running configuration. */
+    val configured: Boolean = true,
     @SerialName("next_stage") val nextStage: String? = null,
     /** Share of the account this stage may use (0.05 = 5%), when capped. */
     @SerialName("capital_cap") val capitalCap: Double? = null,
@@ -62,6 +68,7 @@ data class GateDto(
     val comparison: String = "gte",
     val unit: String = "number",       // "number" | "ratio" | "days" | "count"
     val passed: Boolean = false,
+    val note: String? = null,
 )
 
 @Serializable
@@ -69,9 +76,11 @@ data class PromotionRequestDto(
     @SerialName("request_id") val requestId: String,
     @SerialName("from_stage") val fromStage: String,
     @SerialName("to_stage") val toStage: String,
-    val status: String = "pending",    // "pending" | "approved" | "rejected"
+    val status: String = "pending",    // pending | approved | rejected | expired | superseded
     @SerialName("requested_at") val requestedAt: String? = null,
     @SerialName("requested_by") val requestedBy: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    val reason: String? = null,
 )
 
 @Serializable

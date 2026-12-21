@@ -258,7 +258,9 @@ class ApiClient(
         withContext(Dispatchers.IO) {
             http.newCall(request).execute().use { response ->
                 val text = response.body?.string()
-                if (!response.isSuccessful) throw errorFor(response.code, text, response.header("Retry-After"))
+                if (!response.isSuccessful) {
+                    throw errorFor(response.code, text, response.header("Retry-After"), response.header("X-Error-Code"))
+                }
                 json.decodeFromString(strategy, text ?: throw IOException("Empty response"))
             }
         }
@@ -278,11 +280,12 @@ class ApiClient(
          * Turns an error response into a message for people. Funding and control errors carry
          * {"detail": "...", "code": "..."}; FastAPI's own errors carry {"detail": "..."}.
          */
-        internal fun errorFor(status: Int, body: String?, retryAfter: String? = null): ApiException {
+        internal fun errorFor(status: Int, body: String?, retryAfter: String? = null, errorCode: String? = null): ApiException {
             val wait = retryAfter?.trim()?.toLongOrNull()?.coerceIn(1, 3600)
             val obj = body?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
             val detail = (obj?.get("detail") as? JsonPrimitive)?.takeIf { it.isString }?.content
-            val code = (obj?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content
+            // Funding puts the code in the body; v1.4 routes (promotion) send an X-Error-Code header.
+            val code = (obj?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: errorCode?.trim()?.takeIf { it.isNotEmpty() }
             val fallback = when (status) {
                 401 -> "The server refused the API token."
                 403 -> "This token isn't allowed to do that."
