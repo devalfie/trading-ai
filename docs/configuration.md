@@ -182,6 +182,7 @@ masked as `***` in every log line.
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
 | `TRADING_SHADOW_CHALLENGERS` |  |  | Comma list of strategies.yaml ids to run as shadow challengers on live bars. |
+| `TRADING_CORPUS_DIR` |  |  | Folder with the real-price test data (docs/price-corpus.md); research only. |
 | `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Research only: cache folder for benchmark price data. |
 | `TRADING_ARENA_DIR` |  |  | Research only: where the strategy arena keeps its trial ledger and leaderboard. |
 | `BINANCE_API_KEY` |  | yes | Binance key (unused by the engine). |

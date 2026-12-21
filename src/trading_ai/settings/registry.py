@@ -185,6 +185,8 @@ VARS: tuple[Var, ...] = (
     # other
     _V("TRADING_SHADOW_CHALLENGERS", "other", "",
        "Comma list of strategies.yaml ids to run as shadow challengers on live bars."),
+    _V("TRADING_CORPUS_DIR", "other", "",
+       "Folder with the real-price test data (docs/price-corpus.md); research only."),
     _V("TRADING_BENCH_CACHE", "other", "~/.cache/trading-ai/bench",
        "Research only: cache folder for benchmark price data."),
     _V("TRADING_ARENA_DIR", "other", "",
