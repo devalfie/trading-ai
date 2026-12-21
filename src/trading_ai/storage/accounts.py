@@ -116,14 +116,19 @@ class AccountsReader:
 
     # ── listing ─────────────────────────────────────────────
 
-    def book_names(self) -> list[str]:
-        """Every visible book that has a run or a balance snapshot, sorted."""
+    def book_names(self, also: Iterable[str] = ()) -> list[str]:
+        """
+        Every visible book that has a run or a balance snapshot, sorted.
+        Books named in ``also`` are listed even if hidden (the engine's own
+        ``run:`` book), as long as they have history.
+        """
+        extra = set(also)
         with self.store.engine.connect() as conn:
             names = set(conn.execute(select(s.runs.c.book).distinct()).scalars())
             names |= set(conn.execute(select(s.balance_snapshots.c.book).distinct()).scalars())
-        return sorted(b for b in names if self._visible(b))
+        return sorted(b for b in names if self.visible(b) or b in extra)
 
-    def _visible(self, book: str) -> bool:
+    def visible(self, book: str) -> bool:
         return self.include_runs or not book.startswith(RUN_PREFIX)
 
     def has_book(self, book: str) -> bool:
@@ -146,8 +151,8 @@ class AccountsReader:
             return book
         raise UnknownBookError(book)
 
-    def books(self) -> list[BookSummary]:
-        names = self.book_names()
+    def books(self, also: Iterable[str] = ()) -> list[BookSummary]:
+        names = self.book_names(also)
         if not names:
             return []
         with self.store.engine.connect() as conn:
@@ -274,14 +279,14 @@ class AccountsReader:
                         .order_by(desc(t.c.timestamp), desc(t.c.id)).limit(1)).first()
                     if seed is not None:
                         # Pin the seed to `since` so the curve starts at the range start.
-                        events.append((utc(since), seed.id, b, float(seed.equity),
+                        events.append((_aware(since), seed.id, b, float(seed.equity),
                                        float(seed.cash)))
                 stmt = (select(t.c.timestamp, t.c.id, t.c.equity, t.c.cash)
                         .where(t.c.book == b).order_by(t.c.timestamp, t.c.id).limit(limit))
                 if since is not None:
                     stmt = stmt.where(t.c.timestamp >= utc(since))
                 for row in conn.execute(stmt):
-                    events.append((utc(row.timestamp), row.id, b, float(row.equity),
+                    events.append((_aware(row.timestamp), row.id, b, float(row.equity),
                                    float(row.cash)))
         events.sort(key=lambda e: (e[0], e[1]))
         last: dict[str, tuple[float, float]] = {}
@@ -354,17 +359,23 @@ class AccountsReader:
                 row = conn.execute(select(t.c.timestamp, t.c.equity).where(t.c.book == b)
                                    .order_by(t.c.timestamp, t.c.id).limit(1)).first()
                 if row is not None:
-                    firsts.append((utc(row.timestamp), float(row.equity)))
+                    firsts.append((_aware(row.timestamp), float(row.equity)))
         out: list[Flow] = []
         if firsts:
             start = min(ts for ts, _ in firsts)
             for ts, eq in firsts:
-                if ts > start and (since is None or ts >= utc(since)):
+                if ts > start and (since is None or ts >= _aware(since)):
                     out.append(Flow(ts, eq))
         for b in members:
             out.extend(self.book_flows(b, since))
         out.sort(key=lambda f: f.timestamp)
         return out
+
+
+def _aware(ts: datetime) -> datetime:
+    out = utc(ts)
+    assert out is not None
+    return out
 
 
 def _f(row: dict[str, Any] | None, key: str) -> float | None:
