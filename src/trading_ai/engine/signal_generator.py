@@ -42,6 +42,7 @@ from trading_ai.core.models import (
     TimeFrame,
 )
 from trading_ai.engine.adaptive_weights import AdaptiveWeightTracker
+from trading_ai.indicators.cache import indicator_cache
 from trading_ai.indicators.momentum import momentum_score
 from trading_ai.indicators.trend import trend_score
 from trading_ai.indicators.volume import volume_score
@@ -152,6 +153,17 @@ class SignalGenerator:
         self._last_emit: tuple[SignalDirection, Any] | None = None
 
     def generate(
+        self,
+        df_primary: pd.DataFrame,
+        multi_tf_bars: dict[TimeFrame, pd.DataFrame] | None = None,
+        price: float | None = None,
+    ) -> Signal | None:
+        """Generate a composite Signal (see :meth:`_generate`); indicators shared
+        by several sources are computed once per call."""
+        with indicator_cache():
+            return self._generate(df_primary, multi_tf_bars, price)
+
+    def _generate(
         self,
         df_primary: pd.DataFrame,
         multi_tf_bars: dict[TimeFrame, pd.DataFrame] | None = None,

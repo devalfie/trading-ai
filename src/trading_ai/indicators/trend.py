@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from trading_ai.core.exceptions import InsufficientDataError
+from trading_ai.indicators.cache import memoize
 
 # ══════════════════════════════════════════════════════════════
 #  Helpers
@@ -51,6 +52,7 @@ def sma(df: pd.DataFrame, period: int = 20, col: str = "close") -> pd.Series:
     return df[col].rolling(period).mean().rename(f"sma_{period}")
 
 
+@memoize
 def ema(df: pd.DataFrame, period: int = 20, col: str = "close") -> pd.Series:
     """
     Exponential Moving Average.
@@ -141,6 +143,7 @@ def macd_cross(df: pd.DataFrame, fast: int = 12, slow: int = 26, signal: int = 9
 #  Average Directional Index (ADX / DMI)
 # ══════════════════════════════════════════════════════════════
 
+@memoize
 def adx(df: pd.DataFrame, period: int = 14) -> pd.DataFrame:
     """
     Average Directional Index + Directional Movement Indicators.
