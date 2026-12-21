@@ -48,7 +48,8 @@ def env_overrides(env: dict[str, str]) -> Iterator[None]:
 
 
 def engine_factory(symbols: list[str], strategies: list[dict[str, Any]]) -> Any:
-    """Mirror of trading_ai.main.run's engine wiring (paper account, shorts allowed)."""
+    """Mirror of trading_ai.main.run's engine wiring (paper account, shorts as the
+    engine defaults, which is also the CLI default)."""
     from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
     from trading_ai.engine.exits import ExitConfig, ExitManager
     from trading_ai.portfolio.overlay import PortfolioRiskOverlay
@@ -63,7 +64,7 @@ def engine_factory(symbols: list[str], strategies: list[dict[str, Any]]) -> Any:
         return DecisionEngine(
             broker=broker, signal_generators=gens,  # type: ignore[arg-type]
             risk_params=RiskParameters(),
-            config=EngineConfig(paper_mode=True, trading_enabled=True, allow_short=True,
+            config=EngineConfig(paper_mode=True, trading_enabled=True,
                                 primary_timeframe=TimeFrame.D1),
             initial_capital=CAPITAL, limits=TradingLimits.from_env(),
             exits=ExitManager(ExitConfig.from_env()),
