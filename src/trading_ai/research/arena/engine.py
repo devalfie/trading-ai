@@ -72,9 +72,10 @@ def engine_factory(symbols: list[str], strategies: list[dict[str, Any]]) -> Any:
     return factory
 
 
-def run_window(w: Window, candidate: Candidate) -> WindowRun:
-    """A fresh $100k account trading ``w`` with ``candidate``'s config."""
-    tape = window_tape(w)
+def run_window(w: Window, candidate: Candidate, **tape_kwargs: Any) -> WindowRun:
+    """A fresh $100k account trading ``w`` with ``candidate``'s config.
+    ``tape_kwargs`` go to ``window_tape`` (the vault's who/change)."""
+    tape = window_tape(w, **tape_kwargs)
     index = sorted(set().union(*(df.index for df in tape.values())))
     start = pd.Timestamp(w.start, tz="UTC")
     warm = max(WARMUP, sum(1 for t in index if t < start))
