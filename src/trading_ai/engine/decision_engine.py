@@ -199,8 +199,12 @@ class DecisionEngine:
         self._explainer = TradeExplainer()
         self._portfolio = _PortfolioTracker(initial_capital)
         self._limits    = limits or TradingLimits()
-        self._gate      = PreTradeGate(self._limits)
-        self._breaker   = CircuitBreaker(self._limits)
+        # Day-based limits follow the engine clock, so a replay counts orders
+        # and daily loss per simulated day instead of per wall-clock day.
+        today = lambda: self._now().date()  # noqa: E731
+        self._gate      = PreTradeGate(self._limits, today=today, **(
+            {} if clock is None else {"clock": lambda: self._now().timestamp()}))
+        self._breaker   = CircuitBreaker(self._limits, today=today)
         self._reconciler: Reconciler | None = None
         self._activity  = ActivityLog()
         self._exits     = exits or ExitManager(ExitConfig())
