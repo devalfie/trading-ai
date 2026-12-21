@@ -62,3 +62,12 @@ def test_bars_adjusts_and_parses_us_dates() -> None:
     assert str(df.index[0].date()) == "1999-01-04" and str(df.index.tz) == "UTC"
     assert df["close"].tolist() == pytest.approx([5.0, 20.0])
     assert df["volume"].iloc[0] == pytest.approx(200.0)
+
+
+def test_ledger_label_never_poses_as_main() -> None:
+    doc = {"git_sha": "a" * 40, "dirty": False, "env": {}, "branch": "claude/x"}
+    assert bench.ledger_label(doc, main_sha="a" * 40) == "main"
+    assert bench.ledger_label(doc, main_sha="b" * 40) == "claude/x@aaaaaaa"
+    dirty = {**doc, "dirty": True, "env": {"TRADING_EXIT_TRAILING_PCT": "0.1"}}
+    assert bench.ledger_label(dirty, main_sha="a" * 40) == (
+        "claude/x@aaaaaaa* TRADING_EXIT_TRAILING_PCT=0.1")
