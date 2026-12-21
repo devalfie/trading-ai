@@ -36,3 +36,4 @@ coverage.xml
 
 # Docker
 .dockerignore
+bench-results/
