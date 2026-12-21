@@ -12,9 +12,12 @@ A candidate is a built-in (``champion`` = config/strategies.yaml at this commit,
 run is appended to the shared trial ledger, whose size charges the deflated
 Sharpe, and the leaderboard is regenerated.
 
-Suites: ``tech4`` (suite 1) now; ``etf``, ``crisis`` and ``locked`` switch on
-when the real-data corpus lands. The merge scoreboard's holdouts are scored
-only by ``scripts/benchmark.py``; ``locked`` only by the conductor.
+Suites: ``tech4`` (suite 1), ``etf`` (suite 2), ``crisis`` (suite 3) for tuning;
+``locked`` (suite 4, 2024-2026) only by the conductor, once per candidate that
+passed HOLDOUT, with ``--vault-who`` and ``--vault-change`` (each opening is
+written to the holdout log before any price is read). The merge scoreboard's
+holdouts are scored only by ``scripts/benchmark.py``. Suites 2-4 need the price
+corpus (``trading_ai.research.data``, files in /mnt/project-files/research/data).
 """
 
 from __future__ import annotations
@@ -40,7 +43,8 @@ from trading_ai.research.arena.ledger import Ledger, arena_dir  # noqa: E402
 from trading_ai.research.arena.scoring import score  # noqa: E402
 from trading_ai.research.arena.suites import SUITES, Window  # noqa: E402
 
-RESTRICTED = {"bench": "use scripts/benchmark.py", "locked": "conductor only"}
+RESTRICTED = {"bench": "use scripts/benchmark.py",
+              "locked": "conductor only, once per candidate: pass --vault-who and --vault-change"}
 
 
 def git(*args: str) -> str:
@@ -51,11 +55,12 @@ def git(*args: str) -> str:
         return ""
 
 
-def _job(args: tuple[Candidate, str, Window, int, float | None]) -> dict[str, Any]:
-    cand, suite, w, n_trials, sd = args
+def _job(args: tuple[Candidate, str, Window, int, float | None, dict[str, str]]
+         ) -> dict[str, Any]:
+    cand, suite, w, n_trials, sd, vault = args
     logger.remove()
     logger.add(sys.stderr, level="ERROR")
-    run = run_window(w, cand)
+    run = run_window(w, cand, **vault)
     return {"candidate": cand.name, "suite": suite, "window": w.name,
             "config_hash": cand.config_hash(), "env": cand.env,
             "score": score(run, n_trials=n_trials, trial_sharpe_std=sd)}
@@ -90,21 +95,28 @@ def suites() -> None:
 @click.option("--jobs", default=3, show_default=True)
 @click.option("--ledger/--no-ledger", "use_ledger", default=True, show_default=True,
               help="--no-ledger: a dry run that is not counted (don't quote its numbers)")
+@click.option("--vault-who", default="", help="Locked suite only: who is opening it")
+@click.option("--vault-change", default="", help="Locked suite only: the candidate change")
 def run(cands: tuple[str, ...], suite_names: tuple[str, ...], jobs: int,
-        use_ledger: bool) -> None:
+        use_ledger: bool, vault_who: str, vault_change: str) -> None:
     """Score candidates on suites."""
     candidates = [load_candidate(c) for c in cands]
     ledger = Ledger()
     work = []
     for name in suite_names:
-        if name in RESTRICTED:
+        vault: dict[str, str] = {}
+        if name == "locked" and vault_who.strip() and vault_change.strip():
+            if not use_ledger:
+                raise click.ClickException("the locked suite is always counted")
+            vault = {"vault_who": vault_who, "vault_change": vault_change}
+        elif name in RESTRICTED:
             raise click.ClickException(f"suite {name}: {RESTRICTED[name]}")
         suite = SUITES.get(name)
         if suite is None or not suite.ready:
             raise click.ClickException(f"suite {name} is not available")
         n = ledger.trial_count(name) + len(candidates) * len(suite.windows)
         sd = ledger.sharpe_std(name)
-        work += [(c, name, w, n, sd) for c in candidates for w in suite.windows]
+        work += [(c, name, w, n, sd, vault) for c in candidates for w in suite.windows]
     load_prices()   # download + verify once before forking
     t0 = datetime.now(UTC)
     with ProcessPoolExecutor(max_workers=max(1, min(jobs, len(work)))) as pool:
