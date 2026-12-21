@@ -159,6 +159,7 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                             },
                             onKill = { dialog = "kill" },
                             onLimits = viewModel::openLimits,
+                            onStrategies = viewModel::openPromotion,
                         ),
                     )
                     Tab.Positions -> positionItems(snapshot)
@@ -276,6 +277,35 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                 },
                 onDismiss = { viewModel.editLimit(null) },
             )
+        }
+    }
+
+    state.promotion?.let { promo ->
+        var liveConfirm by remember { mutableStateOf<Pair<com.devalfie.tradingai.promotion.StrategyDto, com.devalfie.tradingai.promotion.PromotionRequestDto>?>(null) }
+        val approve = { s: com.devalfie.tradingai.promotion.StrategyDto, r: com.devalfie.tradingai.promotion.PromotionRequestDto ->
+            authenticate("Approve step up", "Confirm it's you to move ${s.name} to ${com.devalfie.tradingai.promotion.stageLabel(r.toStage)}", {
+                viewModel.approvePromotion(s.id, r)
+            }) { err -> viewModel.showNotice(err) }
+        }
+        Dialog(onDismissRequest = viewModel::closePromotion, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize()) {
+                Column {
+                    TextButton(onClick = viewModel::closePromotion) { Text("Close") }
+                    com.devalfie.tradingai.promotion.PromotionScreen(
+                        ui = promo,
+                        canApprove = state.hasControls,
+                        onOpen = viewModel::openStrategy,
+                        onBack = { viewModel.openStrategy(null) },
+                        onRequest = viewModel::requestPromotion,
+                        onApprove = { s, r -> if (com.devalfie.tradingai.promotion.isLive(r.toStage)) liveConfirm = s to r else approve(s, r) },
+                        onReject = { s, r -> viewModel.rejectPromotion(s.id, r) },
+                        onRetry = viewModel::refreshPromotion,
+                    )
+                }
+            }
+        }
+        liveConfirm?.let { (s, r) ->
+            com.devalfie.tradingai.promotion.LiveConfirmDialog(r, s.name, onConfirm = { liveConfirm = null; approve(s, r) }, onDismiss = { liveConfirm = null })
         }
     }
 

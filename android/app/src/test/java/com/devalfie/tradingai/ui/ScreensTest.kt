@@ -213,6 +213,24 @@ class ScreensTest {
         assertEquals(null, order().pending)
     }
 
+    @Test fun `strategies screen shows stages and approves a step up`() {
+        val vm = start()
+        scrollTo("Strategies")
+        rule.onNodeWithText("Strategies").performClick()
+        settle()
+        rule.onNodeWithText("Trend following (TSMOM)").assertExists()
+        vm.openStrategy("tsmom")
+        settle()
+        rule.onNodeWithText("Ask to step up to Live (small)").assertExists().performClick()
+        settle()
+        val pending = vm.state.value.promotion!!.strategies!!.first { it.id == "tsmom" }.request!!
+        rule.onNodeWithText("Approve step up to Live (small)").assertExists()
+        // Live steps go through the typed-LIVE dialog (a text field, see above), then biometrics.
+        vm.approvePromotion("tsmom", pending)
+        settle()
+        assertEquals("live-small", vm.state.value.promotion!!.strategies!!.first { it.id == "tsmom" }.stage)
+    }
+
     @Test fun `settings shows alerts and update options`() {
         start()
         rule.onNodeWithText("Settings").performClick()
