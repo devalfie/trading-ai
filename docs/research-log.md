@@ -231,3 +231,29 @@ only 1 short, so it adds almost no evidence.
   index bars (Sharpe 0.21 against 0.09), but with a deeper holdout drawdown. Best open lead.
 - A 5-day time stop looks excellent in tuning (Sharpe 0.86) and is noise: 4 and 6 days give
   0.48 and 0.41.
+
+## R9-01 — Pyramiding, entry threshold, source weights, regime weighting on real prices, 2026-12-21
+
+Real daily prices (AAPL, MSFT, IBM, GOOG; bokeh_sampledata) through the live engine
+(`python -m trading_ai.research.engine_study`), composite at the live settings, next-open fills,
+5+2 bps. TUNE 2001-03 → 2008-12 only; one logged HOLDOUT check for the final candidate.
+
+TUNE results (live composite: Sharpe 0.31, CAGR +0.81%, max DD −5.8%, 115 trades):
+
+| question | variants (TUNE Sharpe / max DD) | verdict |
+|---|---|---|
+| pyramiding | off 0.31 / −5.8%; on −0.55 / −10.1% | **keep off** (settles Track E 5) |
+| entry threshold | 0.10: 0.40, 0.15: 0.31, 0.20: 0.27, 0.25: 0.34, 0.35: 0.43 | no consistent pattern; keep 0.15 |
+| source weights | equal 0.44 / −3.6%; drop tsmom 0.43; drop trend 0.41; drop volume 0.40; drop stat_edge 0.33; drop price_action 0.32; drop momentum 0.26; trend+tsmom heavy 0.24; adaptive off 0.19 | equal best; momentum and the adaptive weighting carry weight |
+| regime weighting | trend-follow in trends 0.32; reversed control 0.42 | the hypothesis fails (the control beats it) → noise; option stays off |
+
+Equal weights also won in each half of TUNE (2001–04: −0.27 vs −0.49; 2005–08: 0.71 vs 0.68,
+with shallower drawdowns), so it became the final candidate. **HOLDOUT (benchmark.py, vs main
+@519b4fe): Sharpe 0.82 → 0.65, max DD −1.9% → −1.9%, HOLDOUT2 0.21 → −0.19. Rejected.** The
+TUNE gain didn't survive the unseen years, so the hand-set weights stay.
+
+Lessons: with 4 stocks the spread between variants (~0.1–0.15 Sharpe) is the size of the noise,
+and 16 trials on TUNE buys a winner by chance. Also, `engine_study` builds a composite-only
+engine, while `benchmark.py` builds what `trading-ai run` builds (main's TUNE Sharpe is 0.63
+after the no-new-shorts change). Future studies should use the benchmark's engine builder so
+TUNE numbers line up with the scoreboard.
