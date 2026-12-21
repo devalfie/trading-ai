@@ -185,6 +185,8 @@ VARS: tuple[Var, ...] = (
     # other
     _V("TRADING_CORPUS_DIR", "other", "",
        "Folder with the real-price test data (docs/price-corpus.md); research only."),
+    _V("TRADING_SHADOW_CHALLENGERS", "other", "",
+       "Comma list of strategies.yaml ids to run as shadow challengers on live bars."),
     _V("TRADING_BENCH_CACHE", "other", "~/.cache/trading-ai/bench",
        "Research only: cache folder for benchmark price data."),
     _V("TRADING_ARENA_DIR", "other", "",
@@ -196,11 +198,6 @@ VARS: tuple[Var, ...] = (
     _V("IB_HOST", "other", "127.0.0.1", "Interactive Brokers gateway host."),
     _V("IB_PORT", "other", "7497", "Interactive Brokers gateway port."),
     _V("IB_CLIENT_ID", "other", "1", "Interactive Brokers client id."),
-    _V("TRADING_BENCH_CACHE", "other", "~/.cache/trading-ai/bench",
-       "Where the benchmark keeps its downloaded price files."),
-    _V("TRADING_ARENA_DIR", "other", "",
-       "Folder for the strategy arena's trial ledger (empty = shared project folder, "
-       "else research-arena)."),
 )
 
 BY_NAME: dict[str, Var] = {v.name: v for v in VARS}

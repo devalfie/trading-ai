@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -619,6 +620,24 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             warn(f"Trade history disabled — database unavailable: {exc}")
             recorder = None
 
+    # Smart execution (TRADING_EXEC_MODE=smart; default off): marketable limits
+    # with a timeout, TWAP for large orders, TCA per fill. Wraps the broker, so
+    # the engine, recorder and reconciler all see one parent order per decision.
+    from trading_ai.execution import ExecutionConfig, SmartExecutionBroker, TcaStore
+    smart = None
+    tca_store = None
+    try:
+        exec_cfg = ExecutionConfig.from_env()
+        if exec_cfg.enabled:
+            if recorder is not None:
+                tca_store = TcaStore(engine=recorder.store.engine, book=recorder.book)
+            smart = SmartExecutionBroker(broker_instance, exec_cfg, tca=tca_store)
+            broker = smart
+            info("Execution: smart orders (marketable limits, TWAP, TCA)")
+    except Exception as exc:
+        warn(f"Smart execution disabled ({exc}); orders go straight to the broker.")
+        smart, tca_store, broker = None, None, broker_instance
+
     # Strategies come from config/strategies.yaml (TRADING_AI_STRATEGIES_FILE).
     # The shipped file runs the composite generator live at 0.15, exactly as
     # before; the MA-cross and RSI baselines run in shadow (logged only).
@@ -627,9 +646,11 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     strategies_path = os.environ.get("TRADING_AI_STRATEGIES_FILE") or DEFAULT_CONFIG_PATH
     generators: dict[str, Any]
     governance = None
+    shadow = None
     try:
         reg = default_registry()
         specs = list(reg.load(strategies_path))
+        shadow = _shadow_recorder(reg, specs, recorder)
         # Promotion gates: each strategy runs at the stage governance gives it
         # (research = off, shadow, paper, live-small, live-full). Nothing is ever
         # seeded into a live stage; a step up needs the gate plus a phone approval.
@@ -868,7 +889,8 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                          reports=(recorder.store.engine, recorder.book) if recorder else None,
                          controls=bounded, accounts=accounts_api,
                          governance=(governance, recorder.store.engine, recorder.book)
-                         if governance is not None and recorder is not None else None)
+                         if governance is not None and recorder is not None else None,
+                         tca=tca_store)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
@@ -910,6 +932,12 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                 f"avg={pos.avg_entry_price:.2f}  last={pos.last_price or 0:.2f}  "
                 f"unrealised={pos.unrealised_pnl:+.2f}")
 
+    if smart is not None:
+        _lease = lease
+        smart.halted = lambda: (engine.is_paused or engine.risk_halted
+                                or (_lease is not None and not _lease.held))
+        smart.start()
+
     def _on_cycle(report: CycleReport) -> None:
         if governance is not None:
             _apply_governance(governance, generators)
@@ -918,7 +946,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     service = TradingService(
         engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
         recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
-        on_cycle=_on_cycle,
+        on_cycle=_on_cycle, shadow=shadow,
     )
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
@@ -943,11 +971,40 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         warn("Stopping engine …")
         if not flatten_on_exit:
             info("Open positions are kept (use the kill switch to close everything).")
+        if smart is not None:
+            smart.stop()   # cancel working child orders; flattening still goes out at market
         service.close(flatten=flatten_on_exit)
         if bounded is not None:
             bounded.stop()
         broker.print_summary()
         success("Stopped cleanly.")
+
+
+def _shadow_recorder(reg: Any, specs: list[Any], recorder: Any) -> Any:
+    """Champion/challenger in shadow for TRADING_SHADOW_CHALLENGERS (strategies.yaml ids)."""
+    wanted = [x.strip() for x in os.environ.get("TRADING_SHADOW_CHALLENGERS", "").split(",")
+              if x.strip()]
+    if not wanted or recorder is None:
+        return None
+    from trading_ai.mlops.shadow import ShadowRecorder
+    from trading_ai.strategies.adapter import StrategySignalAdapter
+    by_id = {s.id: s for s in specs}
+    missing = [w for w in wanted if w not in by_id]
+    if missing:
+        warn(f"Shadow challengers not in strategies.yaml, ignored: {', '.join(missing)}")
+    def factory(spec: Any) -> Callable[[str], Any]:
+        return lambda sym: StrategySignalAdapter(reg.build(spec, sym), sym)
+
+    challengers = {sid: factory(by_id[sid]) for sid in wanted if sid in by_id}
+    if not challengers:
+        return None
+    try:
+        rec = ShadowRecorder(challengers, engine=recorder.store.engine)
+    except Exception as exc:
+        warn(f"Shadow challengers disabled: {exc}")
+        return None
+    info(f"Shadow   : challengers {', '.join(challengers)} (logged only, never traded)")
+    return rec
 
 
 def _governance_alert(title: str, message: str) -> None:

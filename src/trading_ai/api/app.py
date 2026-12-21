@@ -120,6 +120,7 @@ def create_app(
     controls: Any | None = None,
     accounts: Any | None = None,
     governance: tuple[Any, Any, str] | None = None,
+    tca: Any | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -175,6 +176,10 @@ def create_app(
     if controls is not None:  # BoundedLimits (needs a database)
         from trading_ai.controls.router import controls_router
         app.include_router(controls_router(controls, authz))
+
+    if tca is not None:  # TcaStore (smart execution on, with a database)
+        from trading_ai.execution.api import tca_router
+        app.include_router(tca_router(tca, dependencies=read))
 
     if governance is not None:  # (GovernanceService, sqlalchemy engine, book)
         from trading_ai.governance import attribute_book
