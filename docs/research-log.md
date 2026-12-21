@@ -206,3 +206,7 @@ thread's no-shorts result, before the composite was scored on `wide20`). The pic
 least 95% of paired block-bootstrap resamples, and (b) it also beats `always_long`, a control with
 trend's stops and sizing and no signal. (b) separates a trend edge from simply owning shares. The
 swarm's merge rule also applies: holdout Sharpe no lower and drawdown no deeper than main.
+
+**Pick, recorded before `holdout` and `later` were run:** `vote_long`, mean tune Sharpe 0.81
+(ohlcv4 0.75, wide20 0.87). Next: trend 0.77, `long_200d` 0.71, `half_half` 0.70, `vote` 0.67,
+`gated` 0.26. The live composite scores 0.31 on both.
