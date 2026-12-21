@@ -230,6 +230,53 @@ it. Tightening applies at once; loosening is scheduled after `loosen_delay_minut
 
 `GET /api/v1/risk` shows the effective (lowered) limits.
 
+## Multi-account view (v1.4)
+
+Additive: an old app that never sends `?book=` sees exactly what it saw before. A *book* is
+one account's history in the server's database (`alpaca:<account id>`, `paper:<name>`).
+Several engines (for example Alpaca paper and Alpaca live) writing to one database give
+several books. `404` when the server has no database.
+
+* `GET /api/v1/accounts` (read) → `{default_book, books: [{book, label, broker, mode:
+  paper|live|unknown, currency, equity, cash, buying_power, unrealised_pnl, open_positions,
+  updated_at, running, stale, is_default}], consolidated: [{currency, equity, cash,
+  unrealised_pnl, open_positions, books, stale_books, updated_at}], as_of}`.
+  `default_book` is this engine's own book. Throwaway `run:` books are hidden, except the
+  engine's own. `consolidated` has one entry per currency (never summed across
+  currencies); its `updated_at` is the oldest member's, so a total is never shown as
+  fresher than its stalest part. `stale` = no balance snapshot in the last 15 minutes.
+* `?book=<book>` on `GET /equity`, `/pnl/daily`, `/performance`, `/trades` and `/positions`:
+  report on that book instead of the engine's own. `?book=all` = every listed book
+  together (majority currency). Unknown book → `404`.
+  - For another book, `/positions` and the `exposure` in `/performance` come from that
+    book's last engine sync (stored), not the live broker; `stop_loss`/`take_profit` are
+    `null`.
+  - `?book=all` equity carries each book's last balance forward; a book that starts later
+    counts as a deposit in `/pnl/daily` and `/performance`, not as profit.
+
+## Strategy promotion (v1.4)
+
+Each strategy moves research → shadow → paper → live-small → live-full, one step at a
+time, through gates on its own record plus an approval from the phone. A strategy that
+breaks its stage's rules is demoted automatically (and an alert is pushed). `404` when the
+server has no database.
+
+* `GET /api/v1/strategies` (read) → `{strategies: [{id, name, kind, stage, stage_label,
+  entered_at, next_stage, capital_cap, gates_passed, gates_total, configured, request}]}`.
+* `GET /api/v1/strategies/attribution` (read) → P&L by strategy, symbol and direction.
+* `GET /api/v1/strategies/{id}/gates` (read) → each gate: `{name, label, value, required,
+  comparison: gte|lte, unit, passed, note}`.
+* `GET /api/v1/strategies/{id}/history` (read) → stage changes, newest first.
+* `POST /api/v1/strategies/{id}/promotion/request` (control) → a pending request
+  (`409` with `X-Error-Code: gates_not_met` when the gates don't pass).
+* `POST /api/v1/strategies/{id}/promotion/approve` (control) `{"request_id", "to_stage"}`:
+  the typed-back `to_stage` is the step-up confirmation (`409 confirm_mismatch` /
+  `stale_request`). The app asks for biometrics first, and a typed word for live stages.
+* `POST /api/v1/strategies/{id}/promotion/reject` (control) `{"request_id", "to_stage", "reason"}`.
+* `POST /api/v1/strategies/{id}/demote` (control) `{"to_stage"?, "reason"?}`.
+
+Errors are `{"detail": "<plain words>"}` with an `X-Error-Code` header.
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

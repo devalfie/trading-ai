@@ -31,6 +31,7 @@ masked as `***` in every log line.
 | `TRADING_AI_MODE` | `paper` |  | paper / live (deploy/run-engine.sh). |
 | `TRADING_AI_CONFIRM_LIVE` |  |  | Must be I_UNDERSTAND_REAL_MONEY for an unattended live start. |
 | `TRADING_AI_PAPER_BOOK` |  |  | Name of a saved paper account (--paper-book). |
+| `TRADING_AI_STANDBY` |  |  | 1 = hot standby: wait for this book's lease, then take over (--standby). |
 
 ## Trade history database
 
