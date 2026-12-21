@@ -3,13 +3,14 @@
 Is the trend strategy (tsmom 12-1) really better than the live composite?
 
     pip install bokeh_sampledata
-    pip download --no-deps skfolio arch -d /tmp/dl      # then unzip both wheels
+    pip download --no-deps skfolio arch -d /tmp/dl      # then unzip both wheels there
+    # and from conda-forge r-tidyquant 1.0.9: lib/R/library/tidyquant/data/Rdata.rdb (pip: rdata)
     python scripts/trend_study.py cache  --wheels /tmp/dl --out /tmp/study   # slow, once
     python scripts/trend_study.py run    --wheels /tmp/dl --out /tmp/study --windows tune
     python scripts/trend_study.py report --out /tmp/study --windows tune
 
 Every figure comes from the live engine (``SimRunner`` → ``DecisionEngine``) with
-the live risk limits. Two real price sets, both read from public Python packages:
+the live risk limits. Real price sets, all read from public packages:
 
 * ``ohlcv4``  AAPL, MSFT, IBM, GOOG, full daily bars 2000-2013 (bokeh_sampledata).
 * ``wide20``  20 large US stocks, adjusted closes 1990-2022 (skfolio). Highs, lows
@@ -17,6 +18,10 @@ the live risk limits. Two real price sets, both read from public Python packages
   It trades as five accounts of four stocks each, the size of the live setup, and
   the five equity curves are averaged. All 20 companies still existed in 2022, so
   every long strategy looks better here than it would have at the time.
+* ``index2``  S&P 500 and Nasdaq levels with real highs, lows and volume, 1999-2018 (arch).
+* ``fang4``   META, AMZN, NFLX, GOOG, full bars 2013-2016 (tidyquant), picked by its
+  authors because they had soared, so only comparisons on it mean anything.
+* ``approx4`` ohlcv4 rebuilt from closes, to see what that estimate costs each strategy.
 
 Windows: ``tune`` ends 2008, ``holdout`` is 2009 to Feb 2013, ``later`` is Mar 2013
 to 2022. Choices are made on ``tune``; ``later`` is read once, at the end.
@@ -91,6 +96,22 @@ def bars_from_closes(close: pd.Series, k: float) -> pd.DataFrame:
 RANGE_K = 0.35         # makes the 14-day ATR match real bars on ohlcv4 up to 2008
 
 
+def _tidyquant_fang(wheels: Path) -> dict[str, pd.DataFrame]:
+    """META, AMZN, NFLX, GOOG 2013-2016 with real volume, from the R package's data file."""
+    import zlib
+
+    import rdata
+    blob = next(wheels.glob("**/Rdata.rdb")).read_bytes()          # 4-byte length, then zlib
+    long = rdata.conversion.convert(rdata.parser.parse_data(zlib.decompress(blob[4:])))
+    out = {}
+    for sym, d in long.groupby("symbol", observed=True):
+        d = d.set_index(pd.DatetimeIndex(pd.to_datetime(d["date"], unit="D", utc=True)))
+        adj = d["adjusted"] / d["close"]
+        out[str(sym)] = pd.DataFrame({**{c: d[c] * adj for c in ("open", "high", "low", "close")},
+                                      "volume": d["volume"] / adj}).astype(float).sort_index()
+    return out
+
+
 def load_tapes(wheels: Path) -> dict[str, dict[str, pd.DataFrame]]:
     import bokeh_sampledata
     raw = Path(bokeh_sampledata.__file__).parent / "_data" / "stocks.csv.gz"
@@ -100,7 +121,14 @@ def load_tapes(wheels: Path) -> dict[str, dict[str, pd.DataFrame]]:
     px.index = pd.DatetimeIndex(px.index).tz_localize("UTC")
     wide = {s: bars_from_closes(px[s].dropna(), RANGE_K) for s in sorted(px.columns)}
     approx = {s: bars_from_closes(real[s]["close"], RANGE_K) for s in real}
-    return {"ohlcv4": real, "wide20": wide, "approx4": approx}
+    index2 = {}
+    for s in ("sp500", "nasdaq"):
+        d = pd.read_csv(next(wheels.glob(f"**/arch/data/{s}/{s}.csv.gz")))
+        d.index = pd.DatetimeIndex(pd.to_datetime(d["Date"], format="%m/%d/%Y", utc=True))
+        d.columns = d.columns.str.lower()
+        index2[s] = d[["open", "high", "low", "close", "volume"]].astype(float)
+    return {"ohlcv4": real, "wide20": wide, "approx4": approx, "index2": index2,
+            "fang4": _tidyquant_fang(wheels)}
 
 
 def risk_free(wheels: Path, index: pd.DatetimeIndex) -> pd.Series:
@@ -430,7 +458,7 @@ _workers = click.option("--workers", default=os.cpu_count() or 1, show_default=T
 @_wheels
 @_out
 @_workers
-@click.option("--tapes", default="ohlcv4,approx4,wide20", show_default=True)
+@click.option("--tapes", default="ohlcv4,approx4,index2,fang4,wide20", show_default=True)
 def cache(wheels: Path, out: Path, workers: int, tapes: str) -> None:
     """Score every bar once (about 25 minutes on 4 cores)."""
     data = load_tapes(wheels)
@@ -490,6 +518,8 @@ def report(wheels: Path, out: Path, windows: str) -> None:
         if x["window_name"] in windows.split(","):
             runs.setdefault((x["tape"], x["window_name"], x["cost_mult"], x["name"]), []).append(x)
     summary: dict[str, Any] = {}
+    for k in [k for k, v in runs.items() if len(v) < len(baskets(k[0], list(data[k[0]])))]:
+        click.echo(f"skipping {k}: only {len(runs.pop(k))} accounts finished")
     for tape, w, m in sorted({k[:3] for k in runs}):
         group = {k[3]: v for k, v in runs.items() if k[:3] == (tape, w, m)}
         order = [n for n in (*CONTENDERS, *SENSITIVITY) if n in group]
