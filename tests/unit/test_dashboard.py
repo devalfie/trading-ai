@@ -422,7 +422,9 @@ def test_logout_needs_csrf_and_clears_session(client) -> None:
 def test_no_external_assets(client) -> None:
     _login(client)
     page = client.get("/").get_data(as_text=True)
-    assert "cdn" not in page.lower() and "googleapis" not in page
+    # Match URLs, not bare substrings: Dash's random tokens can contain "cdn".
+    external = re.findall(r"(?:https?:)?//[^\"'\s<>]*(?:cdn|googleapis)", page, re.IGNORECASE)
+    assert not external, external
 
 
 # ── rendering ────────────────────────────────────────────────
