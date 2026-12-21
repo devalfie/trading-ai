@@ -67,8 +67,8 @@ def variants() -> list[Variant]:
     risk = RiskParameters()
     return [
         Variant("live settings"),
-        Variant("no new shorts", engine=EngineConfig(primary_timeframe=TimeFrame.D1,
-                                                     allow_short=False)),
+        Variant("new shorts allowed", engine=EngineConfig(primary_timeframe=TimeFrame.D1,
+                                                          allow_short=True)),
         Variant("add to positions", engine=EngineConfig(primary_timeframe=TimeFrame.D1,
                                                         add_to_positions=True)),
         *(Variant(f"[limit] confidence floor {f:.2f}", risk=replace(risk, min_confidence=f))

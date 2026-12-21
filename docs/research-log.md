@@ -190,9 +190,52 @@ days before, and recommends "review" when a challenger beats the champion by ≥
 (kind `shadow`, same schema) and to ntfy. Demotion stays with the promotion gates and the owner.
 It needs the conductor to wire `observe` into the live loop; until then it records nothing.
 
+## X1-01 — Exits and short selling on real prices, 2026-12-21
+
+**Setup.** Live composite (0.15) through `SimRunner`, AAPL/MSFT/IBM/GOOG daily, next-open fills,
+5+2 bps. 54 variants (19 exit rules, 14 short rules, 21 combinations with shorts off), all
+compared on 2001-03..2008-12 only. Two candidates were fixed before the holdout was opened.
+Reproduce: `python scripts/exit_study.py --csv prices.csv`.
+
+| tuning years, 2001-2008 | return | Sharpe | max DD | trades |
+|---|---|---|---|---|
+| before | +6.5% | 0.31 | −5.8% | 115 |
+| **no new shorts** | +8.1% | 0.63 | −3.1% | 96 |
+| no new shorts + 10% trailing stop, no profit target | +14.1% | 0.82 | −4.0% | 47 |
+
+| holdout, 2009-2013 | return | Sharpe | max DD | trades | verdict |
+|---|---|---|---|---|---|
+| before | +3.3% | 0.64 | −1.86% | 64 | |
+| **no new shorts** | +4.1% | 0.82 | −1.86% | 62 | passes, adopted |
+| no new shorts + 10% trailing stop, no profit target | +5.9% | 0.81 | −2.23% | 28 | fails (deeper DD) |
+
+**Decision.** `EngineConfig.allow_short` and `run --allow-short/--no-short` now default to off.
+A sell signal still closes an open long. Exits are unchanged.
+
+**How strong is this?** Moderate at best.
+- The holdout had only 2 shorts, so it barely tests the change. Bootstrap 95% interval for the
+  Sharpe gain is −0.02 to +0.52. Most of the case is the 19 shorts of 2001-2008, which lost
+  $4,349 in a window with two bear markets.
+- S&P 500 and Nasdaq index bars (2000-2018, `arch` package, never used for tuning) disagree:
+  there 35 shorts made $1,899 and dropping them cut the Sharpe from 0.09 to 0.02. Shorting may
+  work on indices and not on single stocks; revisit with a wider universe.
+
+**Re-check on main after the loss-limit fix (PR 82).** Same TUNE and HOLDOUT figures. HOLDOUT2
+(S&P 500, Nasdaq, MSFT, 2013-2017): Sharpe 0.16 → 0.21, max DD −1.1% both, but the window has
+only 1 short, so it adds almost no evidence.
+
+**Also learned.**
+- Requiring price below the 100/200-day average or negative 12-month momentum removes no
+  shorts at all: every short that clears the 55% confidence floor already meets them.
+- Profit targets cut winners short. Removing them helped in tuning, on the holdout and on the
+  index bars (Sharpe 0.21 against 0.09), but with a deeper holdout drawdown. Best open lead.
+- A 5-day time stop looks excellent in tuning (Sharpe 0.86) and is noise: 4 and 6 days give
+  0.48 and 0.41.
+
 ## R9-01 — Why most of the cash sits idle, and what investing more does (real prices), 2026-12-21
 
-Live engine through the sim core on main 7c95f22, next-open fills, 5+2 bps, fresh $100k per
+Live engine through the sim core on main 7c95f22, just before new shorts were turned off by
+default, so "live settings" here still shorts. Next-open fills, 5+2 bps, fresh $100k per
 window. TUNE = 2001-03 → 2008-12, HOLDOUT = 2009-01 → 2013-02, LATER = 2013-03 → 2022-12.
 "4 stocks" = AAPL, MSFT, IBM, GOOG (real daily bars). "24 stocks" adds 20 large US names from
 the `skfolio` package, which has closes only: the daily range is estimated, volume is constant
@@ -213,11 +256,12 @@ live-settings run matches `scripts/benchmark.py` closely (TUNE Sharpe 0.30 again
 
 | setup | TUNE return / Sharpe / max DD | HOLDOUT return / Sharpe / max DD | invested TUNE / HOLDOUT |
 |---|---|---|---|
-| 4 stocks, live settings (main) | +6.5% / 0.30 / −5.8% | +3.3% / 0.64 / −1.9% | 5% / 4% |
+| 4 stocks, live settings | +6.5% / 0.30 / −5.8% | +3.3% / 0.64 / −1.9% | 5% / 4% |
+| 4 stocks, no new shorts (main's default now) | +8.0% / 0.63 / −3.1% | +4.1% / 0.82 / −1.9% | 4% / 4% |
 | 24 stocks, live settings | −8.9% / −0.29 / −12.9%, breaker | −4.2% / −0.30 / −10.1%, breaker | 6% / 1% |
 | **24 stocks, no new shorts (picked on TUNE)** | +21.0% / 0.67 / −4.9% | +8.9% / 0.55 / −6.5% | 21% / 24% |
 
-**Verdict: rejected.** HOLDOUT Sharpe is lower than main's and the drawdown is deeper. LATER
+**Verdict: rejected.** HOLDOUT Sharpe is lower and the drawdown deeper than either 4-stock row. LATER
 (20 close-only names, no new shorts): +14.1%, Sharpe 0.32, max DD −8.0%. The candidate earned
 more because it held more stock: against an equal-weight basket of the same names its alpha was
 +0.4%/yr on HOLDOUT (t = 0.2) and −1.0%/yr on LATER (t = −0.8), so no stock-picking edge shows.

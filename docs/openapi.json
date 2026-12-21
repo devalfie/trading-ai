@@ -65,6 +65,54 @@
         "title": "AccountOut",
         "type": "object"
       },
+      "AccountsOut": {
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "books": {
+            "items": {
+              "$ref": "#/components/schemas/BookOut"
+            },
+            "title": "Books",
+            "type": "array"
+          },
+          "consolidated": {
+            "items": {
+              "$ref": "#/components/schemas/ConsolidatedOut"
+            },
+            "title": "Consolidated",
+            "type": "array"
+          },
+          "default_book": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Book"
+          }
+        },
+        "required": [
+          "default_book",
+          "books",
+          "consolidated",
+          "as_of"
+        ],
+        "title": "AccountsOut",
+        "type": "object"
+      },
       "ActivityOut": {
         "properties": {
           "at": {
@@ -122,6 +170,119 @@
           "withdrawals_allowed_from"
         ],
         "title": "BankAccountOut",
+        "type": "object"
+      },
+      "BookOut": {
+        "properties": {
+          "book": {
+            "title": "Book",
+            "type": "string"
+          },
+          "broker": {
+            "title": "Broker",
+            "type": "string"
+          },
+          "buying_power": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buying Power"
+          },
+          "cash": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "equity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equity"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "open_positions": {
+            "title": "Open Positions",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "unrealised_pnl": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealised Pnl"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "book",
+          "label",
+          "broker",
+          "mode",
+          "currency",
+          "equity",
+          "cash",
+          "buying_power",
+          "unrealised_pnl",
+          "open_positions",
+          "updated_at",
+          "running",
+          "stale",
+          "is_default"
+        ],
+        "title": "BookOut",
         "type": "object"
       },
       "BreakerOut": {
@@ -229,6 +390,67 @@
         "title": "ChangesOut",
         "type": "object"
       },
+      "ConsolidatedOut": {
+        "properties": {
+          "books": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Books",
+            "type": "array"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "equity": {
+            "title": "Equity",
+            "type": "number"
+          },
+          "open_positions": {
+            "title": "Open Positions",
+            "type": "integer"
+          },
+          "stale_books": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale Books",
+            "type": "array"
+          },
+          "unrealised_pnl": {
+            "title": "Unrealised Pnl",
+            "type": "number"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "currency",
+          "equity",
+          "cash",
+          "unrealised_pnl",
+          "open_positions",
+          "books",
+          "stale_books",
+          "updated_at"
+        ],
+        "title": "ConsolidatedOut",
+        "type": "object"
+      },
       "DailyPnlOut": {
         "properties": {
           "date": {
@@ -275,6 +497,70 @@
           "trades"
         ],
         "title": "DailyPnlOut",
+        "type": "object"
+      },
+      "DecisionIn": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "to_stage": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "To Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "to_stage"
+        ],
+        "title": "DecisionIn",
+        "type": "object"
+      },
+      "DemoteIn": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "to_stage": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Stage"
+          }
+        },
+        "title": "DemoteIn",
         "type": "object"
       },
       "DeviceOut": {
@@ -676,6 +962,127 @@
         "title": "FundingSummaryOut",
         "type": "object"
       },
+      "GateOut": {
+        "properties": {
+          "comparison": {
+            "enum": [
+              "gte",
+              "lte"
+            ],
+            "title": "Comparison",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "required": {
+            "title": "Required",
+            "type": "number"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "value",
+          "required",
+          "comparison",
+          "unit",
+          "passed"
+        ],
+        "title": "GateOut",
+        "type": "object"
+      },
+      "GatesOut": {
+        "properties": {
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/GateOut"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "next_stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "research",
+                  "shadow",
+                  "paper",
+                  "live-small",
+                  "live-full"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Stage"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "stage": {
+            "enum": [
+              "research",
+              "shadow",
+              "paper",
+              "live-small",
+              "live-full"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "stage",
+          "gates",
+          "ready"
+        ],
+        "title": "GatesOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -687,6 +1094,27 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HistoryOut": {
+        "properties": {
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "transitions": {
+            "items": {
+              "$ref": "#/components/schemas/TransitionOut"
+            },
+            "title": "Transitions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "transitions"
+        ],
+        "title": "HistoryOut",
         "type": "object"
       },
       "KillIn": {
@@ -1173,6 +1601,111 @@
         "title": "RejectionOut",
         "type": "object"
       },
+      "RequestOut": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "from_stage": {
+            "enum": [
+              "research",
+              "shadow",
+              "paper",
+              "live-small",
+              "live-full"
+            ],
+            "title": "From Stage",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "expired",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "to_stage": {
+            "enum": [
+              "research",
+              "shadow",
+              "paper",
+              "live-small",
+              "live-full"
+            ],
+            "title": "To Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "strategy_id",
+          "from_stage",
+          "to_stage",
+          "status",
+          "requested_at",
+          "requested_by",
+          "expires_at"
+        ],
+        "title": "RequestOut",
+        "type": "object"
+      },
       "StatementMonthOut": {
         "properties": {
           "first_day": {
@@ -1247,6 +1780,128 @@
           "as_of"
         ],
         "title": "StatusOut",
+        "type": "object"
+      },
+      "StrategiesOut": {
+        "properties": {
+          "strategies": {
+            "items": {
+              "$ref": "#/components/schemas/StrategyOut"
+            },
+            "title": "Strategies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strategies"
+        ],
+        "title": "StrategiesOut",
+        "type": "object"
+      },
+      "StrategyOut": {
+        "properties": {
+          "capital_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital Cap"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "title": "Entered At",
+            "type": "string"
+          },
+          "gates_passed": {
+            "title": "Gates Passed",
+            "type": "integer"
+          },
+          "gates_total": {
+            "title": "Gates Total",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_stage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "research",
+                  "shadow",
+                  "paper",
+                  "live-small",
+                  "live-full"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Stage"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "enum": [
+              "research",
+              "shadow",
+              "paper",
+              "live-small",
+              "live-full"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "stage_label": {
+            "title": "Stage Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "stage",
+          "stage_label",
+          "entered_at",
+          "gates_passed",
+          "gates_total",
+          "configured"
+        ],
+        "title": "StrategyOut",
         "type": "object"
       },
       "TradeOut": {
@@ -1461,6 +2116,69 @@
         "title": "TransferRequestIn",
         "type": "object"
       },
+      "TransitionOut": {
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "from_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Stage"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "to_stage": {
+            "title": "To Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_stage",
+          "to_stage",
+          "kind",
+          "at",
+          "actor"
+        ],
+        "title": "TransitionOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1629,6 +2347,24 @@
           }
         },
         "summary": "Account"
+      }
+    },
+    "/api/v1/accounts": {
+      "get": {
+        "operationId": "accounts_api_v1_accounts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Accounts"
       }
     },
     "/api/v1/activity": {
@@ -2027,6 +2763,22 @@
               "minimum": 10,
               "title": "Points",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Book"
             }
           }
         ],
@@ -2455,6 +3207,22 @@
               "title": "Range",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Book"
+            }
           }
         ],
         "responses": {
@@ -2497,6 +3265,22 @@
               "title": "Days",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Book"
+            }
           }
         ],
         "responses": {
@@ -2531,6 +3315,24 @@
     "/api/v1/positions": {
       "get": {
         "operationId": "positions_api_v1_positions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Book"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2545,6 +3347,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Positions"
@@ -2665,6 +3477,308 @@
         "summary": "Get Status"
       }
     },
+    "/api/v1/strategies": {
+      "get": {
+        "operationId": "list_strategies_api_v1_strategies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategiesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Strategies"
+      }
+    },
+    "/api/v1/strategies/attribution": {
+      "get": {
+        "operationId": "get_attribution_api_v1_strategies_attribution_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Attribution Api V1 Strategies Attribution Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Attribution"
+      }
+    },
+    "/api/v1/strategies/{strategy_id}/demote": {
+      "post": {
+        "operationId": "demote_api_v1_strategies__strategy_id__demote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Demote"
+      }
+    },
+    "/api/v1/strategies/{strategy_id}/gates": {
+      "get": {
+        "operationId": "get_gates_api_v1_strategies__strategy_id__gates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Gates"
+      }
+    },
+    "/api/v1/strategies/{strategy_id}/history": {
+      "get": {
+        "operationId": "get_history_api_v1_strategies__strategy_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get History"
+      }
+    },
+    "/api/v1/strategies/{strategy_id}/promotion/approve": {
+      "post": {
+        "operationId": "approve_api_v1_strategies__strategy_id__promotion_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve"
+      }
+    },
+    "/api/v1/strategies/{strategy_id}/promotion/reject": {
+      "post": {
+        "operationId": "reject_api_v1_strategies__strategy_id__promotion_reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrategyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject"
+      }
+    },
+    "/api/v1/strategies/{strategy_id}/promotion/request": {
+      "post": {
+        "operationId": "request_promotion_api_v1_strategies__strategy_id__promotion_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strategy_id",
+            "required": true,
+            "schema": {
+              "title": "Strategy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Promotion"
+      }
+    },
     "/api/v1/trades": {
       "get": {
         "operationId": "trades_api_v1_trades_get",
@@ -2695,6 +3809,22 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "book",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Book"
             }
           }
         ],

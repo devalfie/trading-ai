@@ -144,3 +144,11 @@ def test_bad_arguments(db) -> None:
         Standby(EngineLease(db, "b"), poll_seconds=0)
     with pytest.raises(ValueError):
         Standby(EngineLease(db, "b"), jitter=2)
+
+
+def test_run_standby_refuses_a_throwaway_paper_book() -> None:
+    from click.testing import CliRunner
+
+    from trading_ai.main import cli
+    res = CliRunner().invoke(cli, ["run", "--broker", "paper", "--standby", "--no-db"])
+    assert "--standby needs a database" in res.output

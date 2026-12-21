@@ -71,7 +71,9 @@ class EngineConfig:
     # Trading mode
     paper_mode:         bool           = True         # never submit live orders in paper mode
     trading_enabled:    bool           = True         # execute approved orders when True
-    allow_short:        bool           = True
+    # Off since research log X1-01: shorts lost money in the tuning years and
+    # added drawdown. A short signal still closes an open long.
+    allow_short:        bool           = False
     close_on_reversal:  bool           = True         # close long on short signal
     # Add to an open position on another same-direction signal (pyramiding).
     # Off: one entry per position; the next entry needs a flat or reversed book.
@@ -144,6 +146,24 @@ class _PortfolioTracker:
             if week != self._week:
                 self._week, self._weekly_pnl_start = week, baseline
             self._last_equity = equity
+
+    def baselines(self) -> dict[str, Any] | None:
+        """What a restart needs to keep counting today's and this week's loss."""
+        with self._roll_lock:
+            if self._day is None:
+                return None
+            return {"day": self._day.isoformat(), "daily_start": self._daily_pnl_start,
+                    "weekly_start": self._weekly_pnl_start, "last_equity": self._last_equity}
+
+    def restore(self, saved: dict[str, Any]) -> None:
+        """Continue from saved baselines; the next snapshot rolls them if they are old."""
+        day = date.fromisoformat(saved["day"])
+        daily, weekly, last = (float(saved[k])
+                               for k in ("daily_start", "weekly_start", "last_equity"))
+        with self._roll_lock:
+            self._day, self._week = day, day.isocalendar()[:2]
+            self._daily_pnl_start, self._weekly_pnl_start = daily, weekly
+            self._last_equity = last
 
     def snapshot(self, broker: AbstractBroker) -> PortfolioSnapshot:
         """Pull current account state from broker and build a snapshot."""
@@ -236,6 +256,7 @@ class DecisionEngine:
         self._activity  = ActivityLog()
         self._exits     = exits or ExitManager(ExitConfig())
         self._state_store: Any = None
+        self._saved_baselines: dict[str, Any] | None = None
         self._heartbeat_at: float | None = None
         self._heartbeat_max_age: float | None = None
         self._activity.attach(self._bus)
@@ -474,6 +495,7 @@ class DecisionEngine:
     def check_risk(self) -> str | None:
         """Run the account circuit breaker. Call once per cycle, even with no signals."""
         snap = self._portfolio.snapshot(self._broker)
+        self._save_baselines()
         return self._breaker_reason if self._check_breaker(snap) else None
 
     def check_exits(self) -> list[str]:
@@ -591,6 +613,7 @@ class DecisionEngine:
         """
         self._breaker.record_flow(amount)
         self._portfolio.record_flow(amount)
+        self._save_baselines()
         kind = "deposit" if amount > 0 else "withdrawal"
         self._activity.record("funding", f"{kind.capitalize()} of {abs(amount):,.2f} settled"
                               + (f" ({note})" if note else ""), amount=amount)
@@ -601,9 +624,16 @@ class DecisionEngine:
         """
         Persist pause/kill across restarts. If the last run ended paused or
         killed, start paused (and halted) again: trading only resumes when
-        someone explicitly resumes it.
+        someone explicitly resumes it. The daily / weekly loss count also
+        continues where the last run left it.
         """
         self._state_store = store
+        try:
+            baselines = store.load_baselines()
+            if baselines:
+                self._portfolio.restore(baselines)
+        except Exception as exc:
+            logger.error(f"Could not load the saved daily/weekly loss count: {exc}")
         try:
             saved = store.load()
         except Exception as exc:
@@ -630,6 +660,17 @@ class DecisionEngine:
             self._state_store.save(self._paused, self._risk.is_halted, reason)
         except Exception as exc:
             logger.error(f"Could not save engine state: {exc}")
+
+    def _save_baselines(self) -> None:
+        """Save the loss-limit baselines if they changed. Never raises."""
+        current = self._portfolio.baselines()
+        if self._state_store is None or current is None or current == self._saved_baselines:
+            return
+        try:
+            self._state_store.save_baselines(current)
+            self._saved_baselines = current
+        except Exception as exc:
+            logger.error(f"Could not save the daily/weekly loss count: {exc}")
 
     def heartbeat(self, max_age_seconds: float | None = None) -> None:
         """Called by the run loop every cycle; /healthz fails if it goes stale."""
