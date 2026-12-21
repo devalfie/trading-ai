@@ -106,6 +106,15 @@ def test_intraday_loss_over_2pct_blocks_new_entries(system: Checked, feed: Price
     system.check()
 
 
+def test_restart_does_not_forget_todays_loss(system: Checked, feed: PriceFeed) -> None:
+    s = system.stack
+    _open(s, feed, SYMBOLS[:3])
+    _fall(s, feed, SYMBOLS[:3], 0.17)
+    s = system.restart()
+    assert not _try_entry(s, feed, "GOOG"), "a restart cleared the daily loss limit"
+    system.check()
+
+
 def test_daily_loss_limit_resets_the_next_day(system: Checked, feed: PriceFeed,
                                               clock: Clock) -> None:
     s = system.stack

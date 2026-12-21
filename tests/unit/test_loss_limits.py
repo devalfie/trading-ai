@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 import pandas as pd
 import pytest
+from sqlalchemy import create_engine
 
 from trading_ai.core.models import (
     MarketRegime,
@@ -19,6 +20,7 @@ from trading_ai.core.models import (
 from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
 from trading_ai.risk.limits import TradingLimits
 from trading_ai.sim import SimBroker, SimClock
+from trading_ai.storage.engine_state import EngineStateStore
 
 MON = datetime(2024, 1, 8, 15, tzinfo=UTC)
 BARS = pd.DataFrame({"close": [100.0]})
@@ -38,21 +40,27 @@ class Rig:
     """Holds 500 HELD at $100 ($50k of $100k); NEW is the symbol trying to enter."""
 
     def __init__(self, start: datetime = MON) -> None:
+        self.db = create_engine("sqlite://")
         self.clock = SimClock(start)
         self.broker = SimBroker(100_000, clock=self.clock.now)
         self.broker.connect()
         self.broker.set_price("HELD", 100.0)
         self.broker.set_price("NEW", 100.0)
+        self.start_engine()
+        self.engine.check_risk()
+        self.broker.submit_order(Order(symbol="HELD", side=OrderSide.BUY, quantity=500))
+        self.base = self.broker.get_account().equity
+        self.engine.check_risk()
+
+    def start_engine(self) -> None:
+        """A fresh engine on the same broker and database: what a restart does."""
         # The breaker (3% / 10%) is moved out of the way: these tests are about
         # RiskManager's own limits.
         self.engine = DecisionEngine(
             self.broker, {"NEW": _Gen("NEW")}, risk_params=RiskParameters(),  # type: ignore[dict-item]
             config=EngineConfig(primary_timeframe=TimeFrame.D1), clock=self.clock.now,
             limits=TradingLimits(daily_loss_limit_pct=0.5, max_drawdown_pct=0.5))
-        self.engine.check_risk()
-        self.broker.submit_order(Order(symbol="HELD", side=OrderSide.BUY, quantity=500))
-        self.base = self.broker.get_account().equity
-        self.engine.check_risk()
+        self.engine.attach_state_store(EngineStateStore(self.db, "paper:t"))
 
     def equity_change(self, pct: float) -> None:
         """Move HELD so equity is ``pct`` away from where the rig started."""
@@ -148,3 +156,69 @@ def test_status_shows_the_loss_without_waiting_for_a_signal() -> None:
     rig.equity_change(-0.01)
     st = rig.engine.status()
     assert st["risk_status"]["daily_pnl"] == st["daily_pnl"] == pytest.approx(-0.01 * rig.base)
+
+
+# ── restarts ────────────────────────────────────────────────
+
+def test_restart_keeps_the_days_loss() -> None:
+    rig = Rig()
+    rig.at(2024, 1, 8, 20, pct=-0.025)
+    rig.start_engine()
+    assert "Daily loss" in (rig.skipped() or "")
+    rig.at(2024, 1, 9, 15)
+    assert rig.skipped() is None                     # and it still lifts the next day
+
+
+def test_restart_keeps_the_weeks_loss() -> None:
+    rig = Rig()
+    for day, pct in ((8, -0.018), (9, -0.036), (10, -0.054)):
+        rig.at(2024, 1, day, 20, pct=pct)
+    rig.clock.set(datetime(2024, 1, 11, 15, tzinfo=UTC))
+    rig.start_engine()
+    assert "Weekly loss" in (rig.skipped() or "")
+    rig.clock.set(datetime(2024, 1, 15, 15, tzinfo=UTC))
+    rig.start_engine()
+    assert rig.skipped() is None
+
+
+def test_loss_while_the_app_was_down_overnight_counts() -> None:
+    rig = Rig()
+    rig.clock.set(datetime(2024, 1, 9, 15, tzinfo=UTC))
+    rig.equity_change(-0.025)
+    rig.start_engine()
+    assert "Daily loss" in (rig.skipped() or "")
+
+
+def test_withdrawal_then_restart_is_not_a_loss() -> None:
+    rig = Rig()
+    rig.broker.adjust_cash(-20_000)
+    rig.engine.record_cash_flow(-20_000)             # restart before the next cycle
+    rig.start_engine()
+    assert rig.engine.portfolio_snapshot().daily_pnl == pytest.approx(0.0, abs=100)
+
+
+def test_each_book_has_its_own_loss_count() -> None:
+    rig = Rig()
+    rig.at(2024, 1, 8, 20, pct=-0.025)
+    assert EngineStateStore(rig.db, "paper:other").load_baselines() is None
+
+
+def test_database_errors_never_stop_the_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_: object) -> None:
+        raise OSError("disk full")
+    rig = Rig()
+    monkeypatch.setattr(EngineStateStore, "save_baselines", broken)
+    monkeypatch.setattr(EngineStateStore, "load_baselines", broken)
+    rig.at(2024, 1, 8, 20, pct=-0.025)
+    assert "Daily loss" in (rig.skipped() or "")
+    rig.start_engine()
+    assert rig.skipped() is None                     # starts, counting from now
+
+
+def test_unchanged_baselines_are_not_rewritten(monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = Rig()
+    writes: list[object] = []
+    monkeypatch.setattr(EngineStateStore, "save_baselines", lambda _s, v: writes.append(v))
+    for _ in range(3):
+        rig.engine.check_risk()
+    assert writes == []
