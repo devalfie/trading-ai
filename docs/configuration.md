@@ -101,6 +101,21 @@ masked as `***` in every log line.
 | `TRADING_EXIT_TRAILING_PCT` |  |  | Trailing stop, 0-1. Empty = off. |
 | `TRADING_EXIT_DEFAULT_STOP_PCT` |  |  | Stop for positions without one, 0-1. |
 
+## Order execution quality
+
+| Variable | Default | Secret | Meaning |
+|---|---|---|---|
+| `TRADING_EXEC_MODE` | `off` |  | off / smart. smart = work engine market orders as marketable limits (TWAP if large). |
+| `TRADING_EXEC_LIMIT_OFFSET_BPS` | `2` |  | Limit goes this far past the bid/ask. |
+| `TRADING_EXEC_MAX_SLIPPAGE_BPS` | `50` |  | Limit never further than this from the arrival mid. |
+| `TRADING_EXEC_LIMIT_TIMEOUT_S` | `20` |  | Cancel an unfilled limit after this many seconds. |
+| `TRADING_EXEC_FALLBACK` | `market` |  | market / cancel: what happens to the unfilled rest after the timeout. |
+| `TRADING_EXEC_TWAP_MIN_NOTIONAL` | `25000` |  | Orders at least this big (USD) are split into TWAP slices. |
+| `TRADING_EXEC_TWAP_SLICES` | `5` |  | Number of TWAP slices. |
+| `TRADING_EXEC_TWAP_INTERVAL_S` | `60` |  | Seconds between TWAP slices. |
+| `TRADING_EXEC_HALF_SPREAD_BPS` | `1` |  | Half spread assumed when there is no bid/ask (paper broker, crypto). |
+| `TRADING_EXEC_TICK_S` | `1` |  | How often working orders are checked. |
+
 ## Portfolio-level risk
 
 | Variable | Default | Secret | Meaning |
