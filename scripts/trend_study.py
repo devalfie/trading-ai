@@ -488,9 +488,11 @@ def run(wheels: Path, out: Path, workers: int, windows: str, tapes: str, names: 
         for i, syms in enumerate(baskets(t, list(data[t]))):
             for (n, c), m in itertools.product(pool.items(), map(float, costs.split(","))):
                 f = out / "runs" / f"{t}-{w}-{n}-{m:g}-{i}.pkl"
-                if f.exists() or data[t][syms[0]].index[0] > pd.Timestamp(WINDOWS[w][1], tz="UTC") \
-                        or data[t][syms[0]].index[-1] < pd.Timestamp(WINDOWS[w][0], tz="UTC") \
-                        + pd.Timedelta(days=30):
+                first, last = data[t][syms[0]].index[[0, -1]]
+                w0, w1 = (pd.Timestamp(x, tz="UTC") for x in WINDOWS[w])
+                # A year of warm-up plus a few months to trade, or there is nothing to score.
+                if f.exists() or min(last, w1) - max(first + pd.Timedelta(days=380), w0) \
+                        < pd.Timedelta(days=90):
                     continue
                 jobs.append({"wheels": wheels, "out": out, "tape": t, "window_name": w,
                              "window": WINDOWS[w], "symbols": syms, "basket": i, "name": n,
