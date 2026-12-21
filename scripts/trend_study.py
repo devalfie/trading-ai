@@ -64,7 +64,6 @@ from trading_ai.analysis.market_regime import RegimeResult, RuleBasedRegimeDetec
 from trading_ai.brokers.paper import CommissionModel  # noqa: E402
 from trading_ai.core.models import SignalDirection, TimeFrame  # noqa: E402
 from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig  # noqa: E402
-from trading_ai.risk.risk_manager import RiskManager  # noqa: E402
 from trading_ai.sim import FixedSlippage, SimRunner  # noqa: E402
 from trading_ai.strategies.adapter import StrategySignalAdapter  # noqa: E402
 from trading_ai.strategies.base import StrategyMode  # noqa: E402
@@ -98,9 +97,11 @@ RANGE_K = 0.35         # makes the 14-day ATR match real bars on ohlcv4 up to 20
 
 def _tidyquant_fang(wheels: Path) -> dict[str, pd.DataFrame]:
     """META, AMZN, NFLX, GOOG 2013-2016 with real volume, from the R package's data file."""
+    import warnings
     import zlib
 
     import rdata
+    warnings.filterwarnings("ignore", module="rdata")
     blob = next(wheels.glob("**/Rdata.rdb")).read_bytes()          # 4-byte length, then zlib
     long = rdata.conversion.convert(rdata.parser.parse_data(zlib.decompress(blob[4:])))
     out = {}
@@ -194,9 +195,6 @@ def install_cache() -> None:
         return RegimeResult(regime=MEMO[key], confidence=0.0, indicators={})
 
     RuleBasedRegimeDetector.detect = detect  # type: ignore[method-assign]
-    # RiskManager resets its daily loss on the wall clock (fix in progress elsewhere). In a
-    # replay that would copy the whole run's P&L in at real midnight, so hold it at zero.
-    RiskManager._refresh_daily_weekly = lambda _s, _p: None  # type: ignore[method-assign]
 
 
 def cache_file(out: Path, tape: str, sym: str) -> Path:
@@ -244,6 +242,7 @@ CONTENDERS: dict[str, Contender] = {
     "vote": Contender("vote"),                                 # both tradable in StrategyRouter
     "gated": Contender("gated"),                               # composite, only with the trend
     "long_200d": Contender("long_200d"),                       # long above the 200-day average
+    "vote_long": Contender("vote", allow_short=False),         # vote, never opening a short
     # Controls: not candidates.
     "composite_long": Contender("composite", allow_short=False),
     "always_long": Contender("always_long"),                   # same exits, no signal at all

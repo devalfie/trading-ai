@@ -200,7 +200,8 @@ trend over 2001-2013 were already known from PR 78, and `ohlcv4` tune had been r
 `tune` to 2008, `holdout` 2009 to Feb 2013, `later` Mar 2013 to 2022, read once. Candidates: trend
 alone, `vote` (both strategies tradable in `StrategyRouter`), `gated` (composite only in the
 trend's direction), `half_half` (two half-size accounts), `long_200d` (long above the 200-day
-average, trend's exits). The pick is the one with the best Sharpe averaged over both price sets on
+average, trend's exits), `vote_long` (`vote` that never opens a short; added after the exits
+thread's no-shorts result, before the composite was scored on `wide20`). The pick is the one with the best Sharpe averaged over both price sets on
 `tune`. It is worth switching to only if, on `later`, (a) its Sharpe beats the composite's in at
 least 95% of paired block-bootstrap resamples, and (b) it also beats `always_long`, a control with
 trend's stops and sizing and no signal. (b) separates a trend edge from simply owning shares. The
