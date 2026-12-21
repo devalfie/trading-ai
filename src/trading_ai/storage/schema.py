@@ -39,7 +39,7 @@ from sqlalchemy import (
 
 from trading_ai.storage.money import Money
 
-SCHEMA_VERSION = 7  # bump together with a step in storage/migrations.py
+SCHEMA_VERSION = 8  # bump together with a step in storage/migrations.py
 
 metadata = MetaData()
 
