@@ -112,6 +112,20 @@ What the tests cover:
   commission + open positions at the last close. It runs the live composite by
   default, plus a baseline strategy with `check.sh --full`
   (`TRADING_E2E_FULL_BACKTEST=1`).
+* `test_shadow.py`: with shadow challengers configured (one always long, one
+  that raises, one that scribbles on its bars), every bar gets a champion row
+  and a row per working challenger, and the same seeded session with and
+  without shadow places the same orders.
+* `test_smart_execution.py`: `TRADING_EXEC_MODE=smart` with every order a
+  5-slice TWAP that lasts about 3 cycles (`StackConfig.smart_exec`,
+  `exec_clock`, `exec_ticks`). While orders are half filled, positions match
+  the broker and the reconciler doesn't pause; the database holds one order per
+  engine decision; TCA has a row per child. The kill switch, a pause, a lost
+  lease and a restart stop the remaining slices. `scripts/soak.py --smart-exec`
+  runs the same setup for thousands of random cycles.
+* `test_lease_and_devices.py::test_standby_takes_over…`: the real
+  `trading-ai run --standby` waits while the book is held, takes over after the
+  active engine crashes, and restores its positions.
 * `test_limit_controls.py`: bounded phone limits (PR 74). A tighten applies at
   once and really blocks orders; a loosen waits for the delay (test clock) and
   then applies on the next cycle; `/risk`, `/controls/limits`, the gate and the
