@@ -165,6 +165,7 @@ masked as `***` in every log line.
 
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
+| `TRADING_CORPUS_DIR` |  |  | Folder with the real-price test data (docs/price-corpus.md); research only. |
 | `BINANCE_API_KEY` |  | yes | Binance key (unused by the engine). |
 | `BINANCE_SECRET_KEY` |  | yes | Binance secret. |
 | `NEWS_API_KEY` |  | yes | newsapi.org key. |
