@@ -75,6 +75,40 @@ def _previous(out_dir: Path, today: str) -> dict[str, Any] | None:
         return None
 
 
+def run_shadow_check(recorder: Any, *, store: Any = None, notifier: Any = None,
+                     now: datetime | None = None) -> dict[str, Any] | None:
+    """Nightly champion-vs-challenger comparison from the live shadow log (if any)."""
+    from trading_ai.mlops.shadow import compare
+    from trading_ai.mlops.shadow import summary_line as shadow_line
+
+    now = now or datetime.now(UTC)
+    rep = compare(recorder, now=now)
+    if not rep.scores:
+        return None
+    line = shadow_line(rep)
+    best = rep.scores[0]
+    report = {"date": now.date().isoformat(), "generated_at": now.isoformat(), "source": "live",
+              "git_commit": _git_commit(), "summary": line, "shadow": rep.to_dict(),
+              # same keys the research_runs row reads for nightly studies
+              "tournament": {"symbols": [], "buy_hold": None,
+                             "scores": [{"name": best.strategy, "sharpe": best.sharpe,
+                                         "dsr": None}]}}
+    if store is not None:
+        try:
+            report["run_id"] = store.record(report, kind="shadow")
+        except Exception as exc:
+            logger.warning(f"Shadow check not saved to the database: {exc}")
+    if notifier is not None:
+        from trading_ai.notify.base import Alert
+        try:
+            notifier.send(Alert(title="Shadow strategy check", message=line,
+                                priority="default" if rep.recommendation else "low",
+                                tags=("mag",), kind="research"))
+        except Exception as exc:
+            logger.warning(f"Shadow summary not sent: {exc}")
+    return report
+
+
 def run_nightly(provider: Any, symbols: list[str], *, out_dir: Path, snapshot_root: Path,
                 source: str, years: int = 10, notifier: Any = None, store: Any = None,
                 now: datetime | None = None, **tournament_kw: Any) -> dict[str, Any]:
@@ -147,6 +181,12 @@ def main(symbols: str, years: int, out_dir: str, snapshot_root: str, no_notify: 
     report = run_nightly(provider, syms, out_dir=Path(out_dir), snapshot_root=Path(snapshot_root),
                          source=source, years=years, notifier=notifier, store=store)
     click.echo(report["summary"])
+    if store is not None:   # the shadow log lives in the same trading database
+        from trading_ai.mlops.shadow import ShadowRecorder
+        shadow = run_shadow_check(ShadowRecorder({}, engine=store.engine), store=store,
+                                  notifier=notifier)
+        if shadow is not None:
+            click.echo(shadow["summary"])
     close = getattr(notifier, "close", None)
     if callable(close):   # background notifier: deliver before the process exits
         close()

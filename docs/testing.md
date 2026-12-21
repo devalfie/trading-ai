@@ -89,7 +89,22 @@ What the tests cover:
   API over HTTP like the phone: read endpoints, 401 without a token, 403 for a
   read token on controls, a pause with the control token that shows in status
   and the audit log, and a clean stop. This is the one test that catches
-  mistakes in `main.run`'s own wiring (like the PR 55 startup crash).
+  mistakes in `main.run`'s own wiring (like the PR 55 startup crash). A second
+  test runs many real service cycles while a phone thread polls every read
+  endpoint and changes limits at the same time: no 5xx, every cycle finishes,
+  the audit hash chain verifies, and the engine ends on the limits the phone set.
+  It runs 40 cycles by default, 300 with `check.sh --full`, or
+  `TRADING_E2E_RUN_CYCLES=N`. Synthetic daily bars are often "stale", so this
+  soak mainly tests the API, the engine and threads running side by side, not
+  trading volume (`scripts/soak.py` covers that).
+* `test_limit_controls.py`: bounded phone limits (PR 74). A tighten applies at
+  once and really blocks orders; a loosen waits for the delay (test clock) and
+  then applies on the next cycle; `/risk`, `/controls/limits`, the gate and the
+  breaker all show the effective values; overrides and pending loosens survive
+  a restart, and one that came due while the engine was down applies at start;
+  read tokens get 403, values above the ceiling get 422 (all or nothing);
+  cancelling is audited. The harness wires `BoundedLimits` like `main.run` and
+  ticks it once per cycle (`StackConfig.loosen_delay`, `controls_clock`).
 * `test_soak_smoke.py`: a 60-cycle soak run passes, so the script keeps working.
 
 ### Invariants

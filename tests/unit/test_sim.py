@@ -89,3 +89,19 @@ def test_runner_replays_a_tape_longer_than_max_history():
 
     res = SimRunner(lambda b, c: _Idle(b), warmup_bars=5, max_history=10).run({"X": df})
     assert len(res.equity) == 25 and not res.errors
+
+
+def test_engine_day_limits_follow_the_sim_clock():
+    """Breaker and gate count per simulated day, not per wall-clock day."""
+    from trading_ai.engine.decision_engine import DecisionEngine
+
+    clock = SimClock(datetime(2008, 10, 6, 21, tzinfo=UTC))
+    b = SimBroker(100_000, clock=clock.now)
+    b.connect()
+    eng = DecisionEngine(b, {}, clock=clock.now)
+    eng.breaker.update(100_000)
+    assert eng.breaker.update(98_000) is None          # -2% on the day
+    clock.set(datetime(2008, 10, 7, 21, tzinfo=UTC))
+    eng.breaker.update(98_000)                         # new simulated day starts here
+    assert eng.breaker.update(95_600) is None          # -2.4% today; -4.4% since day one
+    assert eng.breaker.state()["day_start_equity"] == 98_000
