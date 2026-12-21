@@ -205,7 +205,7 @@ def build_cache(job: tuple[Path, Path, str, str, int, int]) -> str:
 
 @dataclass(frozen=True)
 class Contender:
-    kind: str                                   # composite | tsmom | always_long | gated | vote
+    kind: str                                   # composite | tsmom | vote | gated | always_long | long_200d
     params: dict[str, Any] = field(default_factory=dict)
     allow_short: bool = True
 
@@ -215,6 +215,7 @@ CONTENDERS: dict[str, Contender] = {
     "trend": Contender("tsmom"),                               # the shadow strategy
     "vote": Contender("vote"),                                 # both tradable in StrategyRouter
     "gated": Contender("gated"),                               # composite, only with the trend
+    "long_200d": Contender("long_200d"),                       # long above the 200-day average
     # Controls: not candidates.
     "composite_long": Contender("composite", allow_short=False),
     "always_long": Contender("always_long"),                   # same exits, no signal at all
@@ -228,18 +229,20 @@ SENSITIVITY: dict[str, Contender] = {
 
 
 class AlwaysLong:
-    """Trend's exits, position size and long-only rule, minus its signal."""
+    """Trend's exits, position size and long-only rule, minus its signal.
+    ``above_sma`` keeps only the bars that close above that average."""
 
-    def __init__(self, symbol: str) -> None:
-        self._inner = StrategySignalAdapter(default_registry().build(
-            StrategySpec(id="tsmom", kind="tsmom", params={"min_z": 0.0}), symbol), symbol)
+    def __init__(self, symbol: str, above_sma: int | None = None) -> None:
+        self._symbol, self._sma = symbol, above_sma
 
     def generate(self, df_primary: pd.DataFrame, **_: Any) -> Any:
         if len(df_primary) < 254:
             return None
         price = float(df_primary["close"].iloc[-1])
+        if self._sma and price <= df_primary["close"].iloc[-self._sma:].mean():
+            return None
         a = float(volmod.atr(df_primary, 20).iloc[-1])
-        return replace(LONG_TEMPLATE, symbol=self._inner.symbol, entry_price=price,
+        return replace(LONG_TEMPLATE, symbol=self._symbol, entry_price=price,
                        stop_loss=price - 4 * a, timestamp=df_primary.index[-1].to_pydatetime())
 
 
@@ -278,6 +281,8 @@ def make_generator(c: Contender, sym: str) -> Any:
     trend = StrategySpec(id="tsmom", kind="tsmom", mode=StrategyMode.LIVE, params=c.params)
     if c.kind == "always_long":
         return AlwaysLong(sym)
+    if c.kind == "long_200d":
+        return AlwaysLong(sym, above_sma=200)
     if c.kind == "vote":
         return StrategyRouter(sym, [(s, reg.build(s, sym)) for s in (comp, trend)])
     if c.kind == "gated":
@@ -427,12 +432,12 @@ _workers = click.option("--workers", default=os.cpu_count() or 1, show_default=T
 @_workers
 @click.option("--tapes", default="ohlcv4,approx4,wide20", show_default=True)
 def cache(wheels: Path, out: Path, workers: int, tapes: str) -> None:
-    """Score every bar once (about 30 minutes on 4 cores)."""
+    """Score every bar once (about 25 minutes on 4 cores)."""
     data = load_tapes(wheels)
-    parts = 2
+    parts = 4
     jobs = [(wheels, out, t, s, p, parts)
             for t in tapes.split(",") for s in data[t] for p in range(parts)]
-    with ProcessPoolExecutor(workers, max_tasks_per_child=4) as ex:
+    with ProcessPoolExecutor(workers) as ex:
         for done in ex.map(build_cache, jobs):
             click.echo(done)
 
