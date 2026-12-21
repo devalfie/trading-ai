@@ -237,8 +237,9 @@ def show(name: str, runs: list[dict[str, Any]], ws: tuple[Window, ...]) -> float
     cells = []
     for w, r in zip(ws, runs, strict=True):
         s = describe(r)
+        halt = f" STOPPED {s['paused']:%Y-%m}" if s["paused"] else ""
         cells.append(f"{w.name}: {s['return']:+6.1%} Sh {s['sharpe']:5.2f} DD {s['max_dd']:6.1%} "
-                     f"n {s['trades']:3d} inv {s['invested']:3.0%}{f" STOPPED {s['paused']:%Y-%m}" if s['paused'] else ''}")
+                     f"n {s['trades']:3d} inv {s['invested']:3.0%}{halt}")
     click.echo(f"{name:34s} pooled {pooled:5.2f} | " + " | ".join(cells))
     return pooled
 
