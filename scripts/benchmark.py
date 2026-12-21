@@ -32,33 +32,35 @@ changing defaults.
 
 from __future__ import annotations
 
-import gzip
-import hashlib
 import importlib.util
-import io
 import json
 import os
 import subprocess
 import sys
-import tarfile
-import urllib.request
-import zipfile
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import click
-import pandas as pd
 from loguru import logger
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from trading_ai.brokers.paper import CommissionModel  # noqa: E402
-from trading_ai.core.models import RiskParameters, TimeFrame  # noqa: E402
-from trading_ai.sim import FixedSlippage, SimRunner  # noqa: E402
+from trading_ai.research.arena.candidates import BUILTINS  # noqa: E402
+from trading_ai.research.arena.data import WHEELS, load_prices  # noqa: E402
+from trading_ai.research.arena.engine import (  # noqa: E402
+    CAPITAL,
+    COMMISSION_BPS,
+    MAX_HISTORY,
+    SLIPPAGE_BPS,
+    WARMUP,
+)
+from trading_ai.research.arena.engine import run_window as _replay  # noqa: E402
+from trading_ai.research.arena.ledger import Ledger  # noqa: E402
+from trading_ai.research.arena.scoring import score  # noqa: E402
+from trading_ai.research.arena.suites import BENCH, Window  # noqa: E402
 from trading_ai.sim.backtest import round_trips  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("trading_backtest_report",
@@ -69,152 +71,31 @@ sys.modules.setdefault("trading_backtest_report", _report)
 _spec.loader.exec_module(_report)
 stats = _report.stats
 
-CAPITAL = 100_000.0
-COMMISSION_BPS = 5.0
-SLIPPAGE_BPS = 2.0
-WARMUP = 260          # bars of history before a window may trade
-MAX_HISTORY = 400
-CACHE = Path(os.environ.get("TRADING_BENCH_CACHE", Path.home() / ".cache/trading-ai/bench"))
-
-
-@dataclass(frozen=True)
-class Wheel:
-    url: str
-    sha256: str
-
-
-WHEELS = {
-    "bokeh": Wheel("https://files.pythonhosted.org/packages/d2/85/a2aa02de6c3027005c13da87fc71af"
-                   "5103e861871121c86266456a332c37/bokeh_sampledata-2026.3-py3-none-any.whl",
-                   "b50d0f4937735d3a8cfe622c268440a56119ef76800c053ecdf2aab04dd54914"),
-    "arch": Wheel("https://files.pythonhosted.org/packages/8f/b5/bb4e8a02ea23f6ee5561685c82e2cd"
-                  "3c4860dc2bb77de0585e6e33416ec0/arch-9.0.0-cp313-cp313-manylinux2014_x86_64."
-                  "manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
-                  "6695047576ba188ed1fe3b0fc130c7a40f6430d70119cdd7570c4d8745fc3c8f"),
-    "pmdarima": Wheel("https://files.pythonhosted.org/packages/c7/e0/22c7259125343e5ccbd574092"
-                      "116a3ccadbf58a84023ef32f4222a321d5b/pmdarima-2.1.1-cp313-cp313-manylinux"
-                      "2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
-                      "b4df5236a8be6e4995cc922573a8cee93f306c1576681b290bbfda3d4c9f6c50"),
-}
-
-
-@dataclass(frozen=True)
-class Window:
-    name: str
-    start: str
-    end: str
-    symbols: tuple[str, ...]
-
-
-WINDOWS = (
-    Window("TUNE", "2001-03-13", "2008-12-31", ("AAPL", "MSFT", "IBM", "GOOG")),
-    Window("HOLDOUT", "2009-01-01", "2013-02-28", ("AAPL", "MSFT", "IBM", "GOOG")),
-    Window("HOLDOUT2", "2013-03-01", "2017-11-10", ("SPX", "COMP", "MSFT")),
-)
+WINDOWS = BENCH.windows
+__all__ = ["WHEELS", "WINDOWS", "load_prices", "run_window", "table", "verdict"]
 KEYS = ("total_return", "cagr", "sharpe", "max_drawdown", "closed_trades", "win_rate",
         "profit_factor", "profit", "biggest_win", "biggest_loss")
-
-
-# ── data ─────────────────────────────────────────────────────
-
-def _wheel(name: str) -> zipfile.ZipFile:
-    w = WHEELS[name]
-    path = CACHE / w.url.rsplit("/", 1)[1]
-    if not path.exists():
-        CACHE.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(w.url, timeout=120) as resp:  # noqa: S310 (pinned https)
-            blob = resp.read()
-        if hashlib.sha256(blob).hexdigest() != w.sha256:
-            raise RuntimeError(f"checksum mismatch for {path.name}")
-        path.write_bytes(blob)
-    blob = path.read_bytes()
-    if hashlib.sha256(blob).hexdigest() != w.sha256:
-        raise RuntimeError(f"checksum mismatch for cached {path} (delete it and re-run)")
-    return zipfile.ZipFile(io.BytesIO(blob))
-
-
-def _bars(df: pd.DataFrame, date_col: str, date_format: str | None = None) -> pd.DataFrame:
-    df.columns = [c.strip().lower().replace(" ", "_") for c in df.columns]
-    df.index = pd.DatetimeIndex(pd.to_datetime(df[date_col], format=date_format, utc=True),
-                                name="timestamp")
-    df = df.sort_index()
-    if "adj_close" in df.columns:
-        factor = df["adj_close"] / df["close"]
-        for col in ("open", "high", "low", "close"):
-            df[col] = df[col] * factor
-        df["volume"] = df["volume"] / factor
-    return df[["open", "high", "low", "close", "volume"]].astype(float)
-
-
-def load_prices() -> dict[str, dict[str, pd.DataFrame]]:
-    """{source: {symbol: bars}}; 'MSFT' exists in two sources with different spans."""
-    z = _wheel("bokeh")
-    raw = pd.read_csv(io.BytesIO(gzip.decompress(z.read("bokeh_sampledata/_data/stocks.csv.gz"))))
-    tech = {s: _bars(g.copy(), "date") for s, g in raw.groupby("Ticker")}
-    a = _wheel("arch")
-    idx = {sym: _bars(pd.read_csv(io.BytesIO(gzip.decompress(
-               a.read(f"arch/data/{name}/{name}.csv.gz")))), "date", "%m/%d/%Y")
-           for sym, name in (("SPX", "sp500"), ("COMP", "nasdaq"))}
-    p = _wheel("pmdarima")
-    with tarfile.open(fileobj=io.BytesIO(p.read("pmdarima/datasets/data/msft.tar.gz"))) as tf:
-        member = tf.extractfile("msft.csv")
-        assert member is not None
-        msft = _bars(pd.read_csv(member), "date")
-    return {"tech": tech, "later": {**idx, "MSFT": msft}}
-
-
-def window_tape(prices: dict[str, dict[str, pd.DataFrame]], w: Window) -> dict[str, pd.DataFrame]:
-    src = prices["tech"] if w.name in ("TUNE", "HOLDOUT") else prices["later"]
-    return {s: src[s].loc[:w.end] for s in w.symbols}
-
-
-# ── engine (mirrors trading_ai.main.run) ─────────────────────
-
-def engine_factory(symbols: list[str]) -> Any:
-    from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
-    from trading_ai.engine.exits import ExitConfig, ExitManager
-    from trading_ai.portfolio.overlay import PortfolioRiskOverlay
-    from trading_ai.risk.limits import TradingLimits
-    from trading_ai.strategies.registry import DEFAULT_CONFIG_PATH, default_registry
-    from trading_ai.strategies.router import build_routers
-
-    path = os.environ.get("TRADING_AI_STRATEGIES_FILE") or str(ROOT / DEFAULT_CONFIG_PATH)
-
-    def factory(broker: Any, clock: Any) -> Any:
-        reg = default_registry()
-        gens = dict(build_routers(reg, reg.load(path), symbols, account_mode="paper"))
-        return DecisionEngine(
-            broker=broker, signal_generators=gens, risk_params=RiskParameters(),
-            config=EngineConfig(paper_mode=True, trading_enabled=True, allow_short=True,
-                                primary_timeframe=TimeFrame.D1),
-            initial_capital=CAPITAL, limits=TradingLimits.from_env(),
-            exits=ExitManager(ExitConfig.from_env()),
-            portfolio_overlay=PortfolioRiskOverlay.from_env(), clock=clock)
-    return factory
 
 
 def run_window(w: Window) -> dict[str, Any]:
     logger.remove()
     logger.add(sys.stderr, level="ERROR")
-    tape = window_tape(load_prices(), w)
-    index = sorted(set().union(*(df.index for df in tape.values())))
-    start = pd.Timestamp(w.start, tz="UTC")
-    warm = max(WARMUP, sum(1 for t in index if t < start))
-    runner = SimRunner(engine_factory(list(tape)), timeframe=TimeFrame.D1,
-                       initial_capital=CAPITAL,
-                       commission=CommissionModel(pct_fee=COMMISSION_BPS / 10_000),
-                       slippage=FixedSlippage(bps=SLIPPAGE_BPS), fill_timing="next_open",
-                       warmup_bars=warm, max_history=MAX_HISTORY)
-    res = runner.run(tape)
-    equity = res.equity.astype(float)
-    equity.index = pd.DatetimeIndex(equity.index)
-    s = stats(equity, round_trips(res.orders), len(res.orders), CAPITAL)
-    closes = {sym: df.loc[equity.index[0]:equity.index[-1], "close"] for sym, df in tape.items()}
-    hold = [float(c.iloc[-1] / c.iloc[0] - 1) for c in closes.values() if len(c) > 1]
+    run = _replay(w, BUILTINS["champion"])
+    s = stats(run.equity, round_trips(run.orders), len(run.orders), CAPITAL)
+    arena = score(run)
     return {"window": w.name, "start": s["start"], "end": s["end"], "symbols": list(w.symbols),
-            "orders": s["orders"], "errors": len(res.errors),
-            "buy_hold_equal_weight": sum(hold) / len(hold) if hold else 0.0,
+            "orders": s["orders"], "errors": len(run.errors),
+            "buy_hold_equal_weight": _report_bh(run),
+            "exposure": arena["exposure"], "turnover": arena["turnover"],
+            "sharpe_ci": arena["sharpe_ci"],
             **{k: s.get(k) for k in KEYS}}
+
+
+def _report_bh(run: Any) -> float:
+    eq = run.equity
+    closes = [df.loc[eq.index[0]:eq.index[-1], "close"] for df in run.tape.values()]
+    hold = [float(c.iloc[-1] / c.iloc[0] - 1) for c in closes if len(c) > 1]
+    return sum(hold) / len(hold) if hold else 0.0
 
 
 # ── output ───────────────────────────────────────────────────
@@ -256,6 +137,25 @@ def verdict(cur: dict[str, Any], base: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
+def _to_ledger(doc: dict[str, Any]) -> None:
+    led = Ledger()
+    cand = BUILTINS["champion"]
+    for name, r in doc["windows"].items():
+        led.append({"candidate": "champion", "suite": "bench", "window": name,
+                    "config_hash": cand.config_hash(), "env": doc["env"],
+                    "git_sha": doc["git_sha"], "branch": doc["branch"], "dirty": doc["dirty"],
+                    "time": doc["created"],
+                    "score": {"sharpe": r["sharpe"], "sharpe_ci": r.get("sharpe_ci"),
+                              "dsr": 0.0, "n_trials": None, "cagr": r["cagr"],
+                              "total_return": r["total_return"],
+                              "max_drawdown": r["max_drawdown"],
+                              "exposure": r.get("exposure", 0.0),
+                              "turnover": r.get("turnover", 0.0), "trades": r["closed_trades"],
+                              "win_rate": r.get("win_rate"),
+                              "profit_factor": r.get("profit_factor"),
+                              "vs_buy_hold_cagr": 0.0}})
+
+
 @click.command()
 @click.option("--out", "out_dir", type=click.Path(path_type=Path), default=None,
               help="Directory for <git-sha>.json (default /mnt/project-files/bench if it "
@@ -264,7 +164,10 @@ def verdict(cur: dict[str, Any], base: dict[str, Any]) -> str:
               default=None, help="Baseline JSON to compare against (e.g. main's)")
 @click.option("--windows", default=",".join(w.name for w in WINDOWS), show_default=True)
 @click.option("--jobs", default=3, show_default=True, help="Windows run in parallel")
-def main(out_dir: Path | None, compare: Path | None, windows: str, jobs: int) -> None:
+@click.option("--ledger/--no-ledger", default=True, show_default=True,
+              help="Also count the run in the arena's trial ledger")
+def main(out_dir: Path | None, compare: Path | None, windows: str, jobs: int,
+         ledger: bool) -> None:
     wanted = {x.strip().upper() for x in windows.split(",") if x.strip()}
     todo = [w for w in WINDOWS if w.name in wanted]
     if not todo:
@@ -294,6 +197,8 @@ def main(out_dir: Path | None, compare: Path | None, windows: str, jobs: int) ->
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{sha}{'-dirty' if dirty else ''}.json"
     path.write_text(json.dumps(doc, indent=2, default=str))
+    if ledger:
+        _to_ledger(doc)
 
     base = json.loads(compare.read_text()) if compare else None
     click.echo(table(doc, base))

@@ -57,7 +57,8 @@ def test_bars_adjusts_and_parses_us_dates() -> None:
     raw = pd.DataFrame({"Date": ["1/4/1999", "1/5/1999"], "Open": [10.0, 20.0],
                         "High": [10.0, 20.0], "Low": [10.0, 20.0], "Close": [10.0, 20.0],
                         "Adj Close": [5.0, 20.0], "Volume": [100.0, 100.0]})
-    df = bench._bars(raw, "date", "%m/%d/%Y")
+    from trading_ai.research.arena.data import bars
+    df = bars(raw, "date", "%m/%d/%Y")
     assert str(df.index[0].date()) == "1999-01-04" and str(df.index.tz) == "UTC"
     assert df["close"].tolist() == pytest.approx([5.0, 20.0])
     assert df["volume"].iloc[0] == pytest.approx(200.0)
