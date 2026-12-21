@@ -1,7 +1,8 @@
 """
 Saved engine control state (paused / killed) per book, so a restart after a
-pause, a circuit-breaker trip or a kill does NOT quietly resume trading.
-Own MetaData, created on first use.
+pause, a circuit-breaker trip or a kill does NOT quietly resume trading, and
+the equity the daily / weekly loss limits measure from, so a restart does not
+forget losses already made. Own MetaData, created on first use.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Engine
 
+from trading_ai.storage.money import Money
+
 metadata = MetaData()
 
 engine_state = Table(
@@ -31,6 +34,16 @@ engine_state = Table(
     Column("paused", Boolean, nullable=False, default=False),
     Column("halted", Boolean, nullable=False, default=False),   # kill switch / emergency stop
     Column("reason", Text),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+loss_baselines = Table(
+    "loss_baselines", metadata,
+    Column("book", String(128), primary_key=True),
+    Column("day", String(10), nullable=False),          # last day seen (engine clock, ISO date)
+    Column("daily_start", Money, nullable=False),       # equity the day's P&L is measured from
+    Column("weekly_start", Money, nullable=False),      # same, for that day's ISO week
+    Column("last_equity", Money, nullable=False),       # start of the next day / week
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
@@ -53,3 +66,15 @@ class EngineStateStore:
             conn.execute(insert(engine_state).values(
                 book=self.book, paused=paused, halted=halted, reason=reason,
                 updated_at=datetime.now(UTC)))
+
+    def load_baselines(self) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(select(loss_baselines).where(
+                loss_baselines.c.book == self.book)).mappings().first()
+        return dict(row) if row else None
+
+    def save_baselines(self, values: dict[str, Any]) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(delete(loss_baselines).where(loss_baselines.c.book == self.book))
+            conn.execute(insert(loss_baselines).values(
+                book=self.book, updated_at=datetime.now(UTC), **values))

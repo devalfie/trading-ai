@@ -116,11 +116,29 @@ def build_stack(workdir: Path | None = None) -> Iterator[Stack]:
             limit_store = LimitOverrideStore(store.engine)
             limit_store.create_tables()
             controls = BoundedLimits(engine.limits, store=limit_store)
-            app = create_app(engine, settings, history=HistorySource(store, book=BOOK),
+            from trading_ai.api.accounts import AccountsApi
+            from trading_ai.storage.accounts import AccountsReader
+            history = HistorySource(store, book=BOOK)
+            accounts = AccountsApi(AccountsReader(store, funding_engine=store.engine), history)
+            from trading_ai.execution import TcaStore
+            from trading_ai.governance import (
+                FillsRecordSource,
+                GovernanceService,
+                GovernanceStore,
+                parse_policy,
+            )
+            gov_store = GovernanceStore(store.engine)
+            gov_store.create_tables()
+            governance = GovernanceService(
+                gov_store, parse_policy({}),
+                FillsRecordSource(store.engine, BOOK, capital_for=lambda sid: 100_000.0))
+            app = create_app(engine, settings, history=history, accounts=accounts,
                              funding=funding, devices=devices,
                              explanations=ExplanationStore(store.engine, book=BOOK),
                              reports=(store.engine, BOOK), push=(push_store, None),
-                             controls=controls)
+                             controls=controls,
+                             governance=(governance, store.engine, BOOK),
+                             tca=TcaStore(engine=store.engine, book=BOOK))
             client = TestClient(app, client=("127.0.0.1", 50000))
             yield Stack(app, client, engine, broker, funding, bank.account_id, devices)
         finally:

@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from enum import Enum, auto
 
 import pandas as pd
@@ -82,7 +81,7 @@ class RiskCheckResult:
 
 class RiskManager:
     """
-    Stateful risk manager that tracks running P&L, drawdown, exposure,
+    Risk manager that checks daily/weekly P&L, drawdown and exposure,
     and applies configurable hard limits to every proposed trade.
 
     Usage
@@ -103,11 +102,9 @@ class RiskManager:
         self._sizer     = PositionSizer(self.params)
         self._lock      = threading.Lock()
 
-        # Running state (reset daily / weekly)
+        # P&L of the current day / week, from the latest portfolio snapshot
         self._daily_pnl:  float = 0.0
         self._weekly_pnl: float = 0.0
-        self._day_start:  str   = ""
-        self._week_start: str   = ""
 
         # Emergency stop flag
         self._emergency_stop = False
@@ -157,7 +154,7 @@ class RiskManager:
         market_data : Recent OHLCV bars for ATR sizing / vol checks
         price       : Current price override (else uses signal.entry_price)
         """
-        self._refresh_daily_weekly(portfolio)
+        self.update_pnl(portfolio)
         checks_run = []
         adjustments: dict[str, str] = {}
 
@@ -308,27 +305,24 @@ class RiskManager:
     # ── Portfolio state updates ──────────────────────────────
 
     def record_closed_trade(self, pnl: float) -> None:
-        """Update daily/weekly P&L and trade history with a completed trade."""
+        """
+        Add a completed trade to the history. Daily/weekly P&L is not touched:
+        it comes from account equity, which already includes this trade.
+        """
         with self._lock:
-            self._daily_pnl  += pnl
-            self._weekly_pnl += pnl
             self._trade_history.append(pnl)
             if len(self._trade_history) > 100:
                 self._trade_history.pop(0)
 
-    def _refresh_daily_weekly(self, portfolio: PortfolioSnapshot) -> None:
-        """Reset counters at start of new trading day / week."""
-        now  = datetime.now(UTC)
-        day  = now.strftime("%Y-%m-%d")
-        week = now.strftime("%Y-W%W")
-
+    def update_pnl(self, portfolio: PortfolioSnapshot) -> None:
+        """
+        Take daily/weekly P&L (realised + open) from the latest snapshot. The
+        portfolio tracker resets them at each new day / week, so there is no
+        clock here to disagree with it.
+        """
         with self._lock:
-            if day != self._day_start:
-                self._daily_pnl = portfolio.daily_pnl
-                self._day_start = day
-            if week != self._week_start:
-                self._weekly_pnl = portfolio.weekly_pnl
-                self._week_start = week
+            self._daily_pnl  = portfolio.daily_pnl
+            self._weekly_pnl = portfolio.weekly_pnl
 
     # ── Internal helpers ─────────────────────────────────────
 

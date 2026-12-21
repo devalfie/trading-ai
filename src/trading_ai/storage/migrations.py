@@ -58,6 +58,11 @@ def _v7(conn: Connection) -> None:
     _v7_numeric_money(conn)
 
 
+def _v8(conn: Connection) -> None:
+    from trading_ai.governance.store import _v8_governance
+    _v8_governance(conn)
+
+
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     2: _v2_order_client_id,
     3: _v3,   # orders/fills.strategy_id (strategies/migration.py)
@@ -65,6 +70,7 @@ MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     5: _v5,   # transfers.settled_by / matched_activity_id (funding/matcher.py)
     6: _v6,   # funding_transfers/funding_ledger.book + backfill (funding/books.py)
     7: _v7,   # exact money columns, backup first (storage/money.py)
+    8: _v8,   # strategy promotion stages, requests, history (governance/store.py)
 }
 
 
