@@ -96,6 +96,21 @@ class PositionOut(_UtcModel):
             opened_at=p.opened_at,
         )
 
+    @classmethod
+    def from_row(cls, r: dict[str, Any]) -> PositionOut:
+        """A stored ``positions`` row (another account's last engine sync)."""
+        qty = float(r["quantity"])
+        entry = float(r["avg_entry_price"])
+        last = float(r["last_price"]) if r.get("last_price") is not None else None
+        value = float(r["market_value"]) if r.get("market_value") is not None \
+            else qty * (last if last is not None else entry)
+        upnl = float(r["unrealised_pnl"]) if r.get("unrealised_pnl") is not None else 0.0
+        cost = qty * entry
+        return cls(symbol=r["symbol"], side=r["side"], quantity=qty, avg_entry_price=entry,
+                   last_price=last, market_value=value, unrealised_pnl=upnl,
+                   unrealised_pnl_pct=upnl / cost if cost else 0.0,
+                   stop_loss=None, take_profit=None, opened_at=r.get("opened_at"))
+
 
 class TradeOut(_UtcModel):
     trade_id: str

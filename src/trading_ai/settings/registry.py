@@ -56,6 +56,8 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_AI_CONFIRM_LIVE", "app", "",
        "Must be I_UNDERSTAND_REAL_MONEY for an unattended live start."),
     _V("TRADING_AI_PAPER_BOOK", "app", "", "Name of a saved paper account (--paper-book)."),
+    _V("TRADING_AI_STANDBY", "app", "",
+       "1 = hot standby: wait for this book's lease, then take over (--standby)."),
     # database
     _V("TRADING_AI_DATABASE_URL", "database", "sqlite:///data/trading.db",
        "SQLAlchemy URL. Postgres: postgresql+psycopg://user:pass@host/db. "
