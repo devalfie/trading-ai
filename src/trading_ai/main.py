@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -435,6 +436,16 @@ def backtest(
     console.print()
 
 
+def _standby_alert(message: str) -> None:
+    """Phone alert (ntfy, if configured) when a standby engine takes over."""
+    from trading_ai.notify.base import Alert
+    from trading_ai.notify.ntfy import NtfyNotifier
+    ntfy = NtfyNotifier.from_env()
+    if ntfy is not None:
+        ntfy.send(Alert(title="Standby engine took over", message=message,
+                        priority="high", tags=("warning",), kind="standby"))
+
+
 # ══════════════════════════════════════════════════════════════
 #  RUN
 # ══════════════════════════════════════════════════════════════
@@ -448,8 +459,9 @@ def backtest(
               help="Use paper trading mode (default) or live mode")
 @click.option("--trade/--no-trade", default=True,
               help="Enable or disable live order submission")
-@click.option("--allow-short/--no-short", default=True,
-              help="Enable or disable short orders")
+@click.option("--allow-short/--no-short", default=False,
+              help="Open short positions on sell signals (default: off; a sell signal "
+                   "still closes an open long)")
 @click.option("--capital",  default=100_000.0,    show_default=True, help="Starting capital ($)")
 @click.option("--timeframe", default="1h",
               type=click.Choice(["15m","1h","4h","1d"]),
@@ -475,11 +487,15 @@ def backtest(
                    "are restored from the database on every start (paper broker only)")
 @click.option("--flatten-on-exit", is_flag=True, default=False,
               help="Close every position when the engine stops (default: keep them)")
+@click.option("--standby", is_flag=True, default=False, envvar="TRADING_AI_STANDBY",
+              help="Hot standby: wait until the engine already running this book stops "
+                   "renewing its lease, then take over (needs a database and a real broker "
+                   "or --paper-book)")
 def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: bool,
         capital: float, timeframe: str, with_dashboard: bool, confirm_live: bool,
         with_api: bool, api_host: str | None, api_port: int | None,
         db_url: str | None, no_db: bool, paper_book: str | None,
-        flatten_on_exit: bool) -> None:
+        flatten_on_exit: bool, standby: bool = False) -> None:
     """
     🚀 Start the live trading engine (paper or live).
 
@@ -561,6 +577,10 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     broker: AbstractBroker = broker_instance
 
     recorder = None
+    standby_lease = None
+    if standby and (no_db or (broker_name == "paper" and not paper_book)):
+        error("--standby needs a database and a stable book: a real broker or --paper-book.")
+        return
     if paper_book and (no_db or broker_name != "paper"):
         warn("--paper-book only works with the paper broker and a database; ignoring it.")
         paper_book = None
@@ -573,6 +593,15 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                 book = f"{broker_name}:{broker.get_account().account_id}"
             elif paper_book:
                 book = f"paper:{paper_book}"
+            if standby and book is not None:
+                # Wait BEFORE restoring state or writing a run row: a paper
+                # book restored now would be hours stale at takeover.
+                from trading_ai.runtime.lease import EngineLease as _Lease
+                from trading_ai.runtime.standby import Standby
+                standby_lease = _Lease(store.engine, book)
+                info(f"Standby  : waiting to take over book {book} (Ctrl+C to stop)")
+                Standby(standby_lease, notify=_standby_alert).wait()
+            if paper_book and book is not None:
                 if restore_paper_account(store, book, broker):
                     info(f"Paper    : continuing saved account '{paper_book}'")
                 else:
@@ -583,8 +612,31 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             recorder.start(symbol_list, capital, event_bus)
             info(f"History  : saving to {store.dialect} database (run {recorder.run_id[:8]})")
         except Exception as exc:
+            if standby:   # a standby without the database can't hold the lease: never trade
+                error(f"Standby stopped — database unavailable: {exc}")
+                if standby_lease is not None:
+                    standby_lease.release()
+                return
             warn(f"Trade history disabled — database unavailable: {exc}")
             recorder = None
+
+    # Smart execution (TRADING_EXEC_MODE=smart; default off): marketable limits
+    # with a timeout, TWAP for large orders, TCA per fill. Wraps the broker, so
+    # the engine, recorder and reconciler all see one parent order per decision.
+    from trading_ai.execution import ExecutionConfig, SmartExecutionBroker, TcaStore
+    smart = None
+    tca_store = None
+    try:
+        exec_cfg = ExecutionConfig.from_env()
+        if exec_cfg.enabled:
+            if recorder is not None:
+                tca_store = TcaStore(engine=recorder.store.engine, book=recorder.book)
+            smart = SmartExecutionBroker(broker_instance, exec_cfg, tca=tca_store)
+            broker = smart
+            info("Execution: smart orders (marketable limits, TWAP, TCA)")
+    except Exception as exc:
+        warn(f"Smart execution disabled ({exc}); orders go straight to the broker.")
+        smart, tca_store, broker = None, None, broker_instance
 
     # Strategies come from config/strategies.yaml (TRADING_AI_STRATEGIES_FILE).
     # The shipped file runs the composite generator live at 0.15, exactly as
@@ -593,9 +645,20 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     from trading_ai.strategies.router import build_routers
     strategies_path = os.environ.get("TRADING_AI_STRATEGIES_FILE") or DEFAULT_CONFIG_PATH
     generators: dict[str, Any]
+    governance = None
+    shadow = None
     try:
         reg = default_registry()
-        generators = dict(build_routers(reg, reg.load(strategies_path), symbol_list,
+        specs = list(reg.load(strategies_path))
+        shadow = _shadow_recorder(reg, specs, recorder)
+        # Promotion gates: each strategy runs at the stage governance gives it
+        # (research = off, shadow, paper, live-small, live-full). Nothing is ever
+        # seeded into a live stage; a step up needs the gate plus a phone approval.
+        if recorder is not None:
+            governance = _governance(recorder, specs, capital)
+            if governance is not None:
+                specs = _governed_specs(governance, specs)
+        generators = dict(build_routers(reg, specs, symbol_list,
                                         account_mode="paper" if paper_mode else "live"))
         info(f"Strategy : {strategies_path}")
         _load_champion_models(generators)
@@ -629,9 +692,9 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         # One engine per book: a second copy on the same account exits (75)
         # instead of double-trading. systemd: RestartPreventExitStatus=75.
         from trading_ai.runtime.lease import EXIT_LEASE_HELD, EngineLease, LeaseHeldError
-        lease = EngineLease(recorder.store.engine, recorder.book)
+        lease = standby_lease or EngineLease(recorder.store.engine, recorder.book)
         try:
-            lease.acquire()
+            lease.acquire()   # no-op when the standby already holds it
         except LeaseHeldError as exc:
             error(str(exc))
             recorder.stop(broker)
@@ -795,6 +858,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             return
         trade_source = None
         history = None
+        accounts_api = None
         if recorder is not None:
             from trading_ai.api.history import HistorySource
             from trading_ai.storage import StoredTradeSource
@@ -806,6 +870,13 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             history = HistorySource(recorder.store, book=recorder.book)
             if funding_service is not None:
                 history.flows = funding_service.flows
+            # Every account in this database side by side (GET /accounts, ?book=).
+            from trading_ai.api.accounts import AccountsApi
+            from trading_ai.storage.accounts import AccountsReader
+            accounts_api = AccountsApi(
+                AccountsReader(recorder.store,
+                               funding_engine=recorder.store.engine if funding_service else None),
+                history)
         audit_log = None
         if recorder is not None:
             from trading_ai.storage.audit import AuditLog
@@ -816,7 +887,10 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                          devices=devices, notifier=notifier, explanations=explanations,
                          push=(push_store, webpush) if push_store is not None else None,
                          reports=(recorder.store.engine, recorder.book) if recorder else None,
-                         controls=bounded)
+                         controls=bounded, accounts=accounts_api,
+                         governance=(governance, recorder.store.engine, recorder.book)
+                         if governance is not None and recorder is not None else None,
+                         tca=tca_store)
         success(f"Phone API → [highlight]http://{api_settings.host}:{api_settings.port}/api/v1[/highlight]  "
                 f"[muted](controls {'on' if api_settings.control_token else 'off'})[/muted]")
         if api_settings.host in ("127.0.0.1", "localhost", "::1"):
@@ -858,10 +932,21 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                 f"avg={pos.avg_entry_price:.2f}  last={pos.last_price or 0:.2f}  "
                 f"unrealised={pos.unrealised_pnl:+.2f}")
 
+    if smart is not None:
+        _lease = lease
+        smart.halted = lambda: (engine.is_paused or engine.risk_halted
+                                or (_lease is not None and not _lease.held))
+        smart.start()
+
+    def _on_cycle(report: CycleReport) -> None:
+        if governance is not None:
+            _apply_governance(governance, generators)
+        _print_cycle(report)
+
     service = TradingService(
         engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
         recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
-        on_cycle=_print_cycle,
+        on_cycle=_on_cycle, shadow=shadow,
     )
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
@@ -886,11 +971,109 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         warn("Stopping engine …")
         if not flatten_on_exit:
             info("Open positions are kept (use the kill switch to close everything).")
+        if smart is not None:
+            smart.stop()   # cancel working child orders; flattening still goes out at market
         service.close(flatten=flatten_on_exit)
         if bounded is not None:
             bounded.stop()
         broker.print_summary()
         success("Stopped cleanly.")
+
+
+def _shadow_recorder(reg: Any, specs: list[Any], recorder: Any) -> Any:
+    """Champion/challenger in shadow for TRADING_SHADOW_CHALLENGERS (strategies.yaml ids)."""
+    wanted = [x.strip() for x in os.environ.get("TRADING_SHADOW_CHALLENGERS", "").split(",")
+              if x.strip()]
+    if not wanted or recorder is None:
+        return None
+    from trading_ai.mlops.shadow import ShadowRecorder
+    from trading_ai.strategies.adapter import StrategySignalAdapter
+    by_id = {s.id: s for s in specs}
+    missing = [w for w in wanted if w not in by_id]
+    if missing:
+        warn(f"Shadow challengers not in strategies.yaml, ignored: {', '.join(missing)}")
+    def factory(spec: Any) -> Callable[[str], Any]:
+        return lambda sym: StrategySignalAdapter(reg.build(spec, sym), sym)
+
+    challengers = {sid: factory(by_id[sid]) for sid in wanted if sid in by_id}
+    if not challengers:
+        return None
+    try:
+        rec = ShadowRecorder(challengers, engine=recorder.store.engine)
+    except Exception as exc:
+        warn(f"Shadow challengers disabled: {exc}")
+        return None
+    info(f"Shadow   : challengers {', '.join(challengers)} (logged only, never traded)")
+    return rec
+
+
+def _governance_alert(title: str, message: str) -> None:
+    """Phone alert (ntfy, if configured) for promotions, demotions and requests."""
+    from trading_ai.notify.base import Alert
+    from trading_ai.notify.ntfy import NtfyNotifier
+    ntfy = NtfyNotifier.from_env()
+    if ntfy is not None:
+        ntfy.send(Alert(title=title, message=message, priority="high",
+                        tags=("chart_with_upwards_trend",), kind="governance"))
+
+
+def _governance(recorder: Any, specs: list[Any], capital: float) -> Any:
+    """GovernanceService for this book, seeded from strategies.yaml (None if unusable)."""
+    from trading_ai.governance import (
+        FillsRecordSource,
+        GovernanceService,
+        GovernanceStore,
+        load_policy,
+    )
+    from trading_ai.storage.audit import AuditLog
+    try:
+        db = recorder.store.engine
+        budgets = {s.id: s.capital_budget for s in specs}
+        gov_store = GovernanceStore(db)
+        gov_store.create_tables()   # fresh databases skip migration v8
+        service = GovernanceService(
+            gov_store, load_policy(),
+            FillsRecordSource(db, recorder.book,
+                              capital_for=lambda sid: capital * budgets.get(sid, 1.0)),
+            specs={s.id: s for s in specs}, audit=AuditLog(db), notify=_governance_alert)
+        added = service.sync()
+        if added:
+            info(f"Gates    : new strategies start at their first stage: {', '.join(added)}")
+        return service
+    except Exception as exc:
+        warn(f"Promotion gates disabled ({exc}); strategies run as configured.")
+        return None
+
+
+def _governed_specs(governance: Any, specs: list[Any]) -> list[Any]:
+    """strategies.yaml specs with the mode and capital budget governance allows."""
+    from dataclasses import replace
+    out = []
+    for spec in specs:
+        mode = governance.mode_for(spec.id)
+        if mode is None:      # research stage: not run at all
+            continue
+        out.append(replace(spec, mode=mode,
+                           capital_budget=governance.budget_for(spec.id, spec.capital_budget)))
+    return out
+
+
+def _apply_governance(governance: Any, routers: dict[str, Any]) -> None:
+    """Once per cycle: auto-demote on breach, then push current stages into the routers."""
+    from trading_ai.strategies.base import StrategyMode
+    try:
+        for d in governance.check_breaches():
+            warn(f"{d.strategy_id}: demoted to {d.to_stage.value} ({d.reason})")
+        governance.expire_requests()
+        for router in routers.values():
+            set_mode = getattr(router, "set_mode", None)
+            if set_mode is None:
+                continue
+            for sid in router.strategy_ids:
+                # Research (None) can't be removed from a running router: shadow never trades.
+                set_mode(sid, governance.mode_for(sid) or StrategyMode.SHADOW)
+    except Exception as exc:  # gates must never stop the trading loop
+        warn(f"Promotion gates check failed: {exc}")
 
 
 def _portfolio_overlay() -> Any:

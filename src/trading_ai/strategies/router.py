@@ -98,6 +98,15 @@ class StrategyRouter:
     def tradable(self, spec: StrategySpec) -> bool:
         return spec.mode.may_trade(self.account_mode)
 
+    def set_mode(self, strategy_id: str, mode: StrategyMode) -> bool:
+        """Change one strategy's mode while running (promotion gates). True if it changed."""
+        from dataclasses import replace
+        for s in self._slots:
+            if s.spec.id == strategy_id and s.spec.mode is not mode:
+                s.spec = replace(s.spec, mode=mode)
+                return True
+        return False
+
     # ── SignalGenerator-compatible entry point ───────────────
 
     def generate(

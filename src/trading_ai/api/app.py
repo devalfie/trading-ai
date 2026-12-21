@@ -118,6 +118,9 @@ def create_app(
     reports: tuple[Any, str] | None = None,
     push: tuple[Any, Any] | None = None,
     controls: Any | None = None,
+    accounts: Any | None = None,
+    governance: tuple[Any, Any, str] | None = None,
+    tca: Any | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -174,6 +177,30 @@ def create_app(
         from trading_ai.controls.router import controls_router
         app.include_router(controls_router(controls, authz))
 
+    if tca is not None:  # TcaStore (smart execution on, with a database)
+        from trading_ai.execution.api import tca_router
+        app.include_router(tca_router(tca, dependencies=read))
+
+    if governance is not None:  # (GovernanceService, sqlalchemy engine, book)
+        from trading_ai.governance import attribute_book
+        from trading_ai.governance.router import governance_router
+        gov, gov_db, gov_book = governance
+        app.include_router(governance_router(
+            gov, authz, attribution=lambda: attribute_book(gov_db, gov_book)))
+
+    if accounts is not None:  # AccountsApi (needs a database): GET /accounts, ?book=
+        from trading_ai.api.accounts import accounts_router
+        app.include_router(accounts_router(accounts, dependencies=read))
+
+    def _own(book: str | None) -> bool:
+        """No ?book=, or ?book= naming this engine's own book: live broker data applies."""
+        return accounts is None or not book or accounts.is_own(book)
+
+    def _accounts() -> Any:
+        if accounts is None:   # _own() is True without accounts, so never reached
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "accounts view is not set up")
+        return accounts
+
     if reports is not None:   # (sqlalchemy engine, book)
         from trading_ai.api.reports import reports_router
         app.include_router(reports_router(reports[0], reports[1], dependencies=read))
@@ -219,7 +246,10 @@ def create_app(
         return AccountOut.build(acct, snap, engine.paper_mode)
 
     @app.get("/api/v1/positions", dependencies=read, response_model=list[PositionOut])
-    def positions() -> list[PositionOut]:
+    def positions(book: str | None = None) -> list[PositionOut]:
+        if not _own(book):   # another account: positions from its last engine sync
+            return [PositionOut.from_row(r) for r in _db(lambda: _accounts().positions(book),
+                                                         "positions")]
         pos = _broker_call(engine.broker.get_positions, "positions")
         out = []
         for p in pos:
@@ -235,8 +265,10 @@ def create_app(
     def trades(
         limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
         cursor: str | None = None,
+        book: str | None = None,
     ) -> TradePage:
-        all_trades = sorted(_broker_call(trades_src.list_trades, "trades"),
+        src = trades_src if _own(book) else _accounts().trade_source(book)
+        all_trades = sorted(_broker_call(src.list_trades, "trades"),
                             key=_sort_key, reverse=True)
         if cursor:
             after = _decode_cursor(cursor)
@@ -314,7 +346,9 @@ def create_app(
 
     # ── analytics ────────────────────────────────────────────
 
-    def _history() -> HistorySource:
+    def _history(book: str | None = None) -> HistorySource:
+        if accounts is not None and book:
+            return accounts.history(book)  # type: ignore[no-any-return]
         if history is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND,
                                 "history is disabled (engine started with --no-db)")
@@ -338,16 +372,18 @@ def create_app(
 
     @app.get("/api/v1/equity", dependencies=read, response_model=EquityOut)
     def equity(range: str = "1m",  # noqa: A002 — public query name
-               points: Annotated[int, Query(ge=10, le=2000)] = 500) -> EquityOut:
-        h, since = _history(), _range(range)
+               points: Annotated[int, Query(ge=10, le=2000)] = 500,
+               book: str | None = None) -> EquityOut:
+        h, since = _history(book), _range(range)
         rows = _db(lambda: h.balances(since), "equity")
         curve = perf.equity_curve(rows, max_points=points)
         return EquityOut(range=range, points=[EquityPoint(**p) for p in curve],
                          as_of=datetime.now(UTC))
 
     @app.get("/api/v1/pnl/daily", dependencies=read, response_model=list[DailyPnlOut])
-    def pnl_daily(days: Annotated[int, Query(ge=1, le=366)] = 30) -> list[DailyPnlOut]:
-        h = _history()
+    def pnl_daily(days: Annotated[int, Query(ge=1, le=366)] = 30,
+                  book: str | None = None) -> list[DailyPnlOut]:
+        h = _history(book)
         # one extra day so the first returned day has a previous close
         since = datetime.now(UTC) - timedelta(days=days + 1)
         rows = _db(lambda: h.balances(since), "balances")
@@ -357,15 +393,22 @@ def create_app(
         return [DailyPnlOut(**d) for d in out][::-1]
 
     @app.get("/api/v1/performance", dependencies=read, response_model=PerformanceOut)
-    def performance(range: str = "all") -> PerformanceOut:  # noqa: A002
-        h, since = _history(), _range(range)
+    def performance(range: str = "all",  # noqa: A002
+                    book: str | None = None) -> PerformanceOut:
+        h, since = _history(book), _range(range)
         rows = _db(lambda: h.balances(since), "balances")
         trades = _db(lambda: h.trades(since), "trades")
         flows = _db(lambda: h.flows(since), "flows")
         summary = perf.performance_summary(rows, trades, flows)
-        acct = _broker_call(engine.broker.get_account, "account")
-        pos = _broker_call(engine.broker.get_positions, "positions")
-        exposure = [ExposureOut(**e) for e in perf.exposure_by_symbol(pos, acct.equity)]
+        if _own(book):
+            acct = _broker_call(engine.broker.get_account, "account")
+            pos = _broker_call(engine.broker.get_positions, "positions")
+            exposure = [ExposureOut(**e) for e in perf.exposure_by_symbol(pos, acct.equity)]
+        else:   # stored positions and the latest equity of the chosen book(s)
+            stored = _db(lambda: _accounts().positions(book), "positions")
+            eq = float(rows[-1]["equity"]) if rows else 0.0
+            exposure = [ExposureOut(**e) for e in perf.exposure_by_symbol(
+                [PositionOut.from_row(r) for r in stored], eq)]
         return PerformanceOut(range=range, exposure=exposure,
                               as_of=datetime.now(UTC), **summary)
 
