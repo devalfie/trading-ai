@@ -101,22 +101,51 @@ class Decision:
 
 
 class _PortfolioTracker:
-    """Minimal portfolio state tracker embedded in the decision engine."""
+    """
+    Minimal portfolio state tracker embedded in the decision engine.
 
-    def __init__(self, initial_capital: float) -> None:
+    Daily and weekly P&L are measured from the last equity seen before the
+    current UTC day / ISO week began, so they include the overnight gap (and
+    work on daily bars, where equity is read once a day). Until a first roll
+    they are measured from the first equity seen. ``now`` is the engine clock.
+    """
+
+    def __init__(self, initial_capital: float,
+                 now: Callable[[], datetime] | None = None) -> None:
         self.initial_capital = initial_capital
         self.peak_equity     = initial_capital
         self.max_drawdown    = 0.0
+        self._now = now or (lambda: datetime.now(UTC))
+        self._roll_lock = threading.Lock()   # API threads take snapshots too
+        self._day: date | None = None
+        self._week: tuple[int, int] | None = None
+        self._last_equity: float | None = None
         self._daily_pnl_start: float | None = None
         self._weekly_pnl_start: float | None = None
 
     def record_flow(self, amount: float) -> None:
-        self.initial_capital += amount
-        self.peak_equity = max(self.peak_equity + amount, 0.0)
-        if self._daily_pnl_start is not None:
-            self._daily_pnl_start += amount
-        if self._weekly_pnl_start is not None:
-            self._weekly_pnl_start += amount
+        with self._roll_lock:
+            self.initial_capital += amount
+            self.peak_equity = max(self.peak_equity + amount, 0.0)
+            if self._last_equity is not None:
+                self._last_equity += amount
+            if self._daily_pnl_start is not None:
+                self._daily_pnl_start += amount
+            if self._weekly_pnl_start is not None:
+                self._weekly_pnl_start += amount
+
+    def _roll(self, now: datetime, equity: float) -> None:
+        """Start a new day / week if ``now`` is in one, then remember ``equity``."""
+        if equity <= 0:
+            return  # failed broker read: never a baseline
+        with self._roll_lock:
+            baseline = equity if self._last_equity is None else self._last_equity
+            day, week = now.date(), now.isocalendar()[:2]
+            if day != self._day:
+                self._day, self._daily_pnl_start = day, baseline
+            if week != self._week:
+                self._week, self._weekly_pnl_start = week, baseline
+            self._last_equity = equity
 
     def snapshot(self, broker: AbstractBroker) -> PortfolioSnapshot:
         """Pull current account state from broker and build a snapshot."""
@@ -135,13 +164,11 @@ class _PortfolioTracker:
         current_dd = (self.peak_equity - equity) / self.peak_equity if self.peak_equity > 0 else 0.0
         self.max_drawdown = max(self.max_drawdown, current_dd)
 
-        if self._daily_pnl_start is None:
-            self._daily_pnl_start = equity
-        if self._weekly_pnl_start is None:
-            self._weekly_pnl_start = equity
+        now = self._now()
+        self._roll(now, equity)
 
         return PortfolioSnapshot(
-            timestamp       = datetime.now(UTC),
+            timestamp       = now,
             cash            = getattr(account, "cash", 0.0),
             equity          = equity,
             positions       = tuple(positions),
@@ -199,13 +226,13 @@ class DecisionEngine:
         self._config    = config or EngineConfig()
         self._risk      = RiskManager(params=risk_params, event_bus=self._bus)
         self._explainer = TradeExplainer()
-        self._portfolio = _PortfolioTracker(initial_capital)
+        self._portfolio = _PortfolioTracker(initial_capital, now=lambda: self._now())
         self._limits    = limits or TradingLimits()
         # Day-based limits follow the engine clock, so a replay counts orders
         # and daily loss per simulated day instead of per wall-clock day.
         today = lambda: self._now().date()  # noqa: E731
         self._gate      = PreTradeGate(self._limits, today=today, **(
-            {} if clock is None else {"clock": lambda: self._now().timestamp()}))
+            {} if clock is None else {"clock": lambda: self._now().timestamp()}))  # type: ignore[arg-type]
         self._breaker   = CircuitBreaker(self._limits, today=today)
         self._reconciler: Reconciler | None = None
         self._activity  = ActivityLog()
@@ -726,6 +753,7 @@ class DecisionEngine:
     def status(self) -> dict[str, Any]:
         """Return engine status dict for the dashboard / health check."""
         portfolio = self._portfolio.snapshot(self._broker)
+        self._risk.update_pnl(portfolio)
         return {
             "running":         self._running,
             "paper_mode":      self._config.paper_mode,
