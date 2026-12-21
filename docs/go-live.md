@@ -1,0 +1,88 @@
+# Going live: promotion gates and the sign-off checklist
+
+Real money is reached in two separate steps, and both are yours:
+
+1. **A strategy earns a live stage** through the promotion gates below, approved from your phone.
+2. **The server is started with `--live`**, after you have signed off the checklist at the end of
+   this page. Until then every strategy, whatever its stage, trades the Alpaca **paper** account.
+
+Nothing in the promotion system can do step 2.
+
+## The lifecycle
+
+| Stage | What the strategy does | How it gets there |
+|---|---|---|
+| Research | Nothing in the engine; it exists in the research log | Disabled in `config/strategies.yaml` |
+| Shadow | Runs every cycle and logs what it *would* do | Approval only |
+| Paper | Places orders on paper accounts | 5 days in shadow + approval |
+| Live (small) | May trade live, capped at **5% of equity** | Paper record passes the gates + approval |
+| Live (full) | May trade live with its configured budget | Live-small record passes stricter gates + approval |
+
+Strategies move **up one stage at a time** and can be moved **down any number of stages at once**.
+A strategy seen for the first time starts at its `strategies.yaml` mode, except that `live` starts
+at **paper**: nothing begins in a live stage without passing a gate.
+
+## The gates (`config/promotion.yaml`)
+
+Gates are measured only on days *after* the strategy entered its current stage, so the record is
+out of sample. Flat days count. Missing evidence (too few days for a Sharpe, no simulator record to
+compare with) is a **fail**, never a pass.
+
+| Gate | to Live (small) | to Live (full) |
+|---|---|---|
+| Days in stage | ≥ 28 | ≥ 56 |
+| Trades in stage | ≥ 30 | ≥ 60 |
+| Sharpe (annualised, daily) | ≥ 0.75 | ≥ 1.0 |
+| Probabilistic Sharpe vs 0 | ≥ 0.90 | ≥ 0.95 |
+| Worst drawdown | ≤ 10% | ≤ 8% |
+| Paper vs simulator tracking error | ≤ 5% | ≤ 5% |
+| Commissions per traded value | ≤ 10 bps | ≤ 10 bps |
+
+The tracking-error gate compares the strategy's paper daily returns with the simulator (`SimRunner`)
+replaying the same bars. A big gap means the backtest doesn't describe what the engine really does,
+so its numbers can't be trusted for the next step.
+
+## Step-up approval
+
+1. **Request** (phone, control permission): allowed only when every gate for the next stage passes.
+   The gate values are stored with the request. Requests expire after 24 hours.
+2. **Approve** (phone, control permission, biometrics; live steps also need the typed word): the
+   phone sends back the request id *and* the stage it is approving, so an old screen can't approve a
+   different step. The gates are checked **again** at approval time.
+3. Every request, approval, rejection, expiry and demotion is written to the hash-chained audit log
+   and sent as a phone alert.
+
+## Automatic demotion
+
+Checked every engine cycle. A breach drops the strategy at once and cancels any open request:
+
+| Stage | Demoted to | When |
+|---|---|---|
+| Paper | Shadow | drawdown > 20% |
+| Live (small) | Paper | drawdown > 12%, a day losing > 3%, or tracking error > 10% (after 10 days) |
+| Live (full) | Live (small) | drawdown > 10%, a day losing > 3%, or tracking error > 10% (after 10 days) |
+
+You can also demote any strategy by hand from the phone at any time.
+
+## P&L attribution
+
+`GET /api/v1/strategies/attribution` splits profit and loss by strategy, symbol and long/short, with
+commissions as their own line. It is computed in exact decimals from the stored fills, and the report
+says whether every breakdown sums to the total within one cent (`reconciles`).
+
+## Sign-off checklist before `--live`
+
+Tick every line yourself. If any line can't be ticked, stay on paper.
+
+- [ ] At least 4 weeks of Alpaca **paper** trading on the server, with no unexplained stops.
+- [ ] At least one strategy has reached **Live (small)** through the gates, approved from your phone.
+- [ ] Its tracking error vs the simulator is inside the 5% budget.
+- [ ] The research log has real-data `SimRunner` verdicts for every strategy that will trade live.
+- [ ] Attribution reconciles (`reconciles: true`) and matches the Alpaca paper statement.
+- [ ] `trading-ai config check` passes with your live `.env`; live Alpaca keys are in `.env` (or
+      `*_FILE` secrets) on the server only, never in the repository.
+- [ ] Hard limits in `.env` (`TRADING_LIMIT_*`) are set to amounts you can afford to lose.
+- [ ] The kill switch works from your phone (test it on paper first).
+- [ ] Last night's backup restores (`scripts/dr_drill.py`) and phone alerts arrive.
+- [ ] You have decided the tax jurisdiction and per-trade cap (phase 3 owner action 4).
+- [ ] You start the server with `--live` yourself. No thread, script or schedule ever does this.
