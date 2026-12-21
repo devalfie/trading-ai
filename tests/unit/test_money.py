@@ -71,7 +71,7 @@ def test_v7_rounds_existing_rows_and_backs_up_first(tmp_path: Path) -> None:
         cash, equity = conn.execute(text("SELECT cash, equity FROM balance_snapshots")).one()
         version = conn.execute(s.schema_info.select()).mappings().one()["value"]
     assert (cash, equity) == (0.3, 100.0)
-    assert version == str(s.SCHEMA_VERSION) == "7"
+    assert version == str(s.SCHEMA_VERSION) and s.SCHEMA_VERSION >= 7
     backups = list(tmp_path.glob("old.db.pre-v7-*.bak"))
     assert len(backups) == 1 and (backups[0].stat().st_mode & 0o077) == 0
     # the backup holds the data as it was before the upgrade

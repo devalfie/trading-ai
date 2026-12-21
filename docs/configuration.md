@@ -31,6 +31,7 @@ masked as `***` in every log line.
 | `TRADING_AI_MODE` | `paper` |  | paper / live (deploy/run-engine.sh). |
 | `TRADING_AI_CONFIRM_LIVE` |  |  | Must be I_UNDERSTAND_REAL_MONEY for an unattended live start. |
 | `TRADING_AI_PAPER_BOOK` |  |  | Name of a saved paper account (--paper-book). |
+| `TRADING_AI_STANDBY` |  |  | 1 = hot standby: wait for this book's lease, then take over (--standby). |
 
 ## Trade history database
 
@@ -100,6 +101,21 @@ masked as `***` in every log line.
 | `TRADING_EXIT_TRAILING_PCT` |  |  | Trailing stop, 0-1. Empty = off. |
 | `TRADING_EXIT_DEFAULT_STOP_PCT` |  |  | Stop for positions without one, 0-1. |
 
+## Order execution quality
+
+| Variable | Default | Secret | Meaning |
+|---|---|---|---|
+| `TRADING_EXEC_MODE` | `off` |  | off / smart. smart = work engine market orders as marketable limits (TWAP if large). |
+| `TRADING_EXEC_LIMIT_OFFSET_BPS` | `2` |  | Limit goes this far past the bid/ask. |
+| `TRADING_EXEC_MAX_SLIPPAGE_BPS` | `50` |  | Limit never further than this from the arrival mid. |
+| `TRADING_EXEC_LIMIT_TIMEOUT_S` | `20` |  | Cancel an unfilled limit after this many seconds. |
+| `TRADING_EXEC_FALLBACK` | `market` |  | market / cancel: what happens to the unfilled rest after the timeout. |
+| `TRADING_EXEC_TWAP_MIN_NOTIONAL` | `25000` |  | Orders at least this big (USD) are split into TWAP slices. |
+| `TRADING_EXEC_TWAP_SLICES` | `5` |  | Number of TWAP slices. |
+| `TRADING_EXEC_TWAP_INTERVAL_S` | `60` |  | Seconds between TWAP slices. |
+| `TRADING_EXEC_HALF_SPREAD_BPS` | `1` |  | Half spread assumed when there is no bid/ask (paper broker, crypto). |
+| `TRADING_EXEC_TICK_S` | `1` |  | How often working orders are checked. |
+
 ## Portfolio-level risk
 
 | Variable | Default | Secret | Meaning |
@@ -165,6 +181,8 @@ masked as `***` in every log line.
 
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
+| `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Research only: cache folder for benchmark price data. |
+| `TRADING_ARENA_DIR` |  |  | Research only: where the strategy arena keeps its trial ledger and leaderboard. |
 | `BINANCE_API_KEY` |  | yes | Binance key (unused by the engine). |
 | `BINANCE_SECRET_KEY` |  | yes | Binance secret. |
 | `NEWS_API_KEY` |  | yes | newsapi.org key. |
@@ -172,3 +190,5 @@ masked as `***` in every log line.
 | `IB_HOST` | `127.0.0.1` |  | Interactive Brokers gateway host. |
 | `IB_PORT` | `7497` |  | Interactive Brokers gateway port. |
 | `IB_CLIENT_ID` | `1` |  | Interactive Brokers client id. |
+| `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Where the benchmark keeps its downloaded price files. |
+| `TRADING_ARENA_DIR` |  |  | Folder for the strategy arena's trial ledger (empty = shared project folder, else research-arena). |
