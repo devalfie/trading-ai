@@ -220,6 +220,10 @@ A sell signal still closes an open long. Exits are unchanged.
   there 35 shorts made $1,899 and dropping them cut the Sharpe from 0.09 to 0.02. Shorting may
   work on indices and not on single stocks; revisit with a wider universe.
 
+**Re-check on main after the loss-limit fix (PR 82).** Same TUNE and HOLDOUT figures. HOLDOUT2
+(S&P 500, Nasdaq, MSFT, 2013-2017): Sharpe 0.16 → 0.21, max DD −1.1% both, but the window has
+only 1 short, so it adds almost no evidence.
+
 **Also learned.**
 - Requiring price below the 100/200-day average or negative 12-month momentum removes no
   shorts at all: every short that clears the 55% confidence floor already meets them.
