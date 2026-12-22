@@ -121,10 +121,8 @@ class RuleBasedRegimeDetector(AbstractRegimeDetector):
 
         # ── Volatility ───────────────────────────────────────
         try:
-            hv_z = float(
-                ((historical_volatility(df, 20) - historical_volatility(df, 20).rolling(252).mean())
-                 / historical_volatility(df, 20).rolling(252).std()).iloc[-1]
-            )
+            hv = historical_volatility(df, 20)
+            hv_z = float(((hv - hv.rolling(252).mean()) / hv.rolling(252).std()).iloc[-1])
         except Exception:
             hv_z = 0.0
 
