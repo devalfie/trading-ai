@@ -1,0 +1,173 @@
+"""Day stops resting at Alpaca: placed, moved, cancelled before a sale, never doubled."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from tests.unit.test_alpaca import FakeTradingClient, _broker, _position, _raw_order, aenums
+from trading_ai.brokers.alpaca import STOP_PREFIX, AlpacaBroker
+from trading_ai.core.exceptions import OrderRejectedError
+from trading_ai.core.models import Order, OrderSide
+
+
+class Book(FakeTradingClient):
+    """Keeps resting stops, holds their shares, and can fill one as it is cancelled."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.resting: dict[str, SimpleNamespace] = {}
+        self.fills_on_cancel = False
+        self.log: list[str] = []
+
+    def submit_order(self, order_data: Any) -> SimpleNamespace:
+        stop = getattr(order_data, "stop_price", None)
+        symbol = order_data.symbol
+        if order_data.side == aenums.OrderSide.SELL and any(
+                o.symbol == symbol and o.status == aenums.OrderStatus.NEW
+                for o in self.resting.values()):
+            raise RuntimeError("insufficient qty available")        # as Alpaca does
+        self.sent.append(order_data)
+        raw = _raw_order(id=uuid.uuid4(), symbol=symbol, side=order_data.side,
+                         qty=str(order_data.qty), client_order_id=order_data.client_order_id,
+                         order_type=aenums.OrderType.STOP if stop else aenums.OrderType.MARKET,
+                         stop_price=str(stop) if stop else None,
+                         status=aenums.OrderStatus.NEW)
+        self.log.append(f"{'stop' if stop else 'market'} {symbol}")
+        if stop:
+            self.resting[str(raw.id)] = raw
+        return raw
+
+    def get_orders(self, filter: Any = None) -> list[SimpleNamespace]:  # noqa: A002
+        return [o for o in self.resting.values() if o.status == aenums.OrderStatus.NEW]
+
+    def get_order_by_id(self, order_id: str) -> SimpleNamespace:
+        return self.resting[order_id]
+
+    def cancel_order_by_id(self, order_id: str) -> None:
+        self.log.append("cancel")
+        self.resting[order_id].status = (aenums.OrderStatus.FILLED if self.fills_on_cancel
+                                         else aenums.OrderStatus.CANCELED)
+
+
+def held(qty: str = "0.5", **kw: Any) -> tuple[Book, AlpacaBroker]:
+    api = Book()
+    api.positions["AAPL"] = _position("AAPL", qty, "long")
+    broker = _broker(api, **kw)
+    broker._sleep = lambda seconds: None
+    return api, broker
+
+
+def test_places_one_day_stop_and_leaves_it_alone() -> None:
+    api, broker = held()
+    assert broker.sync_protective_stops({"AAPL": 95.123}) == 1
+    assert broker.sync_protective_stops({"AAPL": 95.123}) == 0
+    (req,) = api.sent
+    assert req.stop_price == 95.12 and req.qty == 0.5
+    assert req.time_in_force == aenums.TimeInForce.DAY
+    assert req.client_order_id.startswith(STOP_PREFIX)
+
+
+def test_moves_the_stop_by_cancelling_first() -> None:
+    api, broker = held()
+    broker.sync_protective_stops({"AAPL": 95})
+    broker.sync_protective_stops({"AAPL": 97})
+    assert api.log == ["stop AAPL", "cancel", "stop AAPL"]
+
+
+@pytest.mark.parametrize("sell", ["close", "submit"])
+def test_stop_is_cancelled_before_any_other_sell(sell: str) -> None:
+    api, broker = held()
+    broker.sync_protective_stops({"AAPL": 95})
+    if sell == "close":
+        broker.close_position("AAPL")
+    else:
+        broker.submit_order(Order("AAPL", OrderSide.SELL, 0.5))
+    assert api.log == ["stop AAPL", "cancel", "market AAPL"]
+
+
+def test_stop_is_lifted_for_an_add_on_buy_then_resized() -> None:
+    api, broker = held()
+    broker.sync_protective_stops({"AAPL": 95})
+    broker.submit_order(Order("AAPL", OrderSide.BUY, 0.5))
+    api.positions["AAPL"] = _position("AAPL", "1.0", "long")
+    broker.sync_protective_stops({"AAPL": 95})
+    assert api.log == ["stop AAPL", "cancel", "market AAPL", "stop AAPL"]
+    assert api.sent[-1].qty == 1.0
+
+
+def test_no_second_sale_if_the_stop_filled_first() -> None:
+    api, broker = held("2")
+    broker.sync_protective_stops({"AAPL": 95})
+    api.fills_on_cancel = True
+    with pytest.raises(OrderRejectedError):
+        broker.submit_order(Order("AAPL", OrderSide.SELL, 2))
+    assert api.log == ["stop AAPL", "cancel"]
+
+
+def test_orphan_stop_is_cancelled() -> None:
+    api, broker = held()
+    broker.sync_protective_stops({"AAPL": 95})
+    api.positions.clear()
+    broker.sync_protective_stops({"AAPL": 95})
+    assert api.log == ["stop AAPL", "cancel"]
+
+
+def test_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRADING_ALPACA_DAY_STOPS", "0")
+    api, broker = held()
+    assert broker.sync_protective_stops({"AAPL": 95}) == 0 and api.sent == []
+
+
+def test_recorder_follows_a_stop_filled_while_the_engine_was_off(tmp_path: Any) -> None:
+    from trading_ai.core.models import OrderStatus, OrderType
+    from trading_ai.engine.reconciliation import Reconciler
+    from trading_ai.storage.recorder import TradeRecorder
+    from trading_ai.storage.store import TradingStore
+
+    store = TradingStore(f"sqlite:///{tmp_path}/t.db")
+    buy = Order("AAPL", OrderSide.BUY, 1, order_id="b1", status=OrderStatus.FILLED,
+                filled_qty=1, filled_price=100)
+    stop = Order("AAPL", OrderSide.SELL, 1, order_type=OrderType.STOP, order_id="s1",
+                 stop_price=95, status=OrderStatus.SUBMITTED)
+
+    class Broker:
+        status = stop
+        positions: list[Any] = []
+
+        def get_open_orders(self, symbol: str | None = None) -> list[Order]:
+            return [self.status] if self.status.status == OrderStatus.SUBMITTED else []
+
+        def get_recent_orders(self, since: Any) -> list[Order]:
+            return []
+
+        def get_order_status(self, order_id: str) -> Order:
+            return self.status
+
+        def get_positions(self) -> list[Any]:
+            return self.positions
+
+        def get_account(self) -> Any:
+            return SimpleNamespace(account_id="a", cash=0, equity=0, buying_power=0,
+                                   currency="USD")
+
+    broker = Broker()
+    first = TradeRecorder(store, broker_name="alpaca", mode="paper", book="alpaca:a")
+    first.start(["AAPL"], 1000, None)
+    first.record_order(buy)
+    first.sync(broker)                                   # the resting stop is saved
+
+    broker.status = Order("AAPL", OrderSide.SELL, 1, order_type=OrderType.STOP, order_id="s1",
+                          status=OrderStatus.FILLED, filled_qty=1, filled_price=95)
+    second = TradeRecorder(store, broker_name="alpaca", mode="paper", book="alpaca:a")
+    second.start(["AAPL"], 1000, None)
+    second.sync(broker)                                  # as main.py does before reconciling
+    paused: list[str] = []
+    rec = Reconciler(broker, expected=second.expected_positions, on_mismatch=paused.append)
+    assert rec.startup().ok
+    rec.check()
+    rec.check()
+    assert paused == []
