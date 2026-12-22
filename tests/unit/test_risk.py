@@ -114,11 +114,17 @@ def _make_signal(symbol: str = "AAPL", confidence: float = 0.7,
     )
 
 
+def _bars():
+    """One day of liquid trading: the risk manager refuses unknown liquidity."""
+    import pandas as pd
+    return pd.DataFrame({"close": [150.0], "volume": [1e6]})
+
+
 class TestRiskManager:
     def test_approves_valid_signal(self, risk_manager):
         signal    = _make_signal(confidence=0.7, risk_reward=2.0)
         portfolio = _make_portfolio(equity=100_000)
-        result    = risk_manager.evaluate(signal, portfolio, price=150.0)
+        result    = risk_manager.evaluate(signal, portfolio, market_data=_bars(), price=150.0)
         assert result.approved
         assert result.order is not None
 
@@ -234,3 +240,159 @@ class TestPaperBroker:
         paper_broker.set_price("AAPL", 200.0)   # price doubled
         eq_after  = paper_broker.get_account().equity
         assert eq_after > eq_before
+
+
+# ── the risk envelope (docs/autonomous-appliance-spec.md 4.1) ──
+
+def _snapshot(equity: float = 100_000.0, positions=(), open_orders=()):
+    from dataclasses import replace
+    return replace(_make_portfolio(equity=equity), positions=tuple(positions),
+                   open_orders=tuple(open_orders))
+
+
+def _position(symbol: str, value: float, price: float = 100.0, stop: float | None = None):
+    from trading_ai.core.models import OrderSide, Position
+    return Position(symbol=symbol, side=OrderSide.BUY, quantity=value / price,
+                    avg_entry_price=price, last_price=price, stop_loss=stop)
+
+
+def _buy(symbol: str = "AAPL", stop: float | None = 95.0, *, positions=(), open_orders=(),
+         volume: float = 1e7, **manager):
+    """Ask for a $100 long with the most permissive settings the envelope allows."""
+    from dataclasses import replace
+
+    import pandas as pd
+
+    from trading_ai.core.models import RiskParameters
+    from trading_ai.risk.risk_manager import RiskManager
+
+    greedy = RiskParameters(max_position_size_pct=1.0, max_portfolio_exposure=5.0,
+                            max_daily_loss_pct=1.0, max_weekly_loss_pct=1.0)
+    risk = RiskManager(params=greedy, **manager)
+    signal = replace(_make_signal(symbol, confidence=1.0), entry_price=100.0, stop_loss=stop)
+    bars = pd.DataFrame({"close": [100.0], "volume": [volume]})
+    return risk.evaluate(signal, _snapshot(positions=positions, open_orders=open_orders),
+                         market_data=bars)
+
+
+def test_greedy_settings_are_clamped() -> None:
+    from trading_ai.core.models import RiskParameters
+    from trading_ai.risk import policy
+    from trading_ai.risk.limits import TradingLimits
+    from trading_ai.risk.risk_manager import RiskManager
+
+    params = RiskManager(params=RiskParameters(
+        max_daily_loss_pct=0.5, max_weekly_loss_pct=0.5, max_position_size_pct=0.9,
+        max_portfolio_exposure=3.0)).params
+    assert (params.max_daily_loss_pct, params.max_weekly_loss_pct,
+            params.max_position_size_pct, params.max_portfolio_exposure) == (0.02, 0.05, 0.10, 1.0)
+    limits = TradingLimits.from_env({"TRADING_LIMIT_MAX_DRAWDOWN_PCT": "0.5",
+                                     "TRADING_LIMIT_DAILY_LOSS_LIMIT_PCT": "0.2",
+                                     "TRADING_LIMIT_MAX_GROSS_EXPOSURE": "4"})
+    assert limits.max_drawdown_pct == policy.MAX_DRAWDOWN
+    assert limits.daily_loss_limit_pct == policy.MAX_BREAKER_DAILY_LOSS
+    assert limits.max_gross_exposure == 1.0
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf"])
+def test_non_numbers_cannot_switch_a_limit_off(bad: str) -> None:
+    from trading_ai.risk.limits import TradingLimits
+
+    with pytest.raises(ValueError):
+        TradingLimits.from_env({"TRADING_LIMIT_MAX_DRAWDOWN_PCT": bad})
+
+
+def test_stock_and_etf_weight_ceilings() -> None:
+    # With no price history for ATR, sizing uses half the cap: 10% -> $5,000.
+    assert _buy("AAPL", stop=99.0).order.quantity * 100 == pytest.approx(5_000)
+    # An ETF gets no more than a stock unless asked for, and never over 30%.
+    assert _buy("SPY", stop=99.0).order.quantity * 100 == pytest.approx(5_000)
+    wide = _buy("SPY", stop=99.0, max_etf_position_pct=0.9)
+    assert wide.order.quantity * 100 == pytest.approx(15_000)
+    # A holding already at the ceiling leaves no room to add.
+    full = _buy("AAPL", stop=99.0, positions=[_position("AAPL", 10_000, stop=99.0)])
+    assert not full.approved and "position weight" in full.reason
+
+
+def test_loss_at_stop_is_at_most_one_percent() -> None:
+    order = _buy(stop=60.0).order
+    assert order.quantity * 40 <= 1_000.0 + 1e-6
+
+
+def test_portfolio_heat_is_at_most_six_percent() -> None:
+    held = [_position(f"S{i}", 11_000, stop=50.0) for i in range(1)]   # $5,500 at risk
+    order = _buy("SPY", stop=90.0, positions=held).order
+    assert 5_500 + order.quantity * 10 <= 6_000 + 1e-6
+    full = _buy("SPY", stop=90.0, positions=[_position("S0", 12_000, stop=50.0)])
+    assert not full.approved and "portfolio heat" in full.reason
+
+
+def test_unknown_stops_count_towards_heat() -> None:
+    result = _buy("SPY", positions=[_position("AAPL", 60_000)])   # assumed 10% away = 6%
+    assert not result.approved and "portfolio heat" in result.reason
+
+
+def test_order_is_at_most_one_percent_of_daily_volume() -> None:
+    order = _buy(volume=2_000.0).order                            # $200k a day
+    assert order.quantity * 100 == pytest.approx(2_000)
+
+
+def test_no_price_history_means_no_entry() -> None:
+    from trading_ai.risk.risk_manager import RiskManager
+
+    result = RiskManager().evaluate(_make_signal(), _snapshot(), price=150.0)
+    assert not result.approved and "Liquidity unknown" in result.reason
+
+
+def test_sector_ceiling_counts_held_names() -> None:
+    held = [_position("MSFT", 25_000, stop=99.0)]
+    order = _buy("AAPL", stop=99.0, positions=held).order
+    assert order.quantity * 100 == pytest.approx(5_000)           # 30% technology
+    unmapped = [_position("ZZZA", 30_000, stop=99.0)]
+    assert not _buy("ZZZB", stop=99.0, positions=unmapped).approved
+
+
+def test_orders_waiting_to_fill_count() -> None:
+    from trading_ai.core.models import Order, OrderSide
+
+    waiting = Order(symbol="MSFT", side=OrderSide.BUY, quantity=250, limit_price=100.0)
+    order = _buy("AAPL", stop=99.0, open_orders=[waiting]).order
+    assert order.quantity * 100 == pytest.approx(5_000)
+
+
+def test_t_bills_are_cash() -> None:
+    bills = [_position("SGOV", 80_000)]
+    assert _buy("AAPL", stop=99.0, positions=bills).approved
+
+
+def test_close_signal_never_opens_a_position() -> None:
+    from dataclasses import replace
+
+    from trading_ai.core.models import OrderSide, SignalDirection
+    from trading_ai.risk.risk_manager import RiskManager
+
+    close = replace(_make_signal(), direction=SignalDirection.CLOSE)
+    assert not RiskManager().evaluate(close, _snapshot()).approved
+    held = _snapshot(positions=[_position("AAPL", 1_234)])
+    order = RiskManager().evaluate(close, held).order
+    assert order is not None
+    assert (order.side, order.quantity) == (OrderSide.SELL, pytest.approx(12.34))
+
+
+def test_gate_refuses_what_the_envelope_forbids() -> None:
+    from trading_ai.core.models import Order, OrderSide
+    from trading_ai.risk.limits import PreTradeGate, TradingLimits
+
+    gate = PreTradeGate(TradingLimits(max_order_value=50_000.0))
+
+    def check(symbol: str, qty: float, stop: float | None = 99.0, positions=()) -> str:
+        order = Order(symbol=symbol, side=OrderSide.BUY, quantity=qty, stop_loss=stop)
+        return gate.check(order, 100.0, _snapshot(positions=positions)).check
+
+    assert check("AAPL", 101) == "max_position_weight"
+    assert check("SPY", 200) == "ok"
+    assert check("SPY", 301) == "max_position_weight"
+    assert check("AAPL", 100, stop=80.0) == "max_loss_at_stop"
+    assert check("AAPL", 100, positions=[_position("MSFT", 25_000)]) == "max_sector_weight"
+    assert check("SGOV", 250, stop=None) == "ok"
+    assert check("AAPL", 50, positions=[_position("SGOV", 98_000)]) == "max_gross_exposure"
