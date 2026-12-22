@@ -1,9 +1,9 @@
 """
-Two plain reference strategies.
+Three plain reference strategies.
 
 They are controls, not money makers: if the composite signal cannot beat a
-moving-average cross and an RSI fade net of costs, the composite needs work.
-Both are stateless pure functions of the bars they are given.
+moving-average cross, an RSI fade and a long-term average filter net of costs,
+the composite needs work. All are stateless pure functions of the bars they are given.
 """
 
 from __future__ import annotations
@@ -148,4 +148,56 @@ class RSIReversionStrategy:
             conviction=min(1.0, 0.5 + max(depth, 0.0)),
             stop=stop, target=target, horizon_bars=self.cfg.horizon_bars,
             rationale=f"RSI{self.cfg.period} {prev:.1f} → {now:.1f}",
+        )]
+
+
+# ── Long-term average filter ────────────────────────────────────
+
+@dataclass(frozen=True)
+class SMATrendParams:
+    period: int = 200
+    conviction: float = 0.8      # fixed: the signal is only "above" or "not above"
+    atr_period: int = 20
+    stop_atr: float = 4.0
+
+    def __post_init__(self) -> None:
+        if self.period < 2:
+            raise ValueError("period must be >= 2")
+        if not 0 < self.conviction <= 1:
+            raise ValueError("conviction must be in (0, 1]")
+        if self.stop_atr <= 0:
+            raise ValueError("stop_atr must be positive")
+
+
+@dataclass
+class SMATrendStrategy:
+    """Long on every bar that closes above its long-term average, else no opinion.
+    It never shorts. Mostly this is a way to own shares outside of long falls, so
+    judge it against always holding, not against zero."""
+
+    cfg: SMATrendParams = field(default_factory=SMATrendParams)
+    name: str = "sma_trend"
+    version: str = "1"
+
+    @property
+    def warmup_bars(self) -> int:
+        return max(self.cfg.period, self.cfg.atr_period) + 2
+
+    @property
+    def params(self) -> Mapping[str, Any]:
+        return MappingProxyType(asdict(self.cfg))
+
+    def on_bars(self, ctx: StrategyContext) -> list[TargetIntent]:
+        df = ctx.df
+        if len(df) < self.warmup_bars:
+            return []
+        price = ctx.last_price
+        average = float(df["close"].iloc[-self.cfg.period:].mean())
+        if price <= average:
+            return []
+        a = float(atr(df, self.cfg.atr_period).iloc[-1])
+        return [TargetIntent(
+            symbol=ctx.symbol, direction=SignalDirection.LONG, conviction=self.cfg.conviction,
+            stop=price - self.cfg.stop_atr * a,
+            rationale=f"{price / average - 1:+.1%} above the {self.cfg.period}-bar average",
         )]
