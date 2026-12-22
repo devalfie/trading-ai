@@ -50,6 +50,7 @@ from trading_ai.engine.reconciliation import Reconciler
 from trading_ai.engine.signal_generator import SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
 from trading_ai.risk.limits import CircuitBreaker, PreTradeGate, TradingLimits
+from trading_ai.risk.policy import MAX_DRAWDOWN_FROM_HIGH
 from trading_ai.risk.risk_manager import RiskManager
 
 _RESTART_PREFIX = "still paused from before restart: "
@@ -114,6 +115,9 @@ class _PortfolioTracker:
                  now: Callable[[], datetime] | None = None) -> None:
         self.initial_capital = initial_capital
         self.peak_equity     = initial_capital
+        # Highest equity actually read (not the configured capital, which may
+        # not match the account). Resume never re-bases it: the 20% floor.
+        self.high_equity: float | None = None
         self.max_drawdown    = 0.0
         self._now = now or (lambda: datetime.now(UTC))
         self._roll_lock = threading.Lock()   # API threads take snapshots too
@@ -127,6 +131,8 @@ class _PortfolioTracker:
         with self._roll_lock:
             self.initial_capital += amount
             self.peak_equity = max(self.peak_equity + amount, 0.0)
+            if self.high_equity is not None:
+                self.high_equity = max(self.high_equity + amount, 0.0)
             if self._last_equity is not None:
                 self._last_equity += amount
             if self._daily_pnl_start is not None:
@@ -146,6 +152,24 @@ class _PortfolioTracker:
         self.peak_equity = equity
         return old
 
+    def drawdown_from_high(self, equity: float) -> float:
+        high = self.high_equity
+        if not high or equity <= 0:
+            return 0.0
+        return max(0.0, (high - equity) / high)
+
+    def marks(self) -> dict[str, float] | None:
+        """Drawdown peak and all-time high, so a restart can't reset either."""
+        with self._roll_lock:
+            if self.high_equity is None:
+                return None
+            return {"peak": self.peak_equity, "high": self.high_equity}
+
+    def restore_marks(self, saved: dict[str, Any]) -> None:
+        peak, high = float(saved["peak"]), float(saved["high"])
+        with self._roll_lock:
+            self.peak_equity, self.high_equity = peak, high
+
     def _roll(self, now: datetime, equity: float) -> None:
         """Start a new day / week if ``now`` is in one, then remember ``equity``."""
         if equity <= 0:
@@ -158,6 +182,7 @@ class _PortfolioTracker:
             if week != self._week:
                 self._week, self._weekly_pnl_start = week, baseline
             self._last_equity = equity
+            self.high_equity = max(self.high_equity or equity, equity)
 
     def baselines(self) -> dict[str, Any] | None:
         """What a restart needs to keep counting today's and this week's loss."""
@@ -208,6 +233,7 @@ class _PortfolioTracker:
             weekly_pnl      = equity - (self._weekly_pnl_start or equity),
             max_drawdown    = self.max_drawdown,
             current_drawdown = current_dd,
+            drawdown_from_high = self.drawdown_from_high(equity),
         )
 
 
@@ -269,6 +295,7 @@ class DecisionEngine:
         self._exits     = exits or ExitManager(ExitConfig())
         self._state_store: Any = None
         self._saved_baselines: dict[str, Any] | None = None
+        self._saved_marks: dict[str, float] | None = None
         self._heartbeat_at: float | None = None
         self._heartbeat_max_age: float | None = None
         self._activity.attach(self._bus)
@@ -571,11 +598,13 @@ class DecisionEngine:
         Allow order placement again after pause(), a circuit-breaker trip or
         a kill. Re-bases the breaker at current equity: losses so far are
         accepted and the limits protect against further losses from here. The
-        risk manager's drawdown peak is re-based only if its stop was reached.
-        The daily (2%) and weekly (5%) entry limits are not cleared; they lift
+        risk manager's drawdown peak is re-based only if its stop was reached,
+        and never past the floor: 20% below the account's highest equity, new
+        entries stay blocked whatever is pressed. The daily (2%) and weekly (5%) entry limits are not cleared; they lift
         at the next day / week.
 
-        Returns a note for the audit trail if the drawdown stop was re-based.
+        Returns a note for the audit trail if the drawdown stop was re-based or
+        the floor still blocks new entries.
         """
         equity = None
         note = None
@@ -592,6 +621,11 @@ class DecisionEngine:
                 note = (f"drawdown stop re-based at ${equity:,.2f} on resume "
                         f"(old peak ${old_peak:,.2f})")
         self._risk.clear_emergency_stop()
+        below = self._portfolio.drawdown_from_high(equity or 0.0)
+        if below >= MAX_DRAWDOWN_FROM_HIGH:
+            note = (f"new trades stay blocked: the account is {below:.1%} below its high, "
+                    f"past the {MAX_DRAWDOWN_FROM_HIGH:.0%} floor")
+            self._risk.emergency_stop(note)
         if self._reconciler is not None:
             self._reconciler.accept_current()
         with self._lock:
@@ -600,7 +634,9 @@ class DecisionEngine:
             self._paused_at    = None
         logger.warning("Engine RESUMED")
         self._save_state()
-        self._activity.record("resume", "Trading resumed" + (f"; {note}" if note else ""))
+        self._save_baselines()
+        self._activity.record("resume", "Trading resumed" + (f"; {note}" if note else ""),
+                              level="critical" if below >= MAX_DRAWDOWN_FROM_HIGH else "info")
         return note
 
     @property
@@ -661,6 +697,12 @@ class DecisionEngine:
         except Exception as exc:
             logger.error(f"Could not load the saved daily/weekly loss count: {exc}")
         try:
+            marks = store.load_marks()
+            if marks:
+                self._portfolio.restore_marks(marks)
+        except Exception as exc:
+            logger.error(f"Could not load the saved drawdown high: {exc}")
+        try:
             saved = store.load()
         except Exception as exc:
             logger.error(f"Could not load saved engine state: {exc}")
@@ -688,7 +730,14 @@ class DecisionEngine:
             logger.error(f"Could not save engine state: {exc}")
 
     def _save_baselines(self) -> None:
-        """Save the loss-limit baselines if they changed. Never raises."""
+        """Save the loss-limit baselines and drawdown marks if changed. Never raises."""
+        marks = self._portfolio.marks()
+        if self._state_store is not None and marks is not None and marks != self._saved_marks:
+            try:
+                self._state_store.save_marks(marks)
+                self._saved_marks = marks
+            except Exception as exc:
+                logger.error(f"Could not save the drawdown high: {exc}")
         current = self._portfolio.baselines()
         if self._state_store is None or current is None or current == self._saved_baselines:
             return

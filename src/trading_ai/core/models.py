@@ -411,6 +411,7 @@ class PortfolioSnapshot:
     weekly_pnl:         float
     max_drawdown:       float          # peak-to-trough since inception
     current_drawdown:   float          # current peak-to-trough
+    drawdown_from_high: float = 0.0    # below the highest equity ever; Resume keeps it
 
     @property
     def exposure(self) -> float:
