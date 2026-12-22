@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -79,7 +81,12 @@ class ScreensTest {
     }
 
     private fun scrollTo(text: String) {
+        // Scrolling needs frames: with the clock held, performScrollToNode spins for ever
+        // once the target is further than one screen down.
+        rule.mainClock.autoAdvance = true
         rule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text, substring = true))
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
     }
 
     @Test fun `first run shows setup and enters demo mode`() {
@@ -136,7 +143,7 @@ class ScreensTest {
     @Test fun `pause asks first, then pauses`() {
         val vm = start()
         scrollTo("Pause")
-        rule.onNodeWithText("Pause").performClick()
+        rule.onNodeWithText("Pause").performSemanticsAction(SemanticsActions.OnClick) // may sit under the nav bar
         settle()
         rule.onNodeWithText("Pause trading?").assertExists()
         rule.onNode(hasText("Pause") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
@@ -229,6 +236,21 @@ class ScreensTest {
         vm.approvePromotion("tsmom", pending)
         settle()
         assertEquals("live-small", vm.state.value.promotion!!.strategies!!.first { it.id == "tsmom" }.stage)
+    }
+
+    @Test fun `account switcher shows another book and execution quality`() {
+        val vm = start()
+        rule.onNodeWithText("Account: Paper (demo) ▾").assertExists()
+        scrollTo("Execution quality")
+        rule.onNodeWithText("Execution quality (30 days)").assertExists()
+        vm.selectBook("alpaca:demo-live")
+        settle()
+        assertEquals(5_120.0, vm.state.value.snapshot!!.account.equity, 0.0)
+        assertEquals("live", vm.state.value.snapshot!!.account.mode)
+        vm.selectBook("paper:demo") // the default book is the same as "this engine"
+        settle()
+        assertEquals(null, vm.state.value.book)
+        assertEquals(104_870.15, vm.state.value.snapshot!!.account.equity, 0.0)
     }
 
     @Test fun `settings shows alerts and update options`() {

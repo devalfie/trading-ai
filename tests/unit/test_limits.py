@@ -179,14 +179,14 @@ def test_breaker_trips_on_daily_loss_and_latches() -> None:
 
 def test_breaker_trips_on_drawdown_across_days() -> None:
     day = [date(2026, 12, 21)]
-    br = CircuitBreaker(TradingLimits(daily_loss_limit_pct=0.5, max_drawdown_pct=0.10),
+    br = CircuitBreaker(TradingLimits(max_drawdown_pct=0.10),
                         today=lambda: day[0])
     br.update(100_000)
-    for i, eq in enumerate((97_000, 94_000, 91_000), start=22):
+    for i, eq in enumerate((97_500, 95_000, 92_500), start=22):
         day[0] = date(2026, 12, i)
         assert br.update(eq) is None
     day[0] = date(2026, 12, 25)
-    assert "drawdown" in (br.update(89_000) or "")
+    assert "drawdown" in (br.update(89_900) or "")
 
 
 def test_breaker_counts_an_overnight_gap_towards_the_new_day() -> None:
@@ -244,21 +244,21 @@ def _engine(limits: TradingLimits | None = None) -> tuple[DecisionEngine, PaperB
 
 def test_engine_gate_blocks_oversized_order() -> None:
     eng, broker = _engine(TradingLimits(max_order_value=10.0))
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     assert broker.get_positions() == []
     assert eng.gate.rejections()[0].check == "max_order_value"
 
 
 def test_engine_submits_within_limits() -> None:
     eng, broker = _engine()
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     assert len(broker.get_positions()) == 1
     assert eng.gate.usage()["orders_today"] == 1
 
 
 def test_engine_breaker_pauses_and_resume_rebases() -> None:
     eng, broker = _engine(TradingLimits(daily_loss_limit_pct=0.01))
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     assert eng.check_risk() is None
     broker.set_price("AAPL", 50.0)          # big loss on the open position
     assert eng.check_risk()
@@ -270,7 +270,7 @@ def test_engine_breaker_pauses_and_resume_rebases() -> None:
 
 def test_engine_kill_flattens_and_halts() -> None:
     eng, broker = _engine()
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     assert broker.get_positions()
     eng.kill("test")
     assert broker.get_positions() == []
@@ -288,7 +288,7 @@ def _client(eng: DecisionEngine) -> TestClient:
 
 def test_api_risk_endpoint() -> None:
     eng, _ = _engine(TradingLimits(max_order_value=10.0))
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     r = _client(eng).get("/api/v1/risk", headers={"Authorization": f"Bearer {READ}"})
     assert r.status_code == 200
     body = r.json()
@@ -300,7 +300,7 @@ def test_api_risk_endpoint() -> None:
 
 def test_api_kill_requires_control_token_and_confirm() -> None:
     eng, broker = _engine()
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     c = _client(eng)
     body = {"confirm": "KILL", "reason": "phone"}
     assert c.post("/api/v1/control/kill", json=body,

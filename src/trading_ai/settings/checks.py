@@ -140,6 +140,11 @@ def check(s: TradingSettings, *, live: bool | None = None,
     for var, ceiling in HARD_MAXIMA.items():
         field = var.removeprefix("TRADING_LIMIT_").lower()
         value = getattr(lim, field, None) if var.startswith("TRADING_LIMIT_") else None
+        # TradingLimits clamps to the risk envelope, so look at what was typed:
+        # a typo should still be reported, not silently replaced.
+        raw = s.env.get(var, "").strip()
+        if raw and value is not None:
+            value = float(raw)
         if var == "TRADING_PORTFOLIO_MAX_GROSS" and s.portfolio is not None:
             value = s.portfolio.constraints.max_gross
         if value is not None and value > ceiling:

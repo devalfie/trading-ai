@@ -117,7 +117,7 @@ class XGBoostModel(AbstractMLModel):
 
     # ── Training ─────────────────────────────────────────────
 
-    def train(self, df: pd.DataFrame, forward_bars: int | None = None) -> dict[str, float]:
+    def train(self, df: pd.DataFrame, forward_bars: int | None = None) -> dict[str, Any]:
         """
         Train XGBoost on OHLCV data.
 

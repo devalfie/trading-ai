@@ -50,7 +50,9 @@ class ServiceConfig:
     """Seconds to wait for one symbol's bars before giving up on it this cycle
     (None = wait forever, inline: used by deterministic tests)."""
     history_days: int | None = None
-    """Bars requested per fetch (None: 60 days intraday, 365 days otherwise)."""
+    """Bars requested per fetch (None: 60 days intraday, 600 days otherwise,
+    about 400 daily bars: what the backtests use, and enough for 12-month
+    lookbacks)."""
     max_bar_age: timedelta | None = None
     """Skip a symbol whose newest bar is older than this (None: 2 bars
     intraday, 4 days for daily bars, which covers long weekends)."""
@@ -69,7 +71,7 @@ class ServiceConfig:
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
 
     def bar_history(self) -> timedelta:
-        days = self.history_days or (60 if self.timeframe in _INTRADAY_HISTORY else 365)
+        days = self.history_days or (60 if self.timeframe in _INTRADAY_HISTORY else 600)
         return timedelta(days=days)
 
     def stale_after(self) -> timedelta:

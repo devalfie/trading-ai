@@ -142,7 +142,7 @@ def test_paper_book_survives_restart(store) -> None:
     assert Reconciler(b2, expected=r2.expected_positions).startup().ok
     b2.set_price("AAPL", 110.0)
     order = b2.close_position("AAPL")
-    r2.record_order(order)
+    r2.record_order(order)  # type: ignore[arg-type]
     (trade,) = store.recent_trades(book=book)
     assert trade["gross_pnl"] == pytest.approx(100.0, rel=0.05)
 
@@ -156,7 +156,7 @@ def test_restore_new_book_returns_false(store) -> None:
 def test_engine_tags_orders_with_client_id() -> None:
     from tests.unit.test_limits import _engine
     eng, broker = _engine()
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     (order,) = broker._orders.values()
     assert order.client_id and order.client_id.startswith(CLIENT_ID_PREFIX)
     eng.kill("t")

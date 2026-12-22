@@ -22,6 +22,11 @@ import pandas as pd
 from loguru import logger
 
 from trading_ai.core.models import RiskParameters
+from trading_ai.risk import policy
+
+# The loss at the stop is sized from at most this, so raising the per-trade
+# cap buys bigger positions in calm names without raising the money at risk.
+MAX_RISK_BASE = 0.05
 
 # ══════════════════════════════════════════════════════════════
 #  Sizing algorithms
@@ -159,7 +164,7 @@ class PositionSizer:
     """
 
     def __init__(self, params: RiskParameters | None = None) -> None:
-        self.params = params or RiskParameters()
+        self.params = policy.clamp_params(params or RiskParameters())
 
     def calculate(
         self,
@@ -170,6 +175,7 @@ class PositionSizer:
         avg_win:       float | None = None,
         avg_loss:      float | None = None,
         confidence:    float = 0.5,                  # signal confidence
+        max_position_pct: float | None = None,       # per-symbol cap (ETFs)
     ) -> dict[str, Any]:
         """
         Calculate position size using the best available method.
@@ -179,8 +185,32 @@ class PositionSizer:
           stop_loss_dist: stop distance in price units
           method        : sizing method used
           fraction      : capital fraction allocated
+
+        Whatever the method, a hit stop never loses more than
+        ``policy.MAX_LOSS_AT_STOP`` of equity.
         """
-        max_position_pct = self.params.max_position_size_pct
+        sizing = self._size(equity, price, df, win_rate, avg_win, avg_loss, confidence,
+                            self.params.max_position_size_pct if max_position_pct is None
+                            else max_position_pct)
+        distance = sizing["stop_loss_dist"]
+        if distance > 0 and equity > 0:
+            most = equity * policy.MAX_LOSS_AT_STOP / distance
+            if sizing["quantity"] > most:
+                sizing["quantity"] = most
+                sizing["fraction"] = most * price / equity
+        return sizing
+
+    def _size(
+        self,
+        equity: float,
+        price: float,
+        df: pd.DataFrame | None,
+        win_rate: float | None,
+        avg_win: float | None,
+        avg_loss: float | None,
+        confidence: float,
+        max_position_pct: float,
+    ) -> dict[str, Any]:
 
         # ── Method 1: ATR sizing ─────────────────────────────
         if df is not None and len(df) > 15:
@@ -192,7 +222,7 @@ class PositionSizer:
                         equity         = equity,
                         price          = price,
                         atr_value      = atr_val,
-                        risk_pct       = max_position_pct * 0.5 * confidence,
+                        risk_pct       = min(max_position_pct, MAX_RISK_BASE) * 0.5 * confidence,
                         atr_multiplier = self.params.default_atr_multiplier,
                         max_pct        = max_position_pct,
                     )

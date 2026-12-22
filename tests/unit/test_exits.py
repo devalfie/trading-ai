@@ -47,9 +47,9 @@ def test_trailing_stop_ratchets_and_never_loosens() -> None:
     m = ExitManager(ExitConfig(trailing_pct=0.05))
     m.set_levels("AAPL", OrderSide.BUY, 100, stop_loss=90, take_profit=None)
     _run(m, [_pos()], 120)                     # best 120 → trail stop 114
-    assert m.levels("AAPL").effective_stop() == pytest.approx(114)
+    assert m.levels("AAPL").effective_stop() == pytest.approx(114)  # type: ignore[union-attr]
     _run(m, [_pos()], 116)                     # lower price doesn't loosen it
-    assert m.levels("AAPL").effective_stop() == pytest.approx(114)
+    assert m.levels("AAPL").effective_stop() == pytest.approx(114)  # type: ignore[union-attr]
     assert _run(m, [_pos()], 113.9) == ["AAPL"]
 
 
@@ -91,7 +91,7 @@ def test_levels_survive_restart(tmp_path) -> None:
     _run(m1, [_pos()], 104)
     m2 = ExitManager(store=ExitStore(st.engine, "paper:main"))
     lv = m2.levels("AAPL")
-    assert lv.stop_loss == 95 and lv.take_profit == 110 and lv.best_price == 104
+    assert lv.stop_loss == 95 and lv.take_profit == 110 and lv.best_price == 104  # type: ignore[union-attr]
     assert ExitManager(store=ExitStore(st.engine, "other")).levels("AAPL") is None
     _run(m2, [], 100)
     assert ExitManager(store=ExitStore(st.engine, "paper:main")).levels("AAPL") is None
@@ -102,7 +102,7 @@ def test_levels_survive_restart(tmp_path) -> None:
 
 def test_engine_attaches_levels_and_closes_on_stop() -> None:
     eng, broker = _engine()
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     lv = eng.exits.levels("AAPL")
     assert lv is not None and lv.take_profit is not None and lv.take_profit > 100
     stop = lv.effective_stop()

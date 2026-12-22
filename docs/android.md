@@ -125,3 +125,12 @@ minute, the daily loss stop and the drawdown stop.
 - Every change is written to the audit log with the phone that made it
   (`trading-ai audit verify` checks the chain). Changes survive restarts.
 - Viewing needs the read permission; changing needs the control permission.
+
+## More than one account, and execution quality
+
+- **Account switcher.** When the server's database holds more than one account (for example
+  paper and live), the dashboard shows an **Account** button. It changes the balances, chart,
+  P&L, positions and trades. "All accounts" appears when they share one currency. Controls,
+  risk, money, alerts and the widget always stay on the engine's own account.
+- **Execution quality** appears on Overview when the server runs smart execution: slippage,
+  spread, share filled by limit orders and estimated cost over 30 days.
