@@ -123,6 +123,8 @@ class ExitManager:
         # symbol -> (which level, quote time) of an unconfirmed between-bar crossing
         self._unconfirmed: dict[str, tuple[str, datetime]] = {}
         self._bare_alerted: set[str] = set()
+        # Levels known to be in the wrong prices (a split not yet applied).
+        self._on_hold: set[str] = set()
         if store is not None:
             self._load()
 
@@ -243,6 +245,33 @@ class ExitManager:
             self._bare_alerted.add(sym)
             unprotected(sym)                   # reported, never sold on its own
 
+    def hold(self, symbol: str) -> None:
+        """Stop acting on a symbol's levels until :meth:`release`."""
+        with self._lock:
+            self._on_hold.add(symbol)
+            self._unconfirmed.pop(symbol, None)
+
+    def release(self, symbol: str) -> None:
+        with self._lock:
+            self._on_hold.discard(symbol)
+
+    def on_hold(self, symbol: str) -> bool:
+        with self._lock:
+            return symbol in self._on_hold
+
+    def apply_split(self, symbol: str, ratio: float) -> None:
+        """Restate saved levels in post-split prices."""
+        with self._lock:
+            lv = self._levels.get(symbol)
+            if lv is None or ratio <= 0:
+                return
+            for name in ("stop_loss", "take_profit", "best_price"):
+                value = getattr(lv, name)
+                if value is not None:
+                    setattr(lv, name, value / ratio)
+            self._unconfirmed.pop(symbol, None)
+        self._persist(symbol, lv)
+
     # ── per-cycle check ─────────────────────────────────────
 
     def check(self, positions: list[Position], price_of: Callable[[str], float | None],
@@ -270,7 +299,7 @@ class ExitManager:
                     self._levels.pop(sym, None)
                 self._unpersist(sym)
                 continue
-            if lv.broker_managed:
+            if lv.broker_managed or self.on_hold(sym):
                 continue  # Alpaca's bracket legs will close it; don't race them
             self._ratchet(sym, lv, price)
             reason = self._crossed(lv, price)
@@ -294,7 +323,7 @@ class ExitManager:
             lv = self.levels(sym)
             quote = quotes.get(sym)
             if (lv is None or quote is None or pos.quantity <= 0 or lv.broker_managed
-                    or lv.side != pos.side.value):
+                    or lv.side != pos.side.value or self.on_hold(sym)):
                 continue
             if not (math.isfinite(quote.price) and quote.price > 0
                     and -MAX_QUOTE_AGE <= now - quote.at <= MAX_QUOTE_AGE):

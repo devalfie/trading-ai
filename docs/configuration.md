@@ -41,6 +41,7 @@ masked as `***` in every log line.
 | `POSTGRES_PASSWORD` |  | yes | Password for the compose postgres profile. |
 | `TRADING_FUNDING_BACKFILL_BOOK` |  |  | Only for the schema v6 upgrade: the book that existing deposits/withdrawals belong to when the database has several. |
 | `TRADING_AI_BACKUP_DIR` | `data/backups` |  | Where nightly backups go. |
+| `TRADING_AI_BACKUP_COPY_DIR` |  |  | Second folder for the newest backup (USB drive or synced folder). |
 | `TRADING_AI_DRILL_SCRATCH_URL` |  | yes | Scratch Postgres for the monthly restore drill (trading-ai db drill). |
 | `TRADING_AI_V7_BACKUP_DONE` |  |  | Postgres only: set 1 after taking a backup, to allow the schema v7 exact-money upgrade. SQLite files are backed up automatically. |
 
@@ -153,6 +154,7 @@ masked as `***` in every log line.
 
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
+| `TRADING_HEARTBEAT_URL` |  | yes | https address pinged while the engine answers (a dead man's switch). |
 | `TRADING_NOTIFY_NTFY_TOPIC` |  | yes | ntfy topic; empty = alerts off. Treat it as a secret on public ntfy.sh. |
 | `TRADING_NOTIFY_NTFY_URL` | `https://ntfy.sh` |  | ntfy server. |
 | `TRADING_NOTIFY_NTFY_TOKEN` |  | yes | ntfy access token. |

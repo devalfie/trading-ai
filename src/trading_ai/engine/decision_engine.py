@@ -354,13 +354,18 @@ class DecisionEngine:
         Breaker, pre-trade gate, trading-enabled switch and submission stay in
         :meth:`on_bar` (execution), so callers can't bypass them by accident.
         """
-        if not self._can_signal(symbol):
+        # The cooldown and daily limit are entry limits: with a position open,
+        # still look, because a close signal must get through.
+        may_enter = self._can_signal(symbol)
+        if not may_enter and self._broker.get_position(symbol) is None:
             return Decision(symbol, skipped="cooldown")
         generator = self._generators.get(symbol)
         if generator is None:
             return Decision(symbol, skipped="no generator")
 
         signal = generator.generate(df_primary=df)
+        if not may_enter and (signal is None or signal.direction != SignalDirection.CLOSE):
+            return Decision(symbol, skipped="cooldown")
         if signal is None:
             return Decision(symbol, skipped="no signal")
         if on_signal is not None:
@@ -373,6 +378,15 @@ class DecisionEngine:
 
         decision = Decision(symbol, signal)
         current_pos = self._broker.get_position(symbol)
+        # A close only reduces: it is not sized, and no entry limit may stop it.
+        if signal.direction == SignalDirection.CLOSE:
+            if current_pos is None:
+                decision.skipped = "nothing to close"
+                return decision
+            decision.close_reason = "close signal"
+            if close_position is not None and self._config.trading_enabled:
+                close_position(symbol, "close signal")
+            return decision
         if self._config.close_on_reversal and current_pos is not None and (
             (signal.direction == SignalDirection.LONG and current_pos.side == OrderSide.SELL)
             or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY)
@@ -398,6 +412,8 @@ class DecisionEngine:
             portfolio   = portfolio,
             market_data = df,
             price       = signal.entry_price,
+            stops       = {s: lv["effective_stop"] for s, lv in self._exits.all_levels().items()
+                           if lv["effective_stop"] is not None},
         )
         decision.risk_result = risk_result
         decision.portfolio = portfolio
@@ -558,7 +574,7 @@ class DecisionEngine:
             return 0
         levels = {s: lv["effective_stop"] for s, lv in self._exits.all_levels().items()
                   if lv["side"] == OrderSide.BUY.value and not lv["broker_managed"]
-                  and lv["effective_stop"] is not None}
+                  and lv["effective_stop"] is not None and not self._exits.on_hold(s)}
         with self._close_lock:
             try:
                 return int(sync(levels))

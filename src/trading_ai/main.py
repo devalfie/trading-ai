@@ -952,6 +952,17 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         accruals = paper_accruals(broker_instance, provider,
                                   book=paper_book, persist=recorder is not None and bool(paper_book))
 
+    adjustments: list = []
+    if provider.name != "synthetic":
+        from trading_ai.portfolio.splits import SplitAdjuster, yfinance_splits
+        def _split_alert(message: str, sym: str, urgent: bool) -> None:
+            # "data_outage" with a symbol is the urgent "stop-loss not being checked".
+            engine.activity.record("data_outage" if urgent else "split", message,
+                                   level="critical" if urgent else "warning", symbol=sym)
+
+        adjustments = [SplitAdjuster(broker_instance, engine.exits, recorder,
+                                     yfinance_splits, alert=_split_alert)]
+
     def _on_cycle(report: CycleReport) -> None:
         if governance is not None:
             _apply_governance(governance, generators)
@@ -960,7 +971,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     service = TradingService(
         engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
         recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
-        on_cycle=_on_cycle, shadow=shadow, accruals=accruals,
+        on_cycle=_on_cycle, shadow=shadow, accruals=accruals, adjustments=adjustments,
     )
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")

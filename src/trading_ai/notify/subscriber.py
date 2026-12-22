@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 # Activity kinds that produce alerts by default. Signals are too chatty.
 DEFAULT_KINDS: frozenset[str] = frozenset({
     "order", "blocked", "breaker", "exit", "pause", "resume", "kill",
-    "funding", "reconciliation", "error", "data_outage",
+    "funding", "reconciliation", "error", "data_outage", "split",
 })
 
 _RANK: dict[str, int] = {"min": 1, "low": 2, "default": 3, "high": 4, "urgent": 5}
@@ -116,6 +116,8 @@ class NotifyingSubscriber:
             return "Funding settled", "high", ("moneybag",)
         if kind == "reconciliation":
             return "Reconciliation mismatch", "urgent", ("rotating_light",)
+        if kind == "split":
+            return f"Stock split{_on(item.symbol)}", "default", ("scissors",)
         if kind == "data_outage":
             if item.level == "critical":
                 title = "Stop-loss not being checked" if item.symbol else "Price data is down"

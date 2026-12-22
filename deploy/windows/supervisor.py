@@ -11,6 +11,8 @@ Task Scheduler starts this at boot (deploy/windows/install.ps1). It
 * records each day's intended orders before the outcome (forward_report.py);
 * scans the whole US market after each close (market_scan.py);
 * writes data/health.json and sends a phone alert (ntfy) when it gets worse;
+* says "still alive" once a day, and pings TRADING_HEARTBEAT_URL (if set) while
+  the engine answers, so an outside service can notice the laptop going silent;
 * stops cleanly when data/appliance.stop appears.
 
 Needs no network, API key or LLM. Settings come from .env or the environment:
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import os
 import secrets
 import signal
@@ -38,6 +41,7 @@ from typing import Any
 import psutil
 from loguru import logger
 
+from trading_ai.notify.base import Priority
 from trading_ai.runtime import health
 from trading_ai.runtime.lease import EXIT_LEASE_HELD
 from trading_ai.settings import apply_file_secrets, install_redaction, load_env_file
@@ -184,17 +188,36 @@ def keep_awake() -> None:
     ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | es_system_required)
 
 
-def send_alert(title: str, message: str) -> None:
+def send_alert(title: str, message: str, priority: Priority = "high",
+               tags: tuple[str, ...] = ("warning",)) -> bool:
     try:
         from trading_ai.notify.base import Alert
         from trading_ai.notify.ntfy import NtfyNotifier
 
         notifier = NtfyNotifier.from_env()
-        if notifier is not None:
-            notifier.send(Alert(title=title, message=message, priority="high",
-                                tags=("warning",), kind="appliance"))
+        if notifier is None:
+            return False
+        return bool(notifier.send(Alert(title=title, message=message, priority=priority,
+                                        tags=tags, kind="appliance")))
     except Exception as exc:  # noqa: BLE001 - alerts must never stop the supervisor
         logger.warning(f"Alert not sent: {exc}")
+        return False
+
+
+def ping_heartbeat(url: str, timeout: float = 10.0) -> bool:
+    """Tell an outside "dead man's switch" we are here. The URL is a secret: never logged."""
+    if not url.lower().startswith("https://"):
+        logger.warning("TRADING_HEARTBEAT_URL must start with https://; not pinged")
+        return False
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return bool(200 <= resp.status < 300)
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        logger.warning(f"Heartbeat ping failed: {type(exc).__name__}")
+        return False
+
+
+ALIVE_HOUR = 8      # local time: the daily "still alive" message goes out after this
 
 
 class Supervisor:
@@ -281,7 +304,8 @@ class Supervisor:
     def backup(self) -> bool:
         """One backup, then a restore into a scratch database to prove it works."""
         env = {**os.environ, "PYTHONUTF8": "1"}
-        for args in (["backup.py", "create"], ["dr_drill.py", "--no-notify", "run"]):
+        for args in (["backup.py", "create"], ["dr_drill.py", "--no-notify", "run"],
+                     ["backup.py", "copy"]):
             cmd = [sys.executable, str(ROOT / "scripts" / args[0]), *args[1:]]
             try:
                 result = subprocess.run(cmd, env=env, capture_output=True, text=True,
@@ -355,6 +379,27 @@ class Supervisor:
         logger.info(f"Market scan finished for {session}")
         return True
 
+    def still_alive(self, report: health.Report, now: datetime | None = None) -> None:
+        """One message a day. Its absence is the sign that the laptop has stopped."""
+        now = now or datetime.now().astimezone()
+        sent = Path("data/alive-sent")
+        today = now.date().isoformat()
+        if now.hour < ALIVE_HOUR or (sent.exists()
+                                     and sent.read_text(encoding="utf-8") == today):
+            return
+        engine = "answering" if probe_health(self.port) else "NOT answering"
+        worse = [f"{c.name}: {c.detail}" for c in report.checks
+                 if c.status in (health.WARN, health.CRITICAL)]
+        message = f"Engine {engine}. " + ("; ".join(worse) or "No health warnings.")
+        if send_alert("Trading laptop is alive", message, "low", ("green_circle",)):
+            sent.parent.mkdir(parents=True, exist_ok=True)
+            sent.write_text(today, encoding="utf-8")
+
+    def heartbeat(self) -> None:
+        url = os.environ.get("TRADING_HEARTBEAT_URL", "").strip()
+        if url and probe_health(self.port):    # silence is how a dead engine is noticed
+            ping_heartbeat(url)
+
     def check_health(self) -> None:
         report = health.collect()
         health.write_report(report, Path("data/health.json"))
@@ -367,6 +412,8 @@ class Supervisor:
                     send_alert(f"Appliance {c.name} {c.status}", c.detail)
             if c.status != health.UNKNOWN:
                 self._reported[c.name] = c.status
+        self.still_alive(report)
+        self.heartbeat()
 
     def _housekeeping(self) -> None:
         try:
