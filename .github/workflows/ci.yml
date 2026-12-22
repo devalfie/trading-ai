@@ -57,14 +57,14 @@ jobs:
         env:
           TRADING_AI_DATA_PROVIDER: synthetic
         run: pytest tests/ --no-cov -q
-      # The runner is an administrator, so the real install script can be used.
+      # The runner is an administrator, so the real setup script can be used.
       - name: Install, run and stop the scheduled task
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
           Set-Content -Path .env -Value "TRADING_AI_DATA_PROVIDER=synthetic" -Encoding ascii
           $python = (Get-Command python).Source
-          .\deploy\windows\install.ps1 -Python $python -NoPower
+          .\deploy\windows\setup.ps1 -Python $python -NoPower -NonInteractive
           $up = $false
           foreach ($i in 1..90) {
             try {
@@ -77,6 +77,7 @@ jobs:
           $listen | Format-Table LocalAddress, LocalPort
           if ($listen | Where-Object { $_.LocalAddress -ne "127.0.0.1" }) { throw "Not loopback only" }
           .\deploy\windows\status.ps1 -Python $python
+          .\deploy\windows\check.ps1 -Python $python
           $disk = (& $python -m trading_ai.runtime.health --json | ConvertFrom-Json).checks |
             Where-Object name -eq "disk"
           if ($disk.status -eq "unknown") { throw "Disk check failed: $($disk.detail)" }

@@ -1,0 +1,128 @@
+"""Guided settings and the plain-words check."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "appliance_configure", ROOT / "deploy" / "windows" / "configure.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module      # dataclass needs it
+    spec.loader.exec_module(module)
+    return module
+
+
+cfg = _load()
+
+
+def answers(*values: str) -> object:
+    queue: Iterator[str] = iter(values)
+    return lambda prompt: next(queue)
+
+
+def account(key: str, secret: str) -> dict[str, object]:
+    if secret != "good-secret":
+        raise PermissionError
+    return {"equity": "100000"}
+
+
+def test_set_env_keeps_the_rest_and_the_file_itself(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text("# mine\nA=1\nexport B=old\nB=older\n", encoding="utf-8")
+    before = os.stat(env).st_ino
+    cfg.set_env(env, {"B": "new", "C": "3"})
+    assert env.read_text(encoding="utf-8") == "# mine\nA=1\nB=new\nC=3\n"
+    assert os.stat(env).st_ino == before      # replacing it would lose its access rules
+
+
+def test_live_keys_are_refused_and_never_sent(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    def spy(key: str, secret: str) -> dict[str, object]:
+        sent.append(key)
+        return account(key, secret)
+
+    env = tmp_path / ".env"
+    assert not cfg.ask_alpaca(env, answers(), answers("AKLIVEKEY", ""), spy)
+    assert not sent and not env.exists()
+
+
+def test_wrong_secret_asks_again_then_saves(tmp_path: Path,
+                                            capsys: pytest.CaptureFixture[str]) -> None:
+    env = tmp_path / ".env"
+    typed = answers("PKTEST", "bad-secret", "PKTEST", "good-secret")
+    assert cfg.ask_alpaca(env, answers(), typed, account)
+    text = env.read_text(encoding="utf-8")
+    assert "ALPACA_SECRET_KEY=good-secret" in text and "TRADING_AI_BROKER=alpaca" in text
+    assert f"ALPACA_BASE_URL={cfg.PAPER_URL}" in text
+    assert "good-secret" not in capsys.readouterr().out      # secrets are never echoed
+
+
+def test_unreachable_alpaca_saves_only_if_asked(tmp_path: Path) -> None:
+    def offline(key: str, secret: str) -> dict[str, object]:
+        raise TimeoutError
+
+    env = tmp_path / ".env"
+    assert not cfg.ask_alpaca(env, answers("n"), answers("PKX", "s", ""), offline)
+    assert not env.exists()
+    assert cfg.ask_alpaca(env, answers("y"), answers("PKX", "s"), offline)
+
+
+def test_alert_topic_is_long_random_and_accepted_by_ntfy(tmp_path: Path) -> None:
+    from trading_ai.notify.ntfy import NtfyNotifier
+
+    env = tmp_path / ".env"
+    sent: list[str] = []
+    cfg.ask_alerts(env, "", answers("", "y"), lambda topic: sent.append(topic) or True)
+    topic = env.read_text(encoding="utf-8").strip().split("=", 1)[1]
+    assert sent == [topic]
+    NtfyNotifier(topic)          # long enough for the public server
+    other = tmp_path / "other.env"
+    cfg.ask_alerts(other, "", answers("skip"), lambda topic: pytest.fail("sent"))
+    assert not other.exists()
+
+
+def test_check_reports_each_part_in_plain_words(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cfg.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cfg.health, "ntp_offset", lambda server: 0.0)
+    findings = cfg.run_checks({"TRADING_AI_DATA_PROVIDER": "synthetic"}, port=1)
+    by_name = {f.what: f for f in findings}
+    assert by_name["Trading engine"].state == cfg.BROKEN
+    assert by_name["Price data"].state == cfg.BROKEN
+    assert by_name["Phone alerts"].state == cfg.OFF
+    assert by_name["Phone app access"].state == cfg.OFF
+    assert by_name["Forward record"].state == cfg.OFF
+    assert cfg.report(findings) == 1
+    assert "need attention" in capsys.readouterr().out
+
+
+def test_one_failing_check_does_not_hide_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(env: object) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(cfg, "check_alerts", boom)
+    monkeypatch.setattr(cfg, "check_prices", boom)
+    monkeypatch.setattr(cfg, "check_computer", lambda env: [])
+    names = {f.what for f in cfg.run_checks({}, port=1)}
+    assert {"Phone alerts", "Price data", "Forward record"} <= names
+
+
+def test_refused_keys_show_as_a_problem() -> None:
+    env = {"TRADING_AI_BROKER": "alpaca", "ALPACA_API_KEY": "PK", "ALPACA_SECRET_KEY": "x"}
+    assert cfg.check_broker(env, account).state == cfg.BROKEN
+    assert cfg.check_broker({}, account).state == cfg.WORKS
