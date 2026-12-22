@@ -13,25 +13,42 @@ position when one is crossed.
 * Optional default stop (``TRADING_EXIT_DEFAULT_STOP_PCT``) for positions
   with no levels, e.g. ones opened before the engine started. Off by default
   so the engine never sells holdings you opened by hand unless you ask it to.
+* Between bars the service also checks about once a minute
+  (``TRADING_EXIT_CHECK_SECONDS``). That check only sells, and only when two
+  different fresh quotes are both beyond the level, so one bad print can't.
+  It never moves a trailing stop: the backtest ratchets on bars.
 * Exits keep running while the engine is paused: pause stops new entries,
   not protection. After a kill there is nothing left to protect.
 
-Limitation: prices are checked once per cycle, so a fast move or an
-overnight gap can fill beyond the stop. Broker-side bracket orders would
-close that gap and are a planned follow-up.
+Limitation: stops live in the engine, not at the broker, so they only work
+while it runs, and a fast move or overnight gap can fill beyond the stop.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from loguru import logger
 
 from trading_ai.core.models import OrderSide, Position
+
+# Between-bar checks: how old a quote may be, how far apart the two confirming
+# quotes may be, and the fastest allowed rate (broker request limits).
+MAX_QUOTE_AGE = timedelta(seconds=180)
+CONFIRM_WINDOW = timedelta(seconds=300)
+MIN_CHECK_SECONDS = 15.0
+
+
+@dataclass(frozen=True)
+class Quote:
+    price: float
+    at: datetime                    # timezone-aware time the price traded
 
 
 class _ExitStore(Protocol):
@@ -67,6 +84,7 @@ class ExitLevels:
 class ExitConfig:
     trailing_pct: float | None = None
     default_stop_pct: float | None = None
+    check_seconds: float = 60.0      # between-bar checks; 0 = bar closes only
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> ExitConfig:
@@ -80,8 +98,14 @@ class ExitConfig:
             if not 0 < v < 1:
                 raise ValueError(f"{name} must be between 0 and 1 (e.g. 0.05 for 5%)")
             return v
+        raw = env.get("TRADING_EXIT_CHECK_SECONDS", "").strip()
+        seconds = float(raw) if raw else cls.check_seconds
+        if seconds != 0 and not (math.isfinite(seconds) and seconds >= MIN_CHECK_SECONDS):
+            raise ValueError("TRADING_EXIT_CHECK_SECONDS must be 0 (off) or at least "
+                             f"{MIN_CHECK_SECONDS:g}")
         return cls(trailing_pct=pct("TRADING_EXIT_TRAILING_PCT"),
-                   default_stop_pct=pct("TRADING_EXIT_DEFAULT_STOP_PCT"))
+                   default_stop_pct=pct("TRADING_EXIT_DEFAULT_STOP_PCT"),
+                   check_seconds=seconds)
 
 
 class ExitManager:
@@ -90,6 +114,8 @@ class ExitManager:
         self._store = store
         self._lock = threading.Lock()
         self._levels: dict[str, ExitLevels] = {}
+        # symbol -> (which level, quote time) of an unconfirmed between-bar crossing
+        self._unconfirmed: dict[str, tuple[str, datetime]] = {}
         if store is not None:
             self._load()
 
@@ -125,6 +151,7 @@ class ExitManager:
             return
         with self._lock:
             self._levels[symbol] = lv
+            self._unconfirmed.pop(symbol, None)
         self._persist(symbol, lv)
 
     def levels(self, symbol: str) -> ExitLevels | None:
@@ -168,6 +195,43 @@ class ExitManager:
                 logger.warning(f"Protective exit: {sym} {reason} at {price:.4f}")
                 close(sym, f"{reason} at {price:.4f}")
                 closed.append(sym)
+        return closed
+
+    def check_between_bars(self, positions: list[Position], quotes: Mapping[str, Quote],
+                           now: datetime,
+                           close: Callable[[str, str, float], None]) -> list[str]:
+        """
+        Sell positions whose saved stop or target is crossed by two successive
+        fresh quotes. Reads levels only: no ratchet, no default stops, no
+        clean-up, so the bar-close :meth:`check` stays in charge of those.
+        """
+        closed: list[str] = []
+        for pos in positions:
+            sym = pos.symbol
+            lv = self.levels(sym)
+            quote = quotes.get(sym)
+            if (lv is None or quote is None or pos.quantity <= 0 or lv.broker_managed
+                    or lv.side != pos.side.value):
+                continue
+            if not (math.isfinite(quote.price) and quote.price > 0
+                    and -MAX_QUOTE_AGE <= now - quote.at <= MAX_QUOTE_AGE):
+                continue                      # bad or stale: neither confirms nor clears
+            reason = self._crossed(lv, quote.price)
+            if reason is None:
+                self._unconfirmed.pop(sym, None)
+                continue
+            kind = reason.split(" ", 1)[0]    # "stop-loss" or "take-profit"
+            first = self._unconfirmed.get(sym)
+            if (first is None or first[0] != kind
+                    or quote.at - first[1] > CONFIRM_WINDOW):
+                self._unconfirmed[sym] = (kind, quote.at)
+                continue
+            if quote.at <= first[1]:
+                continue                      # the same trade again
+            del self._unconfirmed[sym]
+            logger.warning(f"Protective exit: {sym} {reason} at {quote.price:.4f}")
+            close(sym, f"{reason} at {quote.price:.4f}", quote.price)
+            closed.append(sym)
         return closed
 
     # ── internals ───────────────────────────────────────────

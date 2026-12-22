@@ -481,6 +481,22 @@ class AlpacaBroker(AbstractBroker):
         trades = self._data.get_stock_latest_trade(StockLatestTradeRequest(**params))
         return float(trades[symbol].price)
 
+    def get_latest_quotes(self, symbols: list[str]) -> dict[str, tuple[float, datetime]]:
+        """Last trade and its time for several symbols, in one request."""
+        self._require_connection()
+        from alpaca.data.requests import StockLatestTradeRequest
+
+        params: dict[str, Any] = {"symbol_or_symbols": symbols}
+        if self._data_feed:
+            params["feed"] = self._data_feed
+        trades = self._data.get_stock_latest_trade(StockLatestTradeRequest(**params))
+        out: dict[str, tuple[float, datetime]] = {}
+        for symbol, trade in trades.items():
+            at = _as_dt(getattr(trade, "timestamp", None))
+            if at is not None:
+                out[symbol] = (float(trade.price), at)
+        return out
+
     def get_asset_info(self, symbol: str) -> AssetInfo:
         self._require_connection()
         asset = self._api.get_asset(symbol)

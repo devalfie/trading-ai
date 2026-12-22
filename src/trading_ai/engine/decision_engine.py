@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -38,6 +38,7 @@ from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
     Order,
     OrderSide,
+    OrderType,
     PortfolioSnapshot,
     RiskParameters,
     Signal,
@@ -45,7 +46,7 @@ from trading_ai.core.models import (
     TimeFrame,
 )
 from trading_ai.engine.activity import ActivityLog
-from trading_ai.engine.exits import ExitConfig, ExitManager
+from trading_ai.engine.exits import ExitConfig, ExitManager, Quote
 from trading_ai.engine.reconciliation import Reconciler
 from trading_ai.engine.signal_generator import SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
@@ -300,6 +301,8 @@ class DecisionEngine:
         self._heartbeat_max_age: float | None = None
         self._activity.attach(self._bus)
         self._lock      = threading.Lock()
+        # One close at a time: the run loop's exit checks vs the API's kill switch.
+        self._close_lock = threading.RLock()
         self._running   = False
         self._paused    = False
         self._pause_reason: str | None = None
@@ -555,6 +558,26 @@ class DecisionEngine:
 
         return self._exits.check(positions, self._safe_price, close)
 
+    def check_exits_between_bars(self, quotes: Mapping[str, Quote],
+                                 now: datetime) -> list[str]:
+        """Sell-only stop/target check on fresh quotes; see ExitManager."""
+        with self._close_lock:
+            try:
+                positions = self._broker.get_positions()
+            except Exception as exc:
+                logger.warning(f"Exit check skipped, broker unavailable: {exc}")
+                return []
+
+            def close(symbol: str, reason: str, price: float) -> None:
+                self._activity.record("exit", f"Closing {symbol}: {reason}", level="warning",
+                                      symbol=symbol)
+                set_price = getattr(self._broker, "set_price", None)
+                if set_price is not None:    # paper broker fills at its last mark
+                    set_price(symbol, price)
+                self._close_position(symbol, reason=reason)
+
+            return self._exits.check_between_bars(positions, quotes, now, close)
+
     @property
     def exits(self) -> ExitManager:
         return self._exits
@@ -799,13 +822,29 @@ class DecisionEngine:
 
     def _close_position(self, symbol: str, reason: str = "") -> None:
         """Close an open position with a market order."""
+        with self._close_lock:
+            if self._close_in_flight(symbol):
+                logger.info(f"Not closing {symbol} again: a closing order is still open")
+                return
+            try:
+                order = self._broker.close_position(symbol, notes=reason)
+                if order:
+                    self._bus.publish(OrderEvent(order=order, action="created"))
+                    logger.info(f"Closed {symbol} position: {reason}")
+            except Exception as exc:
+                logger.error(f"Failed to close {symbol}: {exc}")
+
+    def _close_in_flight(self, symbol: str) -> bool:
+        """An unfilled market order against the position (bracket legs aren't market)."""
         try:
-            order = self._broker.close_position(symbol, notes=reason)
-            if order:
-                self._bus.publish(OrderEvent(order=order, action="created"))
-                logger.info(f"Closed {symbol} position: {reason}")
-        except Exception as exc:
-            logger.error(f"Failed to close {symbol}: {exc}")
+            position = self._broker.get_position(symbol)
+            if position is None:
+                return False
+            return any(o.symbol == symbol and o.order_type == OrderType.MARKET
+                       and o.side != position.side
+                       for o in self._broker.get_open_orders(symbol))
+        except Exception:
+            return False                       # can't tell: protection comes first
 
     # ── Hard limits ───────────────────────────────────────────
 

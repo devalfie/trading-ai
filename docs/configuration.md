@@ -100,6 +100,7 @@ masked as `***` in every log line.
 |---|---|---|---|
 | `TRADING_EXIT_TRAILING_PCT` |  |  | Trailing stop, 0-1. Empty = off. |
 | `TRADING_EXIT_DEFAULT_STOP_PCT` |  |  | Stop for positions without one, 0-1. |
+| `TRADING_EXIT_CHECK_SECONDS` | `60` |  | Stop/target checks between bars. 0 = bar closes only; else at least 15. |
 
 ## Order execution quality
 

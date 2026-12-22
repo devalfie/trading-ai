@@ -360,3 +360,13 @@ def test_missing_sdk_message(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(builtins, "__import__", fake)
     with pytest.raises(ImportError, match="alpaca-py"):
         alpaca_mod._import_alpaca()
+
+
+def test_latest_quotes_batches_symbols_and_skips_untimed_trades() -> None:
+    data = FakeDataClient()
+    data.get_stock_latest_trade = lambda request: {
+        "AAPL": SimpleNamespace(price=123.45, timestamp=T0),
+        "MSFT": SimpleNamespace(price=1.0, timestamp=None),
+    }
+    quotes = _broker(FakeTradingClient(), data).get_latest_quotes(["AAPL", "MSFT"])
+    assert quotes == {"AAPL": (123.45, T0)}
