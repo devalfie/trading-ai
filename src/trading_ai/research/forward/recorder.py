@@ -215,12 +215,14 @@ def _trend_orders(rule: TrendRule, book: Book,
 
 
 def _open_symbols(book: Book, names: Iterable[str]) -> set[str]:
-    """Symbols the given accounts hold once yesterday's orders have filled."""
+    """Symbols the given accounts hold, or have an order in for. A pending sell
+    still needs a bar to fill on, so it counts."""
     out: set[str] = set()
     for name in names:
         acct = book.accounts.get(name)
         if acct:
-            out |= {s for s, v in {**acct.holdings, **acct.pending}.items() if v != 0}
+            out |= {s for held in (acct.holdings, acct.pending)
+                    for s, v in held.items() if v != 0}
     return out
 
 
@@ -236,9 +238,19 @@ def _fetch_some(provider: Any, symbols: Iterable[str], start: datetime,
     return out
 
 
-def _bar_rows(df: pd.DataFrame, since: date | None) -> list[list[Any]]:
-    """Bars after ``since`` (or just the newest), each with the close before it."""
+def _bar_rows(df: pd.DataFrame, since: date | None,
+              last: date | None = None) -> list[list[Any]]:
+    """Bars after ``since`` (or just the newest), each with the close before it.
+
+    ``last`` is the symbol's newest stored bar. If it is older than ``since``
+    (a day's fetch failed), the first row spans the gap: its previous close is
+    the close of ``last``, so the missed move still counts."""
     prev = df["close"].shift(1)
+    if since is not None and last is not None and last < since:
+        known = df["close"][df.index.date <= last]
+        new = df.index[df.index.date > since]
+        if len(known) and len(new):
+            prev.loc[new[0]] = known.iloc[-1]
     keep = df.index.date > since if since is not None else df.index == df.index[-1]
     return [[t.date().isoformat(), round(float(p), 6), round(float(o), 6), round(float(c), 6)]
             for t, p, o, c in zip(df.index[keep], prev[keep], df["open"][keep],
@@ -325,9 +337,11 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
     # Only what is needed to score: the replay's other names stay out of the row.
     keep = set(bars) | ((set(pool) | scan_held) & set(every))
     previous = records[-1].asof if records else None
+    stored = {s: date.fromisoformat(rows[-1][0])
+              for r in records for s, rows in r.bars.items() if rows}
     store = FundingStore(engine)
     store.audit("engine", ACTION, "ok", target=asof.isoformat(), arms=arms,
-                bars={s: _bar_rows(every[s], previous) for s in sorted(keep)},
+                bars={s: _bar_rows(every[s], previous, stored.get(s)) for s in sorted(keep)},
                 source=getattr(provider, "name", type(provider).__name__),
                 commit=_git_commit(), symbols=sorted(symbols), shortlist=picks,
                 pool=sorted(set(pool) & set(every)), seed=SEED)

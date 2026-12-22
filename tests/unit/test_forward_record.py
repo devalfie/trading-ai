@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 import trading_ai.funding.store as funding_store
 from trading_ai.research.arena.candidates import BUILTINS, Candidate
 from trading_ai.research.forward import arms, controls, recorder, report
-from trading_ai.research.forward.book import DayRecord, next_open, replay
+from trading_ai.research.forward.book import Account, Book, DayRecord, next_open, replay
 from trading_ai.runtime.calendar import MarketCalendar, NyseTable
 
 CAL = MarketCalendar(nyse=NyseTable())
@@ -298,3 +298,22 @@ def test_report_answers_in_plain_words(db, monkeypatch):
     assert rep.yardsticks[2].beat[1] == arms.PICKERS
     text_ = report.markdown(rep)
     assert "## Is the engine ahead?" in text_ and "random pickers" in text_
+
+
+def test_a_pending_sell_still_gets_bars_to_fill_on():
+    book = Book(accounts={"scan": Account(holdings={"NVDA": 0.5}, pending={"NVDA": 0.0})})
+    assert recorder._open_symbols(book, ["scan"]) == {"NVDA"}
+
+
+def test_a_failed_fetch_does_not_lose_that_days_move(db, monkeypatch):
+    provider = FakeProvider()
+    d1, d2, d3 = dates("2026-03-02", 3)
+    record(db, monkeypatch, d1, provider, pool=("KO",))
+    frame = provider.frames["KO"]
+    provider.frames["KO"] = frame[frame.index.date != d2]     # no bar for d2 that evening
+    record(db, monkeypatch, d2, provider, pool=("KO",))
+    provider.frames["KO"] = frame
+    record(db, monkeypatch, d3, provider, pool=("KO",))
+    (row,) = recorder.load_records(db)[-1].bars["KO"]
+    assert row[0] == d3.isoformat()
+    assert row[1] == round(float(frame["close"][frame.index.date == d1].iloc[0]), 6)
