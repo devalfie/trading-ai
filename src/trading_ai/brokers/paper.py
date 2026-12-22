@@ -19,7 +19,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pandas as pd
 from loguru import logger
@@ -155,6 +155,24 @@ class PaperBroker(AbstractBroker):
                 raise ValueError("withdrawal larger than paper cash")
             self._capital += amount
         logger.info(f"PaperBroker cash adjusted by {amount:+,.2f} → {self._capital:,.2f}")
+
+    def pay_dividend(self, symbol: str, per_share: float, ex_date: date) -> float:
+        """
+        Credit a cash dividend on a position held since before ``ex_date``
+        (a short pays it). Live paper prices drop on the ex-date, so without
+        this the holding looks like it lost the money. Returns the cash moved.
+        Not for replays on adjusted prices, which already include dividends.
+        """
+        with self._lock:
+            pos = self._positions.get(symbol)
+            if pos is None or per_share <= 0 or (
+                    pos.opened_at is not None and pos.opened_at.date() >= ex_date):
+                return 0.0
+            sign = 1.0 if pos.side == OrderSide.BUY else -1.0
+            amount = sign * pos.quantity * per_share
+            self._capital += amount
+        logger.info(f"Dividend {symbol}: {amount:+,.2f} ({per_share:g}/share, ex {ex_date})")
+        return amount
 
     # ── Price Management ─────────────────────────────────────
 

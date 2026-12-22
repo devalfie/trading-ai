@@ -131,6 +131,8 @@ masked as `***` in every log line.
 | `TRADING_PORTFOLIO_SECTORS_FILE` | `config/sectors.yaml` |  | Sector map. |
 | `TRADING_PORTFOLIO_ALLOW_SHORT` | `false` |  | Allow short weights. |
 | `TRADING_PORTFOLIO_FRACTIONAL` | `false` |  | Fractional quantities. |
+| `TRADING_SWEEP_ENABLED` | `false` |  | Paper only: idle cash earns a T-bill ETF's total return. |
+| `TRADING_SWEEP_SYMBOL` | `SGOV` |  | Fund the sweep follows. |
 
 ## Deposits and withdrawals
 

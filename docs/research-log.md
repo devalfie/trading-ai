@@ -379,3 +379,24 @@ and 16 trials on TUNE buys a winner by chance. Also, `engine_study` builds a com
 engine, while `benchmark.py` builds what `trading-ai run` builds (main's TUNE Sharpe is 0.63
 after the no-new-shorts change). Future studies should use the benchmark's engine builder so
 TUNE numbers line up with the scoreboard.
+
+## R9-02 — Paper T-bill sweep and the per-trade cap, 2026-12-22
+
+Four bench stocks, live engine, no new shorts, 5+2 bps. T-bill prices are built from the
+3-month yield less a 0.15% fee (no real fund history for these years).
+
+| | TUNE 2001-2008: return / max DD | HOLDOUT 2009-2013: return / Sharpe / max DD |
+|---|---|---|
+| sweep off | +8.0% / −3.1% | +4.1% / 0.82 / −1.9% |
+| sweep on | +28.4% / −2.4% | +4.0% / 0.81 / −1.9% |
+
+The sweep is worth roughly the T-bill yield on the idle cash: large in 2001-2008, slightly
+negative (spread costs) when yields were near zero. Its Sharpe on TUNE (2.03) is not a sign of
+skill, because Sharpe here is not measured over T-bills. It is off by default.
+
+**Per-trade cap.** TUNE, 4 stocks: 5% +8.0% / −3.1%, 6% +9.6% / −3.8%, 7.5% +12.1% / −4.7%,
+10% +16.4% / −6.2%, Sharpe 0.63 throughout. On 24 stocks 10% reached −9.5%, next to the 10%
+breaker; 7.5% reached −7.2%. Picked 7.5% on TUNE. `scripts/benchmark.py`: HOLDOUT Sharpe
+0.82 → 0.82, CAGR +0.97% → +1.45%, max DD −1.9% → −2.8%; HOLDOUT2 0.21 → 0.21, −1.1% → −1.6%.
+A bigger cap is scale, not edge. **The default is still 5%**: the appliance spec (4.1) requires
+the loss-at-stop, heat and liquidity floors first.
