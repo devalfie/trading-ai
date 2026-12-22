@@ -200,3 +200,19 @@ def test_seconds_until_wraps_to_tomorrow() -> None:
     now = datetime(2026, 12, 20, 3, 0, tzinfo=UTC)
     assert backup.seconds_until("02:30", now) == pytest.approx(23.5 * 3600)
     assert backup.seconds_until("03:30", now) == pytest.approx(1800)
+
+
+def test_latest_backup_is_copied_elsewhere_and_checked(tmp_path: Path) -> None:
+    mod = backup
+    local, other = tmp_path / "backups", tmp_path / "usb"
+    local.mkdir()
+    name = mod.backup_name("sqlite", datetime(2026, 12, 22, tzinfo=UTC))
+    (local / name).write_bytes(b"data")
+    mod.write_checksum(local / name)
+    with pytest.raises(mod.BackupError, match="not there"):
+        mod.copy_latest(local, other, 7, 4)
+    assert not other.exists()
+    other.mkdir()
+    dest = mod.copy_latest(local, other, 7, 4)
+    assert dest.read_bytes() == b"data"
+    mod.check_checksum(dest)

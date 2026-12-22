@@ -65,7 +65,8 @@ def sim_service(engine: Any, provider: Any, clock: Callable[[], datetime],
                 timeframe: TimeFrame, history_days: int | None = None) -> TradingService:
     """A ``TradingService`` set up for deterministic replay (no fetch thread, no sleeps)."""
     config = ServiceConfig(timeframe=timeframe, fetch_deadline=None,
-                           history_days=history_days, stale_guard=False)
+                           history_days=history_days, stale_guard=False,
+                           closed_bars_only=False)    # tape bars are complete
     return TradingService(engine, provider, config=config, clock=clock,
                           monotonic=lambda: 0.0, sleep=lambda _s: None)
 

@@ -19,20 +19,22 @@ stop the trading loop or block an emergency stop.
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from loguru import logger
 
 from trading_ai.brokers.base import AbstractBroker
 from trading_ai.core.events import AnyEvent, EventBus, OrderEvent
-from trading_ai.core.models import Order, OrderSide, OrderType, Position
+from trading_ai.core.models import Order, OrderSide, OrderStatus, OrderType, Position
 from trading_ai.storage.store import TradingStore, utc
 
 _EPS = 1e-9
+SPLIT_PREFIX = "split:"    # order ids of stock-split book entries
 
 
 @dataclass(slots=True)
@@ -44,6 +46,14 @@ class _Lot:
     opened_at: datetime
     commission: float         # entry commission not yet charged to a trade
     signal_id: str | None
+
+
+def is_split(fill: dict[str, Any]) -> bool:
+    return str(fill.get("order_id") or "").startswith(SPLIT_PREFIX)
+
+
+def _split_id(symbol: str, ex_date: date) -> str:
+    return f"{SPLIT_PREFIX}{symbol}:{ex_date.isoformat()}"
 
 
 class TradeLedger:
@@ -67,6 +77,13 @@ class TradeLedger:
         ts = utc(fill["timestamp"]) or datetime.now(UTC)
         lot = self.lots.get(sym)
         closed: list[dict[str, Any]] = []
+
+        if is_split(fill):  # ``quantity`` is the change in share count, at no cost
+            if lot is not None and lot.quantity + qty > _EPS:
+                total = lot.quantity + qty
+                lot.avg_price *= lot.quantity / total
+                lot.quantity = total
+            return closed
 
         if lot is None or lot.quantity <= _EPS:
             self.lots[sym] = _Lot(side, qty, price, ts, commission, fill.get("signal_id"))
@@ -252,6 +269,52 @@ class TradeRecorder:
             return self.store.get_order(order_id) is not None
         except Exception:  # noqa: BLE001
             return True  # can't tell — don't re-insert
+
+    # ── Stock splits ────────────────────────────────────────
+
+    def snapshot(self, broker: AbstractBroker) -> None:
+        """Save positions and balances now (a restart restores from these)."""
+        self._safe(self._snapshot, broker)
+
+    def open_lots(self) -> dict[str, _Lot]:
+        with self._lock:
+            return dict(self.ledger.lots)
+
+    def has_split(self, symbol: str, ex_date: date) -> bool:
+        return self.store.get_order(self._split_order_id(symbol, ex_date)) is not None
+
+    def _split_order_id(self, symbol: str, ex_date: date) -> str:
+        book = hashlib.sha1(self.book.encode()).hexdigest()[:8]
+        return f"{_split_id(symbol, ex_date)}:{book}"
+
+    def record_split(self, symbol: str, ex_date: date, ratio: float) -> None:
+        """
+        Save a split as an order and a zero-price fill for the extra (or removed)
+        shares, so the ledger, reconciliation and reports agree after a restart.
+        Raises if it can't be saved: the caller has already moved the shares.
+        """
+        order_id = self._split_order_id(symbol, ex_date)
+        at = datetime(ex_date.year, ex_date.month, ex_date.day, tzinfo=UTC)  # before the open
+        with self._lock, self.store.engine.begin() as conn:
+            lot = self.ledger.lots.get(symbol)
+            if lot is None:
+                return
+            delta = lot.quantity * (ratio - 1)
+            common = {"order_id": order_id, "run_id": self.run_id, "book": self.book,
+                      "broker": self.broker_name, "symbol": symbol, "side": lot.side}
+            self.store.upsert_order(conn, {
+                **common, "mode": self.mode, "order_type": OrderType.MARKET.value,
+                "quantity": delta, "limit_price": None, "stop_price": None,
+                "time_in_force": "day", "status": OrderStatus.FILLED.value,
+                "filled_qty": delta, "filled_price": 0.0, "commission": 0.0, "slippage": 0.0,
+                "signal_id": None, "notes": f"stock split {ratio:g}-for-1", "client_id": None,
+                "strategy_id": None, "submitted_at": at, "filled_at": at,
+                "created_at": at, "updated_at": datetime.now(UTC),
+            })
+            fill = {**common, "fill_id": order_id, "quantity": delta, "price": 0.0,
+                    "commission": 0.0, "strategy_id": None, "timestamp": at}
+            self.store.insert_fill(conn, fill)
+            self.ledger.apply(fill)
 
     # ── Periodic sync ───────────────────────────────────────
 

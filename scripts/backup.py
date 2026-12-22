@@ -342,6 +342,29 @@ def _log(msg: str, **fields: object) -> None:
                       "msg": msg, **fields}), flush=True)
 
 
+def copy_latest(backup_dir: Path, copy_dir: Path, daily: int, weekly: int) -> Path:
+    """Put the newest backup somewhere else (USB drive, synced folder) and check it."""
+    latest = _resolve_backup("latest", backup_dir)
+    check_checksum(latest)
+    try:
+        if copy_dir.resolve() == backup_dir.resolve():
+            raise BackupError("The copy folder is the backup folder itself.")
+        # The folder must exist: a missing drive must not become a folder on this disk.
+        if not copy_dir.is_dir():
+            raise BackupError(f"{copy_dir} is not there. Is the drive plugged in?")
+        dest = copy_dir / latest.name
+        partial = copy_dir / (latest.name + ".part")
+        shutil.copyfile(latest, partial)
+        os.replace(partial, dest)
+        shutil.copyfile(latest.with_name(latest.name + ".sha256"),
+                        dest.with_name(dest.name + ".sha256"))
+        check_checksum(dest)
+        prune(copy_dir, daily, weekly)
+    except OSError as exc:
+        raise BackupError(f"Could not copy the backup to {copy_dir}: {exc}") from exc
+    return dest
+
+
 def run_once(target: Target, backup_dir: Path, daily: int, weekly: int) -> Path:
     path = create_backup(target, backup_dir)
     removed = prune(backup_dir, daily, weekly)
@@ -376,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--weekly", type=int, default=int(env.get("TRADING_AI_BACKUP_WEEKLY", "4")))
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("create", help="take a backup now and prune old ones")
+    sub.add_parser("copy", help="copy the newest backup to TRADING_AI_BACKUP_COPY_DIR")
     sub.add_parser("list", help="list backups, oldest first")
     v = sub.add_parser("verify", help="checksum + integrity-check a backup")
     v.add_argument("backup", nargs="?", default="latest")
@@ -395,6 +419,11 @@ def main(argv: list[str] | None = None) -> int:
         target = parse_database_url(args.db)
         if args.cmd == "create":
             run_once(target, backup_dir, args.daily, args.weekly)
+        elif args.cmd == "copy":
+            where = env.get("TRADING_AI_BACKUP_COPY_DIR", "").strip()
+            if where:
+                dest = copy_latest(backup_dir, Path(where), args.daily, args.weekly)
+                _log("backup copied", file=str(dest))
         elif args.cmd == "list":
             for p in list_backups(backup_dir):
                 print(f"{p.name}  {p.stat().st_size:>12,} bytes")

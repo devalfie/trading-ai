@@ -171,3 +171,39 @@ def test_recorder_follows_a_stop_filled_while_the_engine_was_off(tmp_path: Any) 
     rec.check()
     rec.check()
     assert paused == []
+
+
+# ── review findings on PRs 125-127 ──────────────────────────
+
+def test_stop_sync_on_another_thread_cannot_slip_into_a_close() -> None:
+    import threading
+
+    api, broker = held()
+    broker.sync_protective_stops({"AAPL": 95})
+    other = threading.Thread(target=broker.sync_protective_stops, args=({"AAPL": 95},))
+    cancel = api.cancel_order_by_id
+
+    def cancel_then_let_the_other_thread_run(order_id: str) -> None:
+        cancel(order_id)
+        if not other.is_alive() and other.ident is None:
+            other.start()
+            other.join(0.3)            # without a shared lock it re-places the stop here
+
+    api.cancel_order_by_id = cancel_then_let_the_other_thread_run  # type: ignore[method-assign]
+    broker.close_position("AAPL")
+    other.join(5)
+    assert api.log[:3] == ["stop AAPL", "cancel", "market AAPL"]
+
+
+def test_one_refused_close_does_not_stop_the_kill() -> None:
+    api, broker = held()
+    api.positions["MSFT"] = _position("MSFT", "1", "long")
+    submit = api.submit_order
+
+    def refuse_aapl(order_data: Any) -> SimpleNamespace:
+        if order_data.symbol == "AAPL":
+            raise RuntimeError("refused")
+        return submit(order_data)
+
+    api.submit_order = refuse_aapl  # type: ignore[method-assign]
+    assert [o.symbol for o in broker.close_all_positions()] == ["MSFT"]

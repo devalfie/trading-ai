@@ -174,6 +174,19 @@ class PaperBroker(AbstractBroker):
         logger.info(f"Dividend {symbol}: {amount:+,.2f} ({per_share:g}/share, ex {ex_date})")
         return amount
 
+    def apply_split(self, symbol: str, ratio: float) -> None:
+        """``ratio`` new shares for each old one; the holding's value is unchanged."""
+        with self._lock:
+            pos = self._positions.get(symbol)
+            if pos is None or ratio <= 0:
+                return
+            pos.quantity *= ratio
+            pos.avg_entry_price /= ratio
+            if pos.last_price:
+                pos.last_price /= ratio
+            if symbol in self._prices:
+                self._prices[symbol] /= ratio
+
     # ── Price Management ─────────────────────────────────────
 
     def set_price(self, symbol: str, price: float) -> None:

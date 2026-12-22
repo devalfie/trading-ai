@@ -44,6 +44,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # the update test below needs real history
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -57,14 +59,17 @@ jobs:
         env:
           TRADING_AI_DATA_PROVIDER: synthetic
         run: pytest tests/ --no-cov -q
-      # The runner is an administrator, so the real install script can be used.
+      # The runner is an administrator, so the one-line installer can be run for real:
+      # it builds .venv, registers the task and starts the engine.
       - name: Install, run and stop the scheduled task
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
           Set-Content -Path .env -Value "TRADING_AI_DATA_PROVIDER=synthetic" -Encoding ascii
-          $python = (Get-Command python).Source
-          .\deploy\windows\install.ps1 -Python $python -NoPower
+          $env:TRADING_AI_FOLDER = (Get-Location).Path
+          $env:TRADING_AI_UNATTENDED = "1"
+          Get-Content -Raw deploy\windows\bootstrap.ps1 | Invoke-Expression
+          $python = (Resolve-Path .venv\Scripts\python.exe).Path
           $up = $false
           foreach ($i in 1..90) {
             try {
@@ -77,6 +82,13 @@ jobs:
           $listen | Format-Table LocalAddress, LocalPort
           if ($listen | Where-Object { $_.LocalAddress -ne "127.0.0.1" }) { throw "Not loopback only" }
           .\deploy\windows\status.ps1 -Python $python
+          # This run uses invented prices, so the check must report that and nothing else.
+          $problems = @(.\deploy\windows\check.ps1 | Tee-Object -Variable shown |
+            Where-Object { $_ -match "^\s*PROBLEM" })
+          $shown
+          if ($problems.Count -ne 1 -or $problems[0] -notmatch "Price data") {
+            throw "Unexpected check.ps1 result"
+          }
           $disk = (& $python -m trading_ai.runtime.health --json | ConvertFrom-Json).checks |
             Where-Object name -eq "disk"
           if ($disk.status -eq "unknown") { throw "Disk check failed: $($disk.detail)" }
@@ -84,6 +96,20 @@ jobs:
             $who = (Get-Acl $path).Access.IdentityReference.Value
             if ($who -match "BUILTIN\\Users|Authenticated Users|Everyone") { throw "$path is open: $who" }
           }
+          # Update to a newer version and go back, against a local copy of the repository.
+          function Git-Checked { git -c user.name=ci -c user.email=ci@example.invalid @args; if ($LASTEXITCODE -ne 0) { throw "git $args failed" } }
+          Git-Checked checkout -q -B main
+          Git-Checked clone -q --bare . "$env:RUNNER_TEMP\origin.git"
+          Git-Checked remote set-url origin "$env:RUNNER_TEMP\origin.git"
+          Git-Checked clone -q "$env:RUNNER_TEMP\origin.git" "$env:RUNNER_TEMP\newer"
+          Set-Content "$env:RUNNER_TEMP\newer\NEWER" "newer" -Encoding ascii
+          Git-Checked -C "$env:RUNNER_TEMP\newer" add NEWER
+          Git-Checked -C "$env:RUNNER_TEMP\newer" commit -q -m newer
+          Git-Checked -C "$env:RUNNER_TEMP\newer" push -q origin main
+          .\deploy\windows\update.ps1
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path NEWER)) { throw "update.ps1 failed" }
+          .\deploy\windows\rollback.ps1
+          if ($LASTEXITCODE -ne 0 -or (Test-Path NEWER)) { throw "rollback.ps1 failed" }
           .\deploy\windows\stop.ps1
           if (-not (Select-String -Path logs\appliance.log -Pattern "Engine stopped \(exit 0\)" -Quiet)) {
             throw "The engine did not shut down cleanly"

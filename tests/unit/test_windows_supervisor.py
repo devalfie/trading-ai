@@ -6,6 +6,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -25,6 +26,7 @@ def _load() -> ModuleType:
 
 
 sup = _load()
+from trading_ai.runtime import health  # noqa: E402
 
 HOSTILE = {
     "TRADING_AI_MODE": "live",
@@ -43,6 +45,11 @@ def test_no_setting_can_start_live_trading_or_open_the_network() -> None:
     cmd = sup.engine_command(HOSTILE, 8765)
     assert "--paper" in cmd and "--live" not in cmd and "--confirm-live" not in cmd
     assert cmd[cmd.index("--api-host") + 1] == "127.0.0.1"
+
+
+def test_default_is_the_backtested_timeframe() -> None:
+    cmd = sup.engine_command({}, 8765)
+    assert cmd[cmd.index("--timeframe") + 1] == "1d"
 
 
 def test_settings_become_arguments() -> None:
@@ -142,3 +149,57 @@ def test_daily_backup_is_taken_and_restored(
         store.dispose()
     assert list((tmp_path / "data" / "backups").glob("trading-*.sqlite.gz"))
     assert not s.backup_due(1e9)          # fresh
+
+
+def test_stop_request_during_start_up_waits_for_the_trading_loop() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "appliance_entry", ROOT / "deploy" / "windows" / "engine_entry.py")
+    assert spec and spec.loader
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+    ran: list[str] = []
+
+    class Service:
+        def run_forever(self) -> None:
+            ran.append("loop")
+            stop()                      # once running, a request interrupts at once
+
+    stop = entry.StopRequest()
+    stop.guard(Service)
+    with pytest.raises(KeyboardInterrupt):
+        Service().run_forever()
+    assert ran == ["loop"]
+
+    stop = entry.StopRequest()
+    stop.guard(Service)
+    stop()                              # still starting: held, nothing is raised
+    with pytest.raises(KeyboardInterrupt):
+        Service().run_forever()
+    assert ran == ["loop"]              # delivered before any trading
+
+
+def test_still_alive_is_sent_once_a_day_after_eight(tmp_path: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    sent: list[str] = []
+    monkeypatch.setattr(sup, "send_alert", lambda title, *a: sent.append(title) or True)
+    monkeypatch.setattr(sup, "probe_health", lambda *a: True)
+    boss = sup.Supervisor()
+    report = health.Report("now", health.OK, [])
+    for hour, day in ((7, 1), (8, 1), (15, 1), (9, 2)):
+        boss.still_alive(report, datetime(2026, 12, day, hour).astimezone())
+    assert len(sent) == 2
+
+
+def test_heartbeat_pings_only_while_the_engine_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    pings: list[str] = []
+    monkeypatch.setenv("TRADING_HEARTBEAT_URL", "https://example.invalid/ping")
+    monkeypatch.setattr(sup, "ping_heartbeat", pings.append)
+    for answering in (False, True):
+        monkeypatch.setattr(sup, "probe_health", lambda *a, ok=answering: ok)
+        sup.Supervisor().heartbeat()
+    assert pings == ["https://example.invalid/ping"]
+
+
+def test_heartbeat_refuses_plain_http() -> None:
+    assert not sup.ping_heartbeat("http://example.invalid/ping")

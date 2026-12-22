@@ -164,6 +164,10 @@ class AlpacaBroker(AbstractBroker):
         # Submits whose outcome is unknown: client id -> (order, monotonic time).
         self._unsettled: dict[str, tuple[Order, float]] = {}
         self._unsettled_lock = threading.Lock()
+        self._settled: list[tuple[Order, bool]] = []   # not yet collected by the engine
+        # One order operation at a time. Without it, the run loop could put a
+        # stop back between the kill switch's cancel and its sell.
+        self._order_lock = threading.RLock()
         self._monotonic = time.monotonic
         # Opt-in: send entries as bracket orders so Alpaca itself holds the
         # stop-loss and take-profit (survives engine downtime and gaps between
@@ -313,6 +317,10 @@ class AlpacaBroker(AbstractBroker):
            retry=retry_if_not_exception_type((OrderRejectedError, OrderOutcomeUnknownError)),
            reraise=True)
     def submit_order(self, order: Order) -> Order:
+        with self._order_lock:
+            return self._submit_order(order)
+
+    def _submit_order(self, order: Order) -> Order:
         self._require_connection()
         self._block_while_unknown(order)
         order.client_id = order.client_id or new_client_id()
@@ -388,7 +396,7 @@ class AlpacaBroker(AbstractBroker):
     def _block_while_unknown(self, order: Order) -> None:
         """Raise unless every unknown order for this symbol is settled, or ``order``
         only sells down what is really held while the unknown one was a buy."""
-        self.settle_unknown(order.symbol)
+        self._settle(order.symbol)
         with self._unsettled_lock:
             waiting = [o for o, _ in self._unsettled.values() if o.symbol == order.symbol]
         if not waiting:
@@ -401,15 +409,21 @@ class AlpacaBroker(AbstractBroker):
         raise OrderOutcomeUnknownError(
             order.order_id, f"an earlier {order.symbol} order is still unsettled")
 
-    def settle_unknown(self, symbol: str | None = None) -> list[tuple[Order, bool]]:
+    def settle_unknown(self) -> list[tuple[Order, bool]]:
         """
-        Look up orders whose outcome was unknown. Returns those now settled as
-        ``(order, filled)``; ``filled`` False means nothing was bought or sold.
+        Look up orders whose outcome was unknown. Returns those settled since
+        the last call as ``(order, filled)``; ``filled`` False means nothing
+        was bought or sold.
         """
+        self._settle(None)
+        with self._unsettled_lock:
+            settled, self._settled = self._settled, []
+        return settled
+
+    def _settle(self, symbol: str | None) -> None:
         with self._unsettled_lock:
             waiting = [(k, o, t) for k, (o, t) in self._unsettled.items()
                        if symbol is None or o.symbol == symbol]
-        settled: list[tuple[Order, bool]] = []
         for key, order, since in waiting:
             state = self._lookup(order)
             if state == "found" and order.filled_qty > 0:
@@ -424,10 +438,9 @@ class AlpacaBroker(AbstractBroker):
             with self._unsettled_lock:
                 if self._unsettled.pop(key, None) is None:
                     continue          # another thread settled it first
+                self._settled.append((order, filled))
             logger.warning(f"Unknown {order.symbol} order settled: "
                            f"{'filled' if filled else 'nothing filled'}")
-            settled.append((order, filled))
-        return settled
 
     def _use_bracket(self, order: Order) -> bool:
         return (self._bracket and order.order_type == OrderType.MARKET
@@ -436,12 +449,26 @@ class AlpacaBroker(AbstractBroker):
 
     def close_position(self, symbol: str, notes: str = "") -> Order | None:
         """Cancel the symbol's open orders (stops, bracket legs holding the shares) first."""
-        try:
-            for o in self.get_open_orders(symbol):
-                self._cancel_and_wait(o.order_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(f"Could not cancel open orders for {symbol} before closing: {exc}")
-        return super().close_position(symbol, notes=notes)
+        with self._order_lock:
+            try:
+                for o in self.get_open_orders(symbol):
+                    self._cancel_and_wait(o.order_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"Could not cancel open orders for {symbol} before closing: {exc}")
+            return super().close_position(symbol, notes=notes)
+
+    def close_all_positions(self) -> list[Order]:
+        """Close every position; one failure must not leave the rest open."""
+        closed: list[Order] = []
+        for position in self.get_positions():
+            try:
+                order = self.close_position(position.symbol, notes="close_all")
+            except Exception as exc:  # noqa: BLE001
+                logger.critical(f"Could not close {position.symbol}: {exc}")
+                continue
+            if order is not None:
+                closed.append(order)
+        return closed
 
     # ── Day stops held at Alpaca ─────────────────────────────
 
@@ -486,6 +513,10 @@ class AlpacaBroker(AbstractBroker):
         """
         if not self._day_stops:
             return 0
+        with self._order_lock:
+            return self._sync_stops(levels)
+
+    def _sync_stops(self, levels: dict[str, float]) -> int:
         self._require_connection()
         from alpaca.trading import enums, requests
 

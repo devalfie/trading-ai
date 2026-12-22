@@ -7,6 +7,8 @@ money.
 
 ## Install
 
+The one-step way is in [windows-setup.md](windows-setup.md).
+
 You need Windows 10 or 11, [Python 3.11 to 3.13](https://www.python.org/downloads/)
 (tick "Add python.exe to PATH"), [Git](https://git-scm.com/download/win) and, for
 the phone, [Tailscale](https://tailscale.com/download/windows).
@@ -49,11 +51,20 @@ Optional, in `.env` in the repository folder. Restart with `stop.ps1` then
 | Variable | Default |
 |---|---|
 | `TRADING_AI_SYMBOLS` | `AAPL,MSFT` |
-| `TRADING_AI_TIMEFRAME` | `1h` |
+| `TRADING_AI_TIMEFRAME` | `1d` |
 | `TRADING_AI_BROKER` | `paper` (`alpaca` means an Alpaca **paper** account) |
 | `TRADING_AI_PAPER_BOOK` | `main` |
 | `TRADING_AI_TRADE` | `true` (`false` records signals only) |
 | `TRADING_NOTIFY_NTFY_TOPIC` | unset (set it to get phone alerts) |
+
+The default is daily bars because every backtest and the forward record use
+daily bars: the engine buys and sells on new signals once a day, shortly before
+the New York close, and still checks stop-losses about every minute. Shorter
+timeframes run, but nothing has tested how they perform.
+
+With `TRADING_NOTIFY_NTFY_TOPIC` set, the phone is alerted when no price data
+arrives at all, and when a held position has had no fresh price for 15 minutes
+in market hours (its stop-loss cannot be checked then).
 
 ## Phone and dashboard
 
@@ -86,8 +97,17 @@ logs in.
 * **Forward record**, hourly attempts, one entry per trading day: the orders each strategy
   intends, written before the outcome. `python scripts\forward_report.py report` shows it.
 * **Backup**, daily, into `data\backups`, each followed by a restore into a
-  scratch copy. Copy that folder somewhere else now and then: a backup on the same
-  disk does not survive losing the laptop.
+  scratch copy. A backup on the same disk does not survive losing the laptop, so
+  set `TRADING_AI_BACKUP_COPY_DIR` in `.env` to a folder somewhere else (a USB
+  drive, or a folder a cloud service syncs; it holds your trading history, so
+  choose one only you can read). The newest backup is copied there and checked.
+  You get an alert if the folder is missing.
+* **Still alive**: one quiet message a day, after 8 in the morning. If it stops
+  arriving, the laptop is off, offline or broken.
+* **Outside check** (optional): the laptop cannot report its own silence. Set
+  `TRADING_HEARTBEAT_URL` in `.env` to an https address from a "dead man's
+  switch" service (healthchecks.io has a free plan). It is pinged every 5
+  minutes while the engine answers, and the service emails you when pings stop.
 
 ## Laptop checklist
 
