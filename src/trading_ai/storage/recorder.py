@@ -29,7 +29,7 @@ from loguru import logger
 
 from trading_ai.brokers.base import AbstractBroker
 from trading_ai.core.events import AnyEvent, EventBus, OrderEvent
-from trading_ai.core.models import Order, OrderSide, Position
+from trading_ai.core.models import Order, OrderSide, OrderType, Position
 from trading_ai.storage.store import TradingStore, utc
 
 _EPS = 1e-9
@@ -258,6 +258,7 @@ class TradeRecorder:
     def sync(self, broker: AbstractBroker) -> None:
         """Refresh unfinished orders, then save positions and a balance snapshot."""
         self._adopt_external_fills(broker)
+        self._adopt_open_orders(broker)
         try:
             pending = self.store.open_orders(self.book)
         except Exception as exc:  # noqa: BLE001
@@ -270,6 +271,17 @@ class TradeRecorder:
                 logger.debug(f"Order {row['order_id']} status check failed: {exc}")
 
         self._safe(self._snapshot, broker)
+
+    def _adopt_open_orders(self, broker: AbstractBroker) -> None:
+        """Save resting orders (e.g. stops at the broker) so their fills are followed."""
+        try:
+            resting = [o for o in broker.get_open_orders() if o.order_type == OrderType.STOP]
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(f"Could not list open broker orders: {exc}")
+            return
+        for order in resting:
+            if not self.knows_order(order.order_id):
+                self.record_order(order)
 
     def _adopt_external_fills(self, broker: AbstractBroker) -> None:
         """

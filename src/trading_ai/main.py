@@ -723,6 +723,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             known_order=recorder.knows_order,
             on_mismatch=lambda reason: engine.pause(reason),
         )
+        recorder.sync(broker)   # first record what filled while off (stops at the broker)
         startup = reconciler.startup()
         if not startup.ok:
             warn("Positions differ from recorded history (accepted as starting point):")

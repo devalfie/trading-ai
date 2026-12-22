@@ -77,6 +77,10 @@ _STATUS_MAP: dict[str, OrderStatus] = {
 # How long an order Alpaca says it doesn't have may still be on its way.
 UNKNOWN_GRACE_SECONDS = 120.0
 
+# Client ids of the engine's own day stops, so they can be told from other orders.
+STOP_PREFIX = "stop-"
+_DONE = (OrderStatus.CANCELLED, OrderStatus.FILLED, OrderStatus.EXPIRED, OrderStatus.REJECTED)
+
 _TYPE_MAP: dict[str, OrderType] = {t.value: t for t in OrderType}
 
 
@@ -143,6 +147,7 @@ class AlpacaBroker(AbstractBroker):
         base_url:   str | None = None,
         bracket_orders: bool | None = None,
         data_feed: str | None = None,
+        day_stops: bool | None = None,
     ) -> None:
         self._api_key    = api_key    or os.environ.get("ALPACA_API_KEY", "")
         self._secret_key = secret_key or os.environ.get("ALPACA_SECRET_KEY", "")
@@ -167,6 +172,13 @@ class AlpacaBroker(AbstractBroker):
             bracket_orders = os.environ.get("TRADING_ALPACA_BRACKET_ORDERS", "").strip().lower() \
                 in ("1", "true", "yes")
         self._bracket = bracket_orders
+        # A day stop resting at Alpaca for each position with a stop level, so
+        # it is still sold if this computer sleeps or crashes that day.
+        if day_stops is None:
+            day_stops = os.environ.get("TRADING_ALPACA_DAY_STOPS", "1").strip().lower() \
+                not in ("0", "false", "no")
+        self._day_stops = day_stops
+        self._sleep = time.sleep
 
         if not self._api_key or not self._secret_key:
             raise AuthenticationError(
@@ -304,6 +316,7 @@ class AlpacaBroker(AbstractBroker):
         self._require_connection()
         self._block_while_unknown(order)
         order.client_id = order.client_id or new_client_id()
+        self._release_stops(order)
         try:
             # If this is a new short order, verify the asset supports shorting/margin.
             if order.side == OrderSide.SELL:
@@ -422,13 +435,96 @@ class AlpacaBroker(AbstractBroker):
                 and float(order.quantity).is_integer() and order.quantity >= 1)
 
     def close_position(self, symbol: str, notes: str = "") -> Order | None:
-        """Cancel the symbol's open orders (e.g. bracket legs holding the shares) first."""
+        """Cancel the symbol's open orders (stops, bracket legs holding the shares) first."""
         try:
             for o in self.get_open_orders(symbol):
-                self.cancel_order(o.order_id)
+                self._cancel_and_wait(o.order_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"Could not cancel open orders for {symbol} before closing: {exc}")
         return super().close_position(symbol, notes=notes)
+
+    # ── Day stops held at Alpaca ─────────────────────────────
+
+    def _cancel_and_wait(self, order_id: str) -> OrderStatus | None:
+        """Cancel and confirm. Returns the final status, or None if not confirmed."""
+        self.cancel_order(order_id)
+        for attempt in range(10):
+            try:
+                status = self.get_order_status(order_id).status
+            except Exception:
+                return None
+            if status in _DONE:
+                return status
+            self._sleep(0.2 * (attempt + 1) if attempt < 3 else 0.6)
+        return None
+
+    def _release_stops(self, order: Order) -> None:
+        """
+        Cancel the symbol's day stop before any other order. Alpaca holds a
+        resting stop's shares (no second sell) and refuses a buy against it as
+        a possible wash trade. ``sync_protective_stops`` puts it back.
+        """
+        if not self._day_stops or (order.client_id or "").startswith(STOP_PREFIX):
+            return
+        try:
+            stops = [o for o in self.get_open_orders(order.symbol)
+                     if (o.client_id or "").startswith(STOP_PREFIX)]
+        except Exception as exc:  # noqa: BLE001 - Alpaca still refuses the order itself
+            logger.warning(f"Could not list {order.symbol} stops before ordering: {exc}")
+            return
+        for stop in stops:
+            if self._cancel_and_wait(stop.order_id) == OrderStatus.FILLED:
+                order.status = OrderStatus.REJECTED
+                raise OrderRejectedError(order.order_id,
+                                         "the stop at Alpaca has just sold this position")
+
+    def sync_protective_stops(self, levels: dict[str, float]) -> int:
+        """
+        Make the day stops at Alpaca match ``levels`` (symbol -> stop price) for
+        the long positions held. Returns how many were placed. Stops for
+        anything no longer held or no longer wanted are cancelled.
+        """
+        if not self._day_stops:
+            return 0
+        self._require_connection()
+        from alpaca.trading import enums, requests
+
+        held = {p.symbol: p for p in self.get_positions() if p.side == OrderSide.BUY}
+        ours: dict[str, Order] = {}
+        busy: set[str] = set()
+        for o in self.get_open_orders():
+            if (o.client_id or "").startswith(STOP_PREFIX):
+                if o.symbol in held and o.symbol in levels and o.symbol not in ours:
+                    ours[o.symbol] = o
+                else:
+                    self.cancel_order(o.order_id)
+            else:
+                busy.add(o.symbol)       # a sell in progress, or a bracket leg
+        with self._unsettled_lock:
+            busy.update(o.symbol for o, _ in self._unsettled.values())
+
+        placed = 0
+        for symbol, position in held.items():
+            if symbol not in levels or symbol in busy:
+                continue
+            price = round(levels[symbol], 2)
+            current = ours.get(symbol)
+            if current is not None:
+                if (abs((current.stop_price or 0.0) - price) < 0.005
+                        and abs(current.quantity - position.quantity) < 1e-6):
+                    continue
+                if self._cancel_and_wait(current.order_id) != OrderStatus.CANCELLED:
+                    continue
+            try:
+                self._api.submit_order(order_data=requests.StopOrderRequest(
+                    symbol=symbol, qty=position.quantity, side=enums.OrderSide.SELL,
+                    time_in_force=enums.TimeInForce.DAY, stop_price=price,
+                    client_order_id=f"{STOP_PREFIX}{new_client_id()}",
+                ))
+                placed += 1
+            except Exception as exc:  # e.g. price already past the stop: the engine sells
+                logger.warning(f"No stop placed at Alpaca for {symbol} at {price}: {exc}")
+        return placed
 
     def get_recent_orders(self, since: datetime) -> list[Order]:
         """All orders since ``since``, oldest first, bracket legs flattened after their parent."""

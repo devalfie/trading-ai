@@ -272,6 +272,7 @@ class TradingService:
             report.results.append(self._process_symbol(sym, now))
 
         report.exits = list(self.engine.check_exits())
+        self.engine.sync_broker_stops()
         self._accrue(now)
         self._sync()
         report.breaker = self.engine.check_risk()
@@ -298,7 +299,9 @@ class TradingService:
                 return []
             quotes = self._quotes(symbols)
             closed = list(self.engine.check_exits_between_bars(quotes, self._now()))
-            if closed:
+            # Recorded at once, so a fill is matched even after a crash.
+            placed = self.engine.sync_broker_stops()
+            if closed or placed:
                 self._sync()
             return closed
         except Exception as exc:

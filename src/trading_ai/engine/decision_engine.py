@@ -545,6 +545,21 @@ class DecisionEngine:
         except Exception as exc:
             logger.error(f"Order event publish failed: {exc}")
 
+    def sync_broker_stops(self) -> int:
+        """Keep the broker's own stops (if it has them) in step with the exit levels."""
+        sync = getattr(self._broker, "sync_protective_stops", None)
+        if sync is None:
+            return 0
+        levels = {s: lv["effective_stop"] for s, lv in self._exits.all_levels().items()
+                  if lv["side"] == OrderSide.BUY.value and not lv["broker_managed"]
+                  and lv["effective_stop"] is not None}
+        with self._close_lock:
+            try:
+                return int(sync(levels))
+            except Exception as exc:
+                logger.warning(f"Could not update stops at the broker: {exc}")
+                return 0
+
     def settle_unknown(self) -> None:
         """Resolve orders whose outcome was unknown; a filled entry gets its stop."""
         settle = getattr(self._broker, "settle_unknown", None)
