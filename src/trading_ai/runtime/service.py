@@ -315,6 +315,7 @@ class TradingService:
             symbols = sorted(s for s, lv in self.engine.exits.all_levels().items()
                              if not lv["broker_managed"] and self.calendar.is_open(s, now))
             if not symbols:
+                self._watch_quotes([], {}, now)    # market shut: yesterday's clock stops
                 return []
             try:
                 quotes = self._quotes(symbols)
@@ -344,6 +345,9 @@ class TradingService:
                 self._data_alerted = False
                 self.engine.activity.record("data_outage", "Price data is back")
             return
+        still_open = [s for s in self.symbols if self.calendar.is_open(s, report.started_at)]
+        if len(report.results) < len(still_open):
+            return      # a retry of a few symbols says nothing about the rest
         self._cycles_without_data += 1
         # Daily cycles retry every minute; intraday ones are a bar apart.
         daily = self.config.timeframe.seconds >= TimeFrame.D1.seconds
@@ -365,9 +369,10 @@ class TradingService:
             if quote is not None and now - quote.at <= MAX_QUOTE_AGE:
                 self._quote_seen[sym] = now
                 self._quote_alerted.discard(sym)
+            # Saved levels decide this, not the broker: during a broker outage
+            # it can't say what is held, and that is when the alert matters.
             elif (now - self._quote_seen.setdefault(sym, now) >= STOPS_BLIND_AFTER
-                  and sym not in self._quote_alerted
-                  and self.engine.broker.get_position(sym) is not None):
+                  and sym not in self._quote_alerted):
                 self._quote_alerted.add(sym)
                 self.engine.activity.record(
                     "data_outage", f"No fresh price for {sym} for "

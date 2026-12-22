@@ -12,6 +12,7 @@ from trading_ai.core.models import TimeFrame
 from trading_ai.engine.exits import Quote
 from trading_ai.notify.subscriber import NotifyingSubscriber
 from trading_ai.runtime.bars import closed_bars
+from trading_ai.runtime.service import CycleReport, SymbolResult
 
 LEAD = timedelta(minutes=10)
 
@@ -104,3 +105,42 @@ def test_stops_with_no_fresh_price_raise_an_alert() -> None:
     svc._watch_quotes([sym], {}, start + timedelta(minutes=15))
     svc._watch_quotes([sym], {}, start + timedelta(minutes=16))
     assert [(a.symbol, a.level) for a in outages(svc)] == [(sym, "critical")]
+
+
+def test_broker_outage_still_alerts_that_stops_are_not_checked() -> None:
+    clock = FakeClock(ny(2026, 12, 21, 11))
+    svc = service(Provider(), clock=clock, fetch_deadline=None)
+    svc.run_cycle(now=clock.now())                        # opens a position
+    svc.provider = Down()
+
+    def gone(*_: Any) -> Any:
+        raise ConnectionError("broker down")
+
+    svc.engine.broker.get_position = lambda _sym: None    # type: ignore[method-assign]
+    svc.engine.broker.get_positions = gone                # type: ignore[method-assign]
+    for _ in range(20):
+        svc.check_exits_between_bars()
+        clock.advance(60)
+    assert [a.symbol for a in outages(svc)] == svc.symbols
+
+
+def test_no_false_alarm_on_the_first_check_of_the_next_morning() -> None:
+    clock = FakeClock(ny(2026, 12, 21, 15, 50))
+    svc = service(Provider(), clock=clock, fetch_deadline=None)
+    svc.run_cycle(now=clock.now())
+    svc.provider = Down()
+    svc.check_exits_between_bars()                        # starts the 15-minute clock
+    clock.t = ny(2026, 12, 21, 20)
+    svc.check_exits_between_bars()                        # market shut
+    clock.t = ny(2026, 12, 22, 9, 30)
+    svc.check_exits_between_bars()
+    assert outages(svc) == []
+
+
+def test_one_dead_symbol_among_good_ones_is_not_an_outage() -> None:
+    svc = service(Provider(), fetch_deadline=None)
+    svc.symbols = ["AAPL", "DEAD"]
+    now = ny(2026, 12, 21, 15, 50)
+    for _ in range(5):
+        svc._watch_data(CycleReport(now, results=[SymbolResult("DEAD", "no data")]))
+    assert outages(svc) == []
