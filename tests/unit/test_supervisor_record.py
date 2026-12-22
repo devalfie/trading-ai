@@ -1,0 +1,32 @@
+import importlib.util
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    "appliance_supervisor", ROOT / "deploy" / "windows" / "supervisor.py")
+assert spec and spec.loader
+supervisor = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(supervisor)
+
+
+def test_records_the_engine_symbols_at_most_hourly(monkeypatch):
+    commands = []
+
+    def run(cmd, **_):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1, "Not recorded: too early", "")
+
+    monkeypatch.setattr(supervisor.subprocess, "run", run)
+    monkeypatch.setenv("TRADING_AI_SYMBOLS", "SPY,QQQ")
+    monkeypatch.delenv("TRADING_AI_DATA_PROVIDER", raising=False)
+    sup = supervisor.Supervisor()
+
+    assert sup.record_forward() is False
+    assert commands[0][-3:] == ["record", "--symbols", "SPY,QQQ"]
+    assert sup.record_due(10_000.0)
+    sup._last_record_try = 10_000.0
+    assert not sup.record_due(10_060.0)
+    assert sup.record_due(13_600.0)
+    monkeypatch.setenv("TRADING_AI_DATA_PROVIDER", "synthetic")
+    assert not sup.record_due(13_600.0)
