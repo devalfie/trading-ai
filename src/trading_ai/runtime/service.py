@@ -137,6 +137,8 @@ class TradingService:
     on_cycle  : called with each CycleReport (the CLI prints it)
     accruals  : ``f(now)`` hooks that credit paper cash (T-bill sweep,
                 dividends); run before each recorder sync
+    adjustments : ``f(now)`` hooks that restate holdings (stock splits); run
+                before any new price is used
     clock / monotonic / sleep : injectable for tests
     """
 
@@ -156,6 +158,7 @@ class TradingService:
         on_cycle: Callable[[CycleReport], None] | None = None,
         shadow: Any = None,
         accruals: Sequence[Callable[[datetime], Any]] = (),
+        adjustments: Sequence[Callable[[datetime], Any]] = (),
         clock: Callable[[], datetime] | None = None,
         monotonic: Callable[[], float] | None = None,
         sleep: Callable[[float], None] | None = None,
@@ -174,6 +177,7 @@ class TradingService:
         self.lease = lease
         self.on_cycle = on_cycle
         self.accruals = tuple(accruals)
+        self.adjustments = tuple(adjustments)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._monotonic = monotonic or time.monotonic
         self._stop = threading.Event()
@@ -297,6 +301,7 @@ class TradingService:
         self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
         if symbols is None:
             symbols = [s for s in self.symbols if self.calendar.is_open(s, now)]
+        self._adjust(now)
         report = CycleReport(started_at=now)
         for sym in symbols:
             report.results.append(self._process_symbol(sym, now))
@@ -325,6 +330,7 @@ class TradingService:
             self.engine.settle_unknown()   # a late-found fill needs its stop now
             self._restore_stops()
             now = self._now()
+            self._adjust(now)
             symbols = sorted(s for s, lv in self.engine.exits.all_levels().items()
                              if not lv["broker_managed"] and self.calendar.is_open(s, now))
             if not symbols:
@@ -437,6 +443,13 @@ class TradingService:
             self._sync()
         except Exception as exc:
             logger.warning(f"Housekeeping failed: {exc}")
+
+    def _adjust(self, now: datetime) -> None:
+        for hook in self.adjustments:
+            try:
+                hook(now)
+            except Exception as exc:  # never stop trading
+                logger.warning(f"Position adjustment failed: {exc}")
 
     def _accrue(self, now: datetime) -> None:
         for hook in self.accruals:

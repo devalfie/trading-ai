@@ -373,6 +373,15 @@ class DecisionEngine:
 
         decision = Decision(symbol, signal)
         current_pos = self._broker.get_position(symbol)
+        # A close only reduces: it is not sized, and no entry limit may stop it.
+        if signal.direction == SignalDirection.CLOSE:
+            if current_pos is None:
+                decision.skipped = "nothing to close"
+                return decision
+            decision.close_reason = "close signal"
+            if close_position is not None and self._config.trading_enabled:
+                close_position(symbol, "close signal")
+            return decision
         if self._config.close_on_reversal and current_pos is not None and (
             (signal.direction == SignalDirection.LONG and current_pos.side == OrderSide.SELL)
             or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY)
@@ -398,6 +407,8 @@ class DecisionEngine:
             portfolio   = portfolio,
             market_data = df,
             price       = signal.entry_price,
+            stops       = {s: lv["effective_stop"] for s, lv in self._exits.all_levels().items()
+                           if lv["effective_stop"] is not None},
         )
         decision.risk_result = risk_result
         decision.portfolio = portfolio

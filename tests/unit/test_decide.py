@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pandas as pd
 
 from tests.unit.test_limits import _engine
+from trading_ai.core.models import OrderSide, SignalDirection
 
 BAR = pd.DataFrame({"close": [100.0], "volume": [1e6]})
 
@@ -62,3 +65,33 @@ def test_no_pyramiding_by_default() -> None:
     d = eng.decide("AAPL", BAR)
     assert d.skipped == "already positioned" and d.order is None
     assert len(broker.get_positions()) == 1
+
+
+def test_close_signal_sells_what_is_held_whatever_the_entry_limits_say() -> None:
+    eng, broker = _engine()
+    eng.on_bar("AAPL", BAR)
+    generator = eng._generators["AAPL"]
+    opening = generator.generate(df_primary=BAR)
+    generator.generate = lambda df_primary: replace(opening, direction=SignalDirection.CLOSE)
+    eng._last_signal["AAPL"] = None
+    eng._breaker.update = lambda _equity: "tripped"      # entries are blocked
+    eng.on_bar("AAPL", BAR)
+    assert broker.get_positions() == []
+
+    d = eng.decide("AAPL", BAR)
+    assert d.order is None and d.skipped == "nothing to close"
+
+
+def test_risk_check_is_told_the_real_stops() -> None:
+    eng, _ = _engine()
+    eng.exits.set_levels("MSFT", OrderSide.BUY, 100.0, 70.0, None)
+    seen: dict[str, object] = {}
+    evaluate = eng._risk.evaluate
+
+    def spy(**kwargs: object) -> object:
+        seen.update(kwargs)
+        return evaluate(**kwargs)
+
+    eng._risk.evaluate = spy
+    eng.decide("AAPL", BAR)
+    assert seen["stops"] == {"MSFT": 70.0}

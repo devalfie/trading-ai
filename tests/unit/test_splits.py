@@ -1,0 +1,121 @@
+"""A stock split must not look like a loss, and must not set off stop-losses."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pandas as pd
+import pytest
+
+from trading_ai.brokers.paper import CommissionModel, PaperBroker, SlippageModel
+from trading_ai.core.models import Order, OrderSide
+from trading_ai.engine.exits import ExitManager
+from trading_ai.governance.ledger import Fill, replay
+from trading_ai.portfolio.splits import SplitAdjuster
+from trading_ai.reporting.lots import TaxFill, fifo_gains, uk_gains
+from trading_ai.storage import TradeRecorder, TradingStore, restore_paper_account
+
+NOW = datetime.now(UTC).replace(hour=18)
+TODAY = NOW.date()
+
+
+def feed(ratio: float = 4.0, ex: date = TODAY) -> Any:
+    return lambda _sym: pd.Series([ratio], index=pd.DatetimeIndex([pd.Timestamp(ex, tz="UTC")]))
+
+
+def broker() -> PaperBroker:
+    b = PaperBroker(10_000, commission=CommissionModel(pct_fee=0), slippage=SlippageModel(0))
+    b.connect()
+    return b
+
+
+def held(tmp_path: Any) -> tuple[PaperBroker, TradeRecorder, ExitManager, TradingStore]:
+    """10 AAPL bought yesterday at 400, stop 360."""
+    store = TradingStore(f"sqlite:///{tmp_path}/t.db")
+    rec = TradeRecorder(store, broker_name="paper", mode="paper", book="paper:x")
+    rec.start(["AAPL"], 10_000)
+    b = broker()
+    b.set_price("AAPL", 400.0)
+    order = b.submit_order(Order(symbol="AAPL", side=OrderSide.BUY, quantity=10))
+    order.filled_at = NOW - timedelta(days=1)
+    rec.record_order(order)
+    b.get_position("AAPL").opened_at = order.filled_at   # type: ignore[union-attr]
+    exits = ExitManager()
+    exits.set_levels("AAPL", OrderSide.BUY, 400.0, 360.0, 480.0)
+    rec.snapshot(b)
+    return b, rec, exits, store
+
+
+def test_split_keeps_value_stops_and_records_in_step(tmp_path: Any) -> None:
+    b, rec, exits, store = held(tmp_path)
+    equity = b.get_account().equity
+    adjuster = SplitAdjuster(b, exits, rec, feed())
+    adjuster(NOW)
+    adjuster(NOW)
+    SplitAdjuster(b, exits, rec, feed())(NOW)              # as after a restart
+
+    position = b.get_position("AAPL")
+    assert position is not None and position.quantity == pytest.approx(40)
+    assert position.avg_entry_price == pytest.approx(100)
+    assert b.get_account().equity == pytest.approx(equity)
+    levels = exits.levels("AAPL")
+    assert levels is not None and (levels.stop_loss, levels.take_profit) == (90.0, 120.0)
+    assert exits.check(b.get_positions(), b.get_latest_price, lambda *_: None) == []
+    assert rec.expected_positions() == pytest.approx({"AAPL": 40})
+
+    again = TradeRecorder(store, broker_name="paper", mode="paper", book="paper:x")
+    assert again.expected_positions() == pytest.approx({"AAPL": 40})
+    restored = broker()
+    assert restore_paper_account(store, "paper:x", restored)
+    assert restored.get_position("AAPL").quantity == pytest.approx(40)  # type: ignore[union-attr]
+
+
+def test_shares_bought_after_the_split_are_left_alone(tmp_path: Any) -> None:
+    b, rec, exits, _ = held(tmp_path)
+    SplitAdjuster(b, exits, rec, feed(ex=TODAY - timedelta(days=5)))(NOW)
+    assert b.get_position("AAPL").quantity == pytest.approx(10)  # type: ignore[union-attr]
+
+
+def test_real_broker_is_adjusted_only_once_it_shows_the_new_count(tmp_path: Any) -> None:
+    b, rec, exits, _ = held(tmp_path)
+
+    class Real:                        # no apply_split: the broker does it itself
+        def get_position(self, sym: str) -> Any:
+            return b.get_position(sym)
+
+        def get_positions(self) -> Any:
+            return b.get_positions()
+
+        def get_account(self) -> Any:
+            return b.get_account()
+
+    adjuster = SplitAdjuster(Real(), exits, rec, feed())
+    adjuster(NOW)
+    assert rec.expected_positions() == pytest.approx({"AAPL": 10})
+    assert exits.levels("AAPL").stop_loss == 360.0  # type: ignore[union-attr]
+    b.apply_split("AAPL", 4.0)
+    adjuster(NOW + timedelta(minutes=11))
+    assert rec.expected_positions() == pytest.approx({"AAPL": 40})
+    assert exits.levels("AAPL").stop_loss == 90.0  # type: ignore[union-attr]
+
+
+def test_tax_reports_and_strategy_ledger_see_no_gain_from_a_split() -> None:
+    def fill(side: str, qty: str, price: str, day: int, split: bool = False) -> TaxFill:
+        return TaxFill("AAPL", side, Decimal(qty), Decimal(price), Decimal(0),
+                       datetime(2026, 3, day, 15, tzinfo=UTC), f"f{day}", split)
+
+    fills = [fill("buy", "10", "400", 2), fill("buy", "30", "0", 9, split=True),
+             fill("sell", "40", "100", 20)]
+    for report in (fifo_gains(fills, date(2026, 1, 1), date(2026, 12, 31)),
+                   uk_gains(fills, date(2026, 1, 1), date(2026, 12, 31))):
+        assert report.totals()["net"] == 0
+        assert not [ln for ln in report.lines if ln.rule == "unmatched"]
+
+    at = datetime(2026, 3, 2, tzinfo=UTC)
+    book = replay([Fill(at, "s", "AAPL", "buy", Decimal(10), Decimal(400), Decimal(0)),
+                   Fill(at, "-", "AAPL", "buy", Decimal(30), Decimal(0), Decimal(0), split=True)])
+    position = book.positions[("s", "AAPL")]
+    assert (position.qty, position.avg) == (Decimal(40), Decimal(100))
+    assert sum(book.unrealised().values()) == 0

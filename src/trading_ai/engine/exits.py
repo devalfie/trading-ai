@@ -243,6 +243,19 @@ class ExitManager:
             self._bare_alerted.add(sym)
             unprotected(sym)                   # reported, never sold on its own
 
+    def apply_split(self, symbol: str, ratio: float) -> None:
+        """Restate saved levels in post-split prices."""
+        with self._lock:
+            lv = self._levels.get(symbol)
+            if lv is None or ratio <= 0:
+                return
+            for name in ("stop_loss", "take_profit", "best_price"):
+                value = getattr(lv, name)
+                if value is not None:
+                    setattr(lv, name, value / ratio)
+            self._unconfirmed.pop(symbol, None)
+        self._persist(symbol, lv)
+
     # ── per-cycle check ─────────────────────────────────────
 
     def check(self, positions: list[Position], price_of: Callable[[str], float | None],

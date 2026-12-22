@@ -1,0 +1,136 @@
+"""
+Stock splits.
+
+After a 4-for-1 split the price is a quarter of what it was. A paper account
+that still holds the old share count looks to have lost 75%, and saved
+stop-losses sit far above the new price, so the engine would sell. This applies
+each split once to the share count, the saved stops and targets, and the trade
+ledger, before any new price is acted on.
+
+On a real broker (Alpaca) the broker changes the share count itself; only our
+stops and ledger are adjusted, and only once the broker shows the new count.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+from loguru import logger
+
+NEW_YORK = ZoneInfo("America/New_York")
+LOOKBACK = timedelta(days=30)      # covers downtime without reaching into old history
+RETRY = timedelta(minutes=10)      # after the split feed could not be read
+
+
+@dataclass(frozen=True)
+class Holding:
+    symbol: str
+    quantity: float
+    opened: date | None
+
+
+class SplitAdjuster:
+    """
+    Parameters
+    ----------
+    broker   : the paper broker, or a real one that adjusts itself
+    exits    : the engine's ExitManager (saved stops and targets)
+    recorder : TradeRecorder, or None for a throwaway paper run
+    feed     : ``feed(symbol)`` → split ratios (4.0 = 4-for-1) indexed by ex-date
+    alert    : called with a message and symbol after each adjustment
+    """
+
+    def __init__(self, broker: Any, exits: Any, recorder: Any,
+                 feed: Callable[[str], pd.Series],
+                 alert: Callable[[str, str], None] | None = None) -> None:
+        self.broker = broker
+        self.exits = exits
+        self.recorder = recorder
+        self.feed = feed
+        self.alert = alert
+        self._checked: dict[str, date] = {}
+        self._failed: dict[str, datetime] = {}
+        self._done: set[tuple[str, date]] = set()    # used when nothing is recorded
+
+    def __call__(self, now: datetime) -> None:
+        today = now.astimezone(NEW_YORK).date()
+        for held in self._holdings():
+            sym = held.symbol
+            if "-" in sym or "/" in sym or self._checked.get(sym) == today:
+                continue
+            if sym in self._failed and now - self._failed[sym] < RETRY:
+                continue
+            try:
+                series = self.feed(sym)
+                waiting = False
+                for stamp, ratio in sorted(series.items()):
+                    ex = pd.Timestamp(stamp).date()
+                    if (today - LOOKBACK <= ex <= today and math.isfinite(ratio)
+                            and ratio > 0 and ratio != 1
+                            and (held.opened is None or held.opened < ex)):
+                        applied = self._apply(held, ex, float(ratio))
+                        if applied is None:
+                            waiting = True
+                            break
+                        if applied:
+                            held = Holding(sym, held.quantity * ratio, held.opened)
+                if not waiting:
+                    self._checked[sym] = today
+                    self._failed.pop(sym, None)
+                else:
+                    self._failed[sym] = now
+            except Exception as exc:  # noqa: BLE001 - never stop the trading cycle
+                logger.warning(f"Splits: could not check {sym}: {exc}")
+                self._failed[sym] = now
+
+    def _holdings(self) -> list[Holding]:
+        try:
+            if self.recorder is not None:
+                return [Holding(s, lot.quantity, lot.opened_at.date())
+                        for s, lot in self.recorder.open_lots().items()]
+            return [Holding(p.symbol, p.quantity, p.opened_at.date() if p.opened_at else None)
+                    for p in self.broker.get_positions()]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Splits: could not list holdings: {exc}")
+            return []
+
+    def _apply(self, held: Holding, ex: date, ratio: float) -> bool | None:
+        """True = adjusted now, False = already done, None = broker not there yet."""
+        sym = held.symbol
+        if (sym, ex) in self._done:
+            return False
+        if self.recorder is not None and self.recorder.has_split(sym, ex):
+            return False
+        adjust = getattr(self.broker, "apply_split", None)
+        if adjust is None:                              # a real broker
+            position = self.broker.get_position(sym)
+            if position is not None and not math.isclose(
+                    position.quantity, held.quantity * ratio, rel_tol=1e-3):
+                return None
+        # Recorded first: if this fails nothing has moved and it is retried.
+        if self.recorder is not None:
+            self.recorder.record_split(sym, ex, ratio)
+        if adjust is not None:
+            adjust(sym, ratio)
+        self.exits.apply_split(sym, ratio)
+        if self.recorder is not None:
+            self.recorder.snapshot(self.broker)    # a restart restores from this
+        self._done.add((sym, ex))
+        message = f"{sym} split {ratio:g}-for-1 on {ex}: share count and stop-loss adjusted"
+        logger.warning(message)
+        if self.alert is not None:
+            self.alert(message, sym)
+        return True
+
+
+def yfinance_splits(symbol: str) -> pd.Series:
+    """Split history from Yahoo (free, no key)."""
+    import yfinance as yf
+
+    return yf.Ticker(symbol).splits
