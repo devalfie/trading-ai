@@ -190,26 +190,6 @@ days before, and recommends "review" when a challenger beats the champion by ≥
 (kind `shadow`, same schema) and to ntfy. Demotion stays with the promotion gates and the owner.
 It needs the conductor to wire `observe` into the live loop; until then it records nothing.
 
-## R9-01 — Is trend (tsmom 12-1) really better than the composite? 2026-12-21
-
-**Question.** PR 78 showed the shadow trend strategy at +25.6% (Sharpe 0.62) against +8.3%
-(0.28) for the live composite, 2001-2013. Is that skill, or just more time in a rising market?
-
-**Rules, fixed before any `wide20` run and before any blend was scored past 2008.** (Composite and
-trend over 2001-2013 were already known from PR 78, and `ohlcv4` tune had been read.) Windows:
-`tune` to 2008, `holdout` 2009 to Feb 2013, `later` Mar 2013 to 2022, read once. Candidates: trend
-alone, `vote` (both strategies tradable in `StrategyRouter`), `gated` (composite only in the
-trend's direction), `half_half` (two half-size accounts), `long_200d` (long above the 200-day
-average, trend's exits), `vote_long` (`vote` that never opens a short; added after the exits
-thread's no-shorts result, before the composite was scored on `wide20`). The pick is the one with the best Sharpe averaged over both price sets on
-`tune`. It is worth switching to only if, on `later`, (a) its Sharpe beats the composite's in at
-least 95% of paired block-bootstrap resamples, and (b) it also beats `always_long`, a control with
-trend's stops and sizing and no signal. (b) separates a trend edge from simply owning shares. The
-swarm's merge rule also applies: holdout Sharpe no lower and drawdown no deeper than main.
-
-**Pick, recorded before `holdout` and `later` were run:** `vote_long`, mean tune Sharpe 0.81
-(ohlcv4 0.75, wide20 0.87). Next: trend 0.77, `long_200d` 0.71, `half_half` 0.70, `vote` 0.67,
-`gated` 0.26. The live composite scores 0.31 on both.
 ## X1-01 — Exits and short selling on real prices, 2026-12-21
 
 **Setup.** Live composite (0.15) through `SimRunner`, AAPL/MSFT/IBM/GOOG daily, next-open fills,
@@ -314,7 +294,54 @@ row. The original four were a lucky draw: of 40 random 4-stock lists from the 24
 main's TUNE Sharpe and the median was 0.00. Tried on TUNE: 20 settings on two stock lists, plus
 those 40 lists. HOLDOUT was repeated once, unchanged, after the loss-limit fix landed.
 
-### R9-01 result
+## R9-02 — Pyramiding, entry threshold, source weights, regime weighting on real prices, 2026-12-21
+
+Real daily prices (AAPL, MSFT, IBM, GOOG; bokeh_sampledata) through the live engine
+(`python -m trading_ai.research.engine_study`), composite at the live settings, next-open fills,
+5+2 bps. TUNE 2001-03 → 2008-12 only; one logged HOLDOUT check for the final candidate.
+
+TUNE results (live composite: Sharpe 0.31, CAGR +0.81%, max DD −5.8%, 115 trades):
+
+| question | variants (TUNE Sharpe / max DD) | verdict |
+|---|---|---|
+| pyramiding | off 0.31 / −5.8%; on −0.55 / −10.1% | **keep off** (settles Track E 5) |
+| entry threshold | 0.10: 0.40, 0.15: 0.31, 0.20: 0.27, 0.25: 0.34, 0.35: 0.43 | no consistent pattern; keep 0.15 |
+| source weights | equal 0.44 / −3.6%; drop tsmom 0.43; drop trend 0.41; drop volume 0.40; drop stat_edge 0.33; drop price_action 0.32; drop momentum 0.26; trend+tsmom heavy 0.24; adaptive off 0.19 | equal best; momentum and the adaptive weighting carry weight |
+| regime weighting | trend-follow in trends 0.32; reversed control 0.42 | the hypothesis fails (the control beats it) → noise; option stays off |
+
+Equal weights also won in each half of TUNE (2001–04: −0.27 vs −0.49; 2005–08: 0.71 vs 0.68,
+with shallower drawdowns), so it became the final candidate. **HOLDOUT (benchmark.py, vs main
+@519b4fe): Sharpe 0.82 → 0.65, max DD −1.9% → −1.9%, HOLDOUT2 0.21 → −0.19. Rejected.** The
+TUNE gain didn't survive the unseen years, so the hand-set weights stay.
+
+Lessons: with 4 stocks the spread between variants (~0.1–0.15 Sharpe) is the size of the noise,
+and 16 trials on TUNE buys a winner by chance. Also, `engine_study` builds a composite-only
+engine, while `benchmark.py` builds what `trading-ai run` builds (main's TUNE Sharpe is 0.63
+after the no-new-shorts change). Future studies should use the benchmark's engine builder so
+TUNE numbers line up with the scoreboard.
+
+## R9-03 — Is trend (tsmom 12-1) really better than the composite? 2026-12-21
+
+**Question.** PR 78 showed the shadow trend strategy at +25.6% (Sharpe 0.62) against +8.3%
+(0.28) for the live composite, 2001-2013. Is that skill, or just more time in a rising market?
+
+**Rules, fixed before any `wide20` run and before any blend was scored past 2008.** (Composite and
+trend over 2001-2013 were already known from PR 78, and `ohlcv4` tune had been read.) Windows:
+`tune` to 2008, `holdout` 2009 to Feb 2013, `later` Mar 2013 to 2022, read once. Candidates: trend
+alone, `vote` (both strategies tradable in `StrategyRouter`), `gated` (composite only in the
+trend's direction), `half_half` (two half-size accounts), `long_200d` (long above the 200-day
+average, trend's exits), `vote_long` (`vote` that never opens a short; added after the exits
+thread's no-shorts result, before the composite was scored on `wide20`). The pick is the one with the best Sharpe averaged over both price sets on
+`tune`. It is worth switching to only if, on `later`, (a) its Sharpe beats the composite's in at
+least 95% of paired block-bootstrap resamples, and (b) it also beats `always_long`, a control with
+trend's stops and sizing and no signal. (b) separates a trend edge from simply owning shares. The
+swarm's merge rule also applies: holdout Sharpe no lower and drawdown no deeper than main.
+
+**Pick, recorded before `holdout` and `later` were run:** `vote_long`, mean tune Sharpe 0.81
+(ohlcv4 0.75, wide20 0.87). Next: trend 0.77, `long_200d` 0.71, `half_half` 0.70, `vote` 0.67,
+`gated` 0.26. The live composite scores 0.31 on both.
+
+### R9-03 result
 
 Figures below are on the engine after X1-01 (no new shorts) and the loss-limit fix, with trading
 resumed 30 days after a safety stop (`--resume-days 30`; without that, a stopped account sat idle
@@ -345,28 +372,3 @@ and it lost to `always_long` on the other lists, so it runs in shadow only.
 **Limits of the data.** `wide20` has estimated highs and lows, flat volume, and only companies that
 survived to 2022. The composite runs without ML or news sentiment, as in the benchmark. Reproduce
 with `scripts/trend_study.py` (see its docstring).
-## R9-02 — Pyramiding, entry threshold, source weights, regime weighting on real prices, 2026-12-21
-
-Real daily prices (AAPL, MSFT, IBM, GOOG; bokeh_sampledata) through the live engine
-(`python -m trading_ai.research.engine_study`), composite at the live settings, next-open fills,
-5+2 bps. TUNE 2001-03 → 2008-12 only; one logged HOLDOUT check for the final candidate.
-
-TUNE results (live composite: Sharpe 0.31, CAGR +0.81%, max DD −5.8%, 115 trades):
-
-| question | variants (TUNE Sharpe / max DD) | verdict |
-|---|---|---|
-| pyramiding | off 0.31 / −5.8%; on −0.55 / −10.1% | **keep off** (settles Track E 5) |
-| entry threshold | 0.10: 0.40, 0.15: 0.31, 0.20: 0.27, 0.25: 0.34, 0.35: 0.43 | no consistent pattern; keep 0.15 |
-| source weights | equal 0.44 / −3.6%; drop tsmom 0.43; drop trend 0.41; drop volume 0.40; drop stat_edge 0.33; drop price_action 0.32; drop momentum 0.26; trend+tsmom heavy 0.24; adaptive off 0.19 | equal best; momentum and the adaptive weighting carry weight |
-| regime weighting | trend-follow in trends 0.32; reversed control 0.42 | the hypothesis fails (the control beats it) → noise; option stays off |
-
-Equal weights also won in each half of TUNE (2001–04: −0.27 vs −0.49; 2005–08: 0.71 vs 0.68,
-with shallower drawdowns), so it became the final candidate. **HOLDOUT (benchmark.py, vs main
-@519b4fe): Sharpe 0.82 → 0.65, max DD −1.9% → −1.9%, HOLDOUT2 0.21 → −0.19. Rejected.** The
-TUNE gain didn't survive the unseen years, so the hand-set weights stay.
-
-Lessons: with 4 stocks the spread between variants (~0.1–0.15 Sharpe) is the size of the noise,
-and 16 trials on TUNE buys a winner by chance. Also, `engine_study` builds a composite-only
-engine, while `benchmark.py` builds what `trading-ai run` builds (main's TUNE Sharpe is 0.63
-after the no-new-shorts change). Future studies should use the benchmark's engine builder so
-TUNE numbers line up with the scoreboard.
