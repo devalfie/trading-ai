@@ -50,7 +50,9 @@ class ServiceConfig:
     """Seconds to wait for one symbol's bars before giving up on it this cycle
     (None = wait forever, inline: used by deterministic tests)."""
     history_days: int | None = None
-    """Bars requested per fetch (None: 60 days intraday, 365 days otherwise)."""
+    """Bars requested per fetch (None: 60 days intraday, 600 days otherwise,
+    about 400 daily bars: what the backtests use, and enough for 12-month
+    lookbacks)."""
     max_bar_age: timedelta | None = None
     """Skip a symbol whose newest bar is older than this (None: 2 bars
     intraday, 4 days for daily bars, which covers long weekends)."""
@@ -69,7 +71,7 @@ class ServiceConfig:
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
 
     def bar_history(self) -> timedelta:
-        days = self.history_days or (60 if self.timeframe in _INTRADAY_HISTORY else 365)
+        days = self.history_days or (60 if self.timeframe in _INTRADAY_HISTORY else 600)
         return timedelta(days=days)
 
     def stale_after(self) -> timedelta:
@@ -119,6 +121,8 @@ class TradingService:
     matcher   : ActivityMatcher or None
     lease     : EngineLease or None (released by :meth:`close`)
     on_cycle  : called with each CycleReport (the CLI prints it)
+    accruals  : ``f(now)`` hooks that credit paper cash (T-bill sweep,
+                dividends); run before each recorder sync
     clock / monotonic / sleep : injectable for tests
     """
 
@@ -137,6 +141,7 @@ class TradingService:
         lease: Any = None,
         on_cycle: Callable[[CycleReport], None] | None = None,
         shadow: Any = None,
+        accruals: Sequence[Callable[[datetime], Any]] = (),
         clock: Callable[[], datetime] | None = None,
         monotonic: Callable[[], float] | None = None,
         sleep: Callable[[float], None] | None = None,
@@ -154,6 +159,7 @@ class TradingService:
         self.matcher = matcher
         self.lease = lease
         self.on_cycle = on_cycle
+        self.accruals = tuple(accruals)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._monotonic = monotonic or time.monotonic
         self._stop = threading.Event()
@@ -254,6 +260,7 @@ class TradingService:
             report.results.append(self._process_symbol(sym, now))
 
         report.exits = list(self.engine.check_exits())
+        self._accrue(now)
         self._sync()
         report.breaker = self.engine.check_risk()
         if report.breaker:
@@ -264,10 +271,18 @@ class TradingService:
 
     def housekeeping(self) -> None:
         """Book-keeping that is useful even while every market is shut."""
+        self._accrue(self._now())
         try:
             self._sync()
         except Exception as exc:
             logger.warning(f"Housekeeping failed: {exc}")
+
+    def _accrue(self, now: datetime) -> None:
+        for hook in self.accruals:
+            try:
+                hook(now)
+            except Exception as exc:  # income must never stop trading
+                logger.warning(f"Paper cash accrual failed: {exc}")
 
     def _sync(self) -> None:
         if self.recorder is None:

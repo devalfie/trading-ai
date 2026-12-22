@@ -338,6 +338,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A redirected Windows console is cp1252, which cannot print the report's rules.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="replace")
     args = parse_args(argv)
     if not args.verbose:
         logging.disable(logging.CRITICAL)
@@ -350,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
     _print(rep)
     if args.json:
         Path(args.json).write_text(json.dumps({**asdict(rep), "ok": rep.ok}, indent=2,
-                                              default=str))
+                                              default=str), encoding="utf-8")
     return 0 if rep.ok else 1
 
 

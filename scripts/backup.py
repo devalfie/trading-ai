@@ -167,7 +167,7 @@ def sha256_file(path: Path) -> str:
 
 def write_checksum(path: Path) -> None:
     sidecar = path.with_name(path.name + ".sha256")
-    sidecar.write_text(f"{sha256_file(path)}  {path.name}\n")
+    sidecar.write_text(f"{sha256_file(path)}  {path.name}\n", encoding="utf-8")
     os.chmod(sidecar, 0o600)
 
 
@@ -175,13 +175,18 @@ def check_checksum(path: Path) -> None:
     sidecar = path.with_name(path.name + ".sha256")
     if not sidecar.exists():
         raise BackupError(f"No checksum file for {path.name}; refusing to trust it.")
-    expected = sidecar.read_text().split()[0]
+    expected = sidecar.read_text(encoding="utf-8").split()[0]
     if sha256_file(path) != expected:
         raise BackupError(f"Checksum mismatch for {path.name}: the file is damaged.")
 
 
+def _read_only_uri(path: Path) -> str:
+    # as_uri() gets Windows drive letters and characters like "#" or "?" right.
+    return path.resolve().as_uri() + "?mode=ro"
+
+
 def sqlite_integrity(path: Path) -> None:
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con = sqlite3.connect(_read_only_uri(path), uri=True)
     try:
         row = con.execute("PRAGMA integrity_check").fetchone()
     finally:
@@ -192,7 +197,7 @@ def sqlite_integrity(path: Path) -> None:
 
 def sqlite_summary(path: Path) -> dict[str, int]:
     """Row counts per table, for a quick human sanity check."""
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    con = sqlite3.connect(_read_only_uri(path), uri=True)
     try:
         tables = [r[0] for r in con.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
@@ -206,7 +211,8 @@ def _run(cmd: list[str]) -> None:
     exe = shutil.which(cmd[0])
     if exe is None:
         raise BackupError(f"{cmd[0]} is not installed (needed for Postgres backups).")
-    result = subprocess.run([exe, *cmd[1:]], capture_output=True, text=True)
+    result = subprocess.run([exe, *cmd[1:]], capture_output=True, text=True,
+                            encoding="utf-8", errors="replace")
     if result.returncode != 0:
         raise BackupError(f"{cmd[0]} failed: {result.stderr.strip()}")
 
@@ -234,7 +240,7 @@ def create_backup(target: Target, backup_dir: Path, now: datetime | None = None)
             if not target.path.exists():
                 raise BackupError(f"Database file {target.path} does not exist.")
             raw = tmp_dir / "snapshot.db"
-            src = sqlite3.connect(f"file:{target.path}?mode=ro", uri=True)
+            src = sqlite3.connect(_read_only_uri(target.path), uri=True)
             dst = sqlite3.connect(raw)
             try:
                 src.backup(dst)  # consistent snapshot while the engine writes

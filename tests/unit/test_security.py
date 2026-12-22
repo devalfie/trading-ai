@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -241,7 +242,8 @@ def test_rotate_replaces_in_place_and_keeps_rest(tmp_path: Path) -> None:
     assert "old-token-value" not in text and "dupe" not in text
     assert text.startswith("# my settings\n") and "TRADING_API_PORT=8765" in text
     assert len(new) >= 32
-    assert stat.S_IMODE(os.stat(env).st_mode) == 0o600
+    if sys.platform != "win32":   # Windows has no POSIX modes; install.ps1 sets ACLs
+        assert stat.S_IMODE(os.stat(env).st_mode) == 0o600
     assert not list(tmp_path.glob(".env.*.tmp"))
 
 

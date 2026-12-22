@@ -1,0 +1,103 @@
+# Running on an always-on Windows laptop
+
+The laptop runs the **paper** engine by itself: it starts at boot, restarts after
+a crash or hang, stays awake on mains power and backs itself up. No API key and
+no AI service is needed. There is no setting that makes this setup trade real
+money.
+
+## Install
+
+You need Windows 10 or 11, [Python 3.11 to 3.13](https://www.python.org/downloads/)
+(tick "Add python.exe to PATH"), [Git](https://git-scm.com/download/win) and, for
+the phone, [Tailscale](https://tailscale.com/download/windows).
+
+In PowerShell **run as administrator**:
+
+```powershell
+git clone https://github.com/devalfie/trading-ai C:\trading-ai
+cd C:\trading-ai
+powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
+```
+
+The `data` and `logs` folders and `.env` are limited to your account and
+administrators. If you create `.env` after installing, run the installer again.
+
+This creates `.venv`, registers the scheduled task `TradingAI` (at boot, whether
+or not anyone is logged on, no password stored), turns off sleep and hibernate on
+mains power, makes closing the lid do nothing on mains, and starts the engine.
+
+## Everyday commands
+
+Run from `C:\trading-ai`, each as `powershell -ExecutionPolicy Bypass -File ...`
+(`stop`, `start` and `uninstall` need an administrator window).
+
+| Script | What it does |
+|---|---|
+| `deploy\windows\status.ps1` | Task state, whether the engine answers, health report |
+| `deploy\windows\stop.ps1` | Clean stop, positions kept. Stays stopped after reboot |
+| `deploy\windows\start.ps1` | Starts it again |
+| `deploy\windows\uninstall.ps1` | Removes the task, keeps your data |
+
+Logs are in `logs\`: `appliance.log` (restarts, health, backups), `engine.log`
+and `engine-console.log`.
+
+## Settings
+
+Optional, in `.env` in the repository folder. Restart with `stop.ps1` then
+`start.ps1` after a change.
+
+| Variable | Default |
+|---|---|
+| `TRADING_AI_SYMBOLS` | `AAPL,MSFT` |
+| `TRADING_AI_TIMEFRAME` | `1h` |
+| `TRADING_AI_BROKER` | `paper` (`alpaca` means an Alpaca **paper** account) |
+| `TRADING_AI_PAPER_BOOK` | `main` |
+| `TRADING_AI_TRADE` | `true` (`false` records signals only) |
+| `TRADING_NOTIFY_NTFY_TOPIC` | unset (set it to get phone alerts) |
+
+## Phone and dashboard
+
+The API (port 8765) and dashboard (port 8050) listen on `127.0.0.1` only. Reach
+them from your own devices through Tailscale HTTPS:
+
+```powershell
+tailscale serve --bg 8765
+```
+
+Do not add a Windows Firewall rule and do not use `tailscale funnel`. To pair the
+phone, create your tokens with `.venv\Scripts\trading-ai mobile-token` (see
+[private-api.md](private-api.md)), then restart. Until then the supervisor uses a
+throwaway token, only so it can check that the engine is alive.
+
+In Tailscale's settings turn on "Run unattended", so it connects before anyone
+logs in.
+
+## What it watches
+
+* **Crash:** restart after 5 s, doubling up to 5 minutes. An alert after three in a row.
+* **Hang:** `/healthz` fails when the trading loop has not ticked for 15 minutes;
+  after four failed checks the engine is killed and restarted.
+* **Health**, every 5 minutes, written to `data\health.json`: free disk, free
+  memory, battery, clock drift (against `time.windows.com`), database integrity,
+  backup age. An alert when one gets worse. These alert only; they do not stop trading.
+* **Market scan**, after each US close: every listed stock and ETF, into `data\universe`. The first
+  run takes hours. `python scripts\market_scan.py show` prints the shortlist. The engine does not
+  trade from it yet.
+* **Forward record**, hourly attempts, one entry per trading day: the orders each strategy
+  intends, written before the outcome. `python scripts\forward_report.py report` shows it.
+* **Backup**, daily, into `data\backups`, each followed by a restore into a
+  scratch copy. Copy that folder somewhere else now and then: a backup on the same
+  disk does not survive losing the laptop.
+
+## Laptop checklist
+
+The automated tests run on a Windows server, which cannot show these. Check them
+once on the real laptop:
+
+1. Reboot and do not log in. After a few minutes the phone should connect.
+2. Close the lid on mains power for an hour; `status.ps1` should still show it running.
+3. Unplug: you should get a battery alert (needs the ntfy topic).
+4. Turn Wi-Fi off for an hour and on again: it should resume without help.
+5. Set Windows Update "active hours" so restarts happen while the market is shut.
+6. If the maker's app has a battery charge limit, turn it on; the laptop is
+   always plugged in.

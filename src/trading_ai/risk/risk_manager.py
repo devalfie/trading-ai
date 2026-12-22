@@ -14,8 +14,11 @@ Checks performed (in order):
   7.  Daily P&L loss limit
   8.  Weekly P&L loss limit
   9.  Maximum drawdown limit
-  10. Inter-position correlation limit
-  11. Risk/reward ratio >= minimum
+  10. Risk/reward ratio >= minimum
+
+The order is then sized down to fit every ceiling in ``trading_ai.risk.policy``:
+position weight, loss at stop, portfolio heat, sector, exposure and share of
+daily volume. A CLOSE signal only ever closes what is held.
 
 On any check failure:
   - Returns a RejectionResult explaining WHY
@@ -28,7 +31,9 @@ so risk rules are applied consistently regardless of strategy.
 
 from __future__ import annotations
 
+import math
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
@@ -41,10 +46,12 @@ from trading_ai.core.models import (
     OrderSide,
     OrderType,
     PortfolioSnapshot,
+    Position,
     RiskParameters,
     Signal,
     SignalDirection,
 )
+from trading_ai.risk import policy
 from trading_ai.risk.position_sizer import PositionSizer
 
 # ══════════════════════════════════════════════════════════════
@@ -96,8 +103,15 @@ class RiskManager:
         self,
         params:     RiskParameters | None = None,
         event_bus:  EventBus | None = None,
+        max_etf_position_pct: float | None = None,
     ) -> None:
-        self.params     = params or RiskParameters()
+        self.params     = policy.clamp_params(params or RiskParameters())
+        # Broad ETFs may be allowed more than single stocks (default: the same).
+        self._etf_pct   = (self.params.max_position_size_pct if max_etf_position_pct is None
+                           else policy.clamp("max_etf_position_pct", max_etf_position_pct,
+                                             policy.MAX_BROAD_ETF_WEIGHT))
+        # Entry price and stop of the last approved order per symbol, for heat.
+        self._approved: dict[str, tuple[float, float | None]] = {}
         self.event_bus  = event_bus
         self._sizer     = PositionSizer(self.params)
         self._lock      = threading.Lock()
@@ -113,7 +127,7 @@ class RiskManager:
         # Historical win-rate tracking for Kelly
         self._trade_history: list[float] = []   # signed PnL per closed trade
 
-        logger.info(f"RiskManager initialised: {params}")
+        logger.info(f"RiskManager initialised: {self.params}")
 
     # ── Emergency controls ───────────────────────────────────
 
@@ -143,6 +157,7 @@ class RiskManager:
         portfolio: PortfolioSnapshot,
         market_data: pd.DataFrame | None = None,
         price:     float | None          = None,
+        stops:     Mapping[str, float] | None = None,
     ) -> RiskCheckResult:
         """
         Run all risk checks on a signal and, if approved, produce a sized Order.
@@ -153,10 +168,17 @@ class RiskManager:
         portfolio   : Current portfolio state (immutable snapshot)
         market_data : Recent OHLCV bars for ATR sizing / vol checks
         price       : Current price override (else uses signal.entry_price)
+        stops       : Current stop price per held symbol, if the caller knows them
         """
         self.update_pnl(portfolio)
         checks_run = []
         adjustments: dict[str, str] = {}
+
+        # ── Exits: only ever reduce, so no entry limit applies ──
+        if signal.direction == SignalDirection.CLOSE:
+            return self._close(signal, portfolio)
+        if signal.direction not in (SignalDirection.LONG, SignalDirection.SHORT):
+            return self._reject(f"{signal.direction.value} signal opens nothing", ["direction"])
 
         # ── 0. Emergency stop ────────────────────────────────
         checks_run.append("emergency_stop")
@@ -173,9 +195,10 @@ class RiskManager:
 
         # ── 2. Max open positions ────────────────────────────
         checks_run.append("max_positions")
-        current_symbols = {p.symbol for p in portfolio.positions}
-        is_new_position  = signal.symbol not in current_symbols
-        if is_new_position and len(portfolio.positions) >= self.params.max_open_positions:
+        held = [p for p in portfolio.positions if not policy.is_cash_sweep(p.symbol)]
+        is_new_position  = signal.symbol not in {p.symbol for p in portfolio.positions}
+        if (is_new_position and not policy.is_cash_sweep(signal.symbol)
+                and len(held) >= self.params.max_open_positions):
             return self._reject(
                 f"Max positions ({self.params.max_open_positions}) reached",
                 checks_run,
@@ -214,9 +237,13 @@ class RiskManager:
 
         # ── 6. Portfolio exposure ────────────────────────────
         checks_run.append("portfolio_exposure")
-        if portfolio.exposure >= self.params.max_portfolio_exposure:
+        book = self._book(portfolio, stops or {})
+        exposure = (sum(v for s, (v, _) in book.items() if not policy.is_cash_sweep(s))
+                    / portfolio.equity if portfolio.equity > 0 else 0.0)
+        if (not policy.is_cash_sweep(signal.symbol)
+                and exposure >= self.params.max_portfolio_exposure):
             return self._reject(
-                f"Portfolio exposure {portfolio.exposure:.1%} >= "
+                f"Portfolio exposure {exposure:.1%} >= "
                 f"limit {self.params.max_portfolio_exposure:.1%}",
                 checks_run,
             )
@@ -232,11 +259,18 @@ class RiskManager:
         # ── 8. Sufficient cash ───────────────────────────────
         checks_run.append("sufficient_capital")
         entry_price  = price or signal.entry_price or 1.0
+        if not (math.isfinite(entry_price) and entry_price > 0 and portfolio.equity > 0):
+            return self._reject("No usable price or equity", checks_run)
+        symbol = signal.symbol.upper()
+        cap = (1.0 if policy.is_cash_sweep(symbol)
+               else self._etf_pct if symbol in policy.BROAD_ETFS
+               else self.params.max_position_size_pct)
         sizing       = self._sizer.calculate(
             equity     = portfolio.equity,
             price      = entry_price,
             df         = market_data,
             confidence = signal.confidence,
+            max_position_pct = cap,
         )
         quantity     = sizing["quantity"]
         cost         = quantity * entry_price
@@ -276,10 +310,31 @@ class RiskManager:
             adjustments["take_profit"] = (f"set at {self.params.min_risk_reward}R: "
                                           f"{take_profit:.4f}")
 
+        # ── Hard ceilings: shrink to fit, or refuse ──────────
+        checks_run.append("risk_envelope")
+        wrong_side = stop_loss is not None and (
+            stop_loss >= entry_price if side == OrderSide.BUY else stop_loss <= entry_price)
+        if not policy.is_cash_sweep(symbol) and (stop_loss is None or wrong_side):
+            return self._reject(f"No protective stop on the losing side of {entry_price:.4f}",
+                                checks_run)
+        adv = policy.average_dollar_volume(market_data)
+        if adv is None:
+            return self._reject(f"Liquidity unknown: need {policy.MIN_ADV_DAYS} days of "
+                                "price and volume", checks_run)
+        rooms = self._rooms(symbol, cap, entry_price, stop_loss, adv, portfolio.equity, book)
+        limit_name, most = min(rooms.items(), key=lambda kv: kv[1])
+        if quantity > most:
+            adjustments["quantity"] = f"reduced from {quantity:.4f} to {most:.4f} ({limit_name})"
+            quantity = most
+        quantity = math.floor(quantity * 10_000) / 10_000   # rounding up could break a ceiling
+        if quantity * entry_price < 1.0:
+            return self._reject(f"No room left under the {limit_name} limit", checks_run)
+        self._approved[symbol] = (entry_price, stop_loss)
+
         order = Order(
             symbol    = signal.symbol,
             side      = side,
-            quantity  = round(quantity, 4),
+            quantity  = quantity,
             order_type = OrderType.MARKET,
             signal_id  = signal.signal_id,
             strategy_id = (signal.metadata or {}).get("strategy_id"),
@@ -301,6 +356,86 @@ class RiskManager:
             checks_run=tuple(checks_run),
             adjustments=adjustments,
         )
+
+    # ── Envelope ─────────────────────────────────────────────
+
+    def _close(self, signal: Signal, portfolio: PortfolioSnapshot) -> RiskCheckResult:
+        """An order for exactly the held quantity; nothing if flat."""
+        pos: Position | None = next(
+            (p for p in portfolio.positions if p.symbol == signal.symbol), None)
+        if pos is None or not pos.quantity:
+            return self._reject("Close signal with no open position", ["close"])
+        order = Order(
+            symbol=signal.symbol,
+            side=OrderSide.SELL if pos.side == OrderSide.BUY else OrderSide.BUY,
+            quantity=abs(pos.quantity),
+            order_type=OrderType.MARKET,
+            signal_id=signal.signal_id,
+            strategy_id=(signal.metadata or {}).get("strategy_id"),
+            notes="close signal",
+        )
+        return RiskCheckResult(RiskCheckStatus.APPROVED, order, checks_run=("close",))
+
+    def _book(self, portfolio: PortfolioSnapshot,
+              stops: Mapping[str, float]) -> dict[str, tuple[float, float]]:
+        """
+        symbol -> (value, money lost if its stop is hit), for positions and for
+        entry orders still waiting to fill (several can be sent before any fill).
+        """
+        book: dict[str, tuple[float, float]] = {}
+
+        def add(symbol: str, qty: float, price: float, side: OrderSide,
+                stop: float | None) -> None:
+            symbol = symbol.upper()
+            if stop is None:
+                loss = price * policy.UNKNOWN_STOP_DISTANCE
+            else:  # a stop beyond the price (locked-in gain) risks nothing
+                loss = max(0.0, price - stop if side == OrderSide.BUY else stop - price)
+            if policy.is_cash_sweep(symbol):
+                loss = 0.0
+            book[symbol] = (qty * price, qty * loss)
+
+        for p in portfolio.positions:
+            stop = stops.get(p.symbol, p.stop_loss)
+            if stop is None:
+                stop = self._approved.get(p.symbol.upper(), (0.0, None))[1]
+            add(p.symbol, abs(p.quantity), p.last_price or p.avg_entry_price, p.side, stop)
+        for o in portfolio.open_orders:
+            symbol = o.symbol.upper()
+            if symbol in book:
+                continue  # an exit or a partly filled entry
+            price, stop = self._approved.get(symbol, (0.0, None))
+            price = o.limit_price or price
+            if price:
+                add(symbol, o.quantity, price, o.side, o.stop_loss or stop)
+            else:  # unknown order (e.g. placed by hand): assume a full position
+                value = policy.weight_ceiling(symbol) * portfolio.equity
+                add(symbol, value, 1.0, o.side, None)
+        return book
+
+    def _rooms(self, symbol: str, cap: float, price: float, stop: float | None, adv: float,
+               equity: float, book: dict[str, tuple[float, float]]) -> dict[str, float]:
+        """Largest quantity each ceiling still allows."""
+        held_value = book.get(symbol, (0.0, 0.0))[0]
+        total = sum(v for v, _ in book.values())
+        rooms = {
+            "position weight": (cap * equity - held_value) / price,
+            "no margin": (policy.MAX_GROSS_EXPOSURE * equity - total) / price,
+            "daily volume": policy.MAX_ADV_PARTICIPATION * adv / price,
+        }
+        if not policy.is_cash_sweep(symbol) and stop is not None:
+            distance = abs(price - stop)
+            held_loss = book.get(symbol, (0.0, 0.0))[1]
+            heat = sum(r for _, r in book.values())
+            invested = sum(v for s, (v, _) in book.items() if not policy.is_cash_sweep(s))
+            rooms["loss at stop"] = (policy.MAX_LOSS_AT_STOP * equity - held_loss) / distance
+            rooms["portfolio heat"] = (policy.MAX_PORTFOLIO_HEAT * equity - heat) / distance
+            rooms["exposure"] = (self.params.max_portfolio_exposure * equity - invested) / price
+            sector = policy.sector_of(symbol)
+            if sector is not None:
+                used = sum(v for s, (v, _) in book.items() if policy.sector_of(s) == sector)
+                rooms["sector"] = (policy.MAX_SECTOR_WEIGHT * equity - used) / price
+        return {name: max(0.0, qty) for name, qty in rooms.items()}
 
     # ── Portfolio state updates ──────────────────────────────
 

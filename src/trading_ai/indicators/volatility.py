@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from trading_ai.core.exceptions import InsufficientDataError
+from trading_ai.indicators.cache import memoize
 
 
 def _require_bars(df: pd.DataFrame, minimum: int, name: str) -> None:
@@ -24,6 +25,7 @@ def _require_bars(df: pd.DataFrame, minimum: int, name: str) -> None:
 #  Average True Range (ATR)
 # ══════════════════════════════════════════════════════════════
 
+@memoize
 def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     """
     Average True Range — measures market volatility.
@@ -155,6 +157,7 @@ def donchian_channels(df: pd.DataFrame, period: int = 20) -> pd.DataFrame:
 #  Historical Volatility
 # ══════════════════════════════════════════════════════════════
 
+@memoize
 def historical_volatility(
     df: pd.DataFrame,
     period:  int = 20,

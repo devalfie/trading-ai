@@ -59,7 +59,6 @@ def run_status(env_path: Path) -> None:
     optional = [
         ("torch",                "Deep learning"),
         ("stable_baselines3",    "RL — PPO"),
-        ("lightgbm",             "ML — LightGBM"),
         ("alpaca",               "Alpaca broker"),
         ("vaderSentiment",       "Sentiment (VADER)"),
         ("shap",                 "SHAP explainability"),

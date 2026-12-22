@@ -232,6 +232,66 @@ only 1 short, so it adds almost no evidence.
 - A 5-day time stop looks excellent in tuning (Sharpe 0.86) and is noise: 4 and 6 days give
   0.48 and 0.41.
 
+## H7-01 — Buying the strongest S&P 500 stocks (cross-sectional momentum), 2026-12-21
+
+**Setup.** `strategies/xsmom.py`: on the first trading day of each month, rank the index members of
+that day by past return, buy the top N, keep each until it falls out of the top 2N. Through the live
+engine (`SimRunner`), default risk limits, 5% per trade, long only, next-open fills, 5+2 bps, fresh
+$100k per window. Stocks come from the price corpus with point-in-time membership.
+Tuning windows only: 2006-02 → 2008-12 and 2020-02 → 2022-12. 18 variants tried.
+Reproduce: `python research/experiments/xsmom/study.py tune` (also `signal`, `control NAME`).
+
+| variant (15 stocks, 12-1 month return, 200-day market filter unless stated) | pooled Sharpe | 2006-08 return / max DD | 2020-22 return / max DD |
+|---|---:|---|---|
+| 100-day filter | -0.10 | -19.1% / -19.2%, stopped 2006-05 | +6.4% / -31.0%, stopped 2020-06 |
+| calm half, top 5 | -0.27 | -1.7% / -5.7% | -5.7% / -7.8% |
+| calm half, top 5, daily filter | -0.29 | -5.0% / -6.5% | -2.4% / -6.4% |
+| top 5 | -0.53 | -12.4% / -12.4%, stopped 2006-07 | -10.0% / -13.6%, stopped 2021-07 |
+| top 5, daily filter | -0.55 | -13.1% / -13.1%, stopped 2006-09 | -8.9% / -13.6%, stopped 2021-07 |
+| calm half | -0.56 | -13.2% / -19.6%, stopped 2006-07 | -14.9% / -17.2%, stopped 2020-03 |
+| wide buffer | -0.64 | -15.9% / -18.8%, stopped 2006-05 | -15.4% / -17.4%, stopped 2020-03 |
+| stop 8 ATR | -0.69 | -26.9% / -27.2%, stopped 2006-06 | -12.5% / -17.4%, stopped 2020-02 |
+| 9-1 | -0.69 | -16.4% / -21.4%, stopped 2006-05 | -14.8% / -17.7%, stopped 2020-03 |
+| 6-1 | -0.70 | -16.9% / -21.3%, stopped 2006-05 | -11.2% / -14.9%, stopped 2020-02 |
+| risk-adjusted | -0.82 | -16.7% / -16.7%, stopped 2006-05 | -9.2% / -11.8%, stopped 2020-02 |
+| 12-0 | -0.82 | -22.4% / -23.9%, stopped 2006-06 | -10.4% / -14.6%, stopped 2020-02 |
+| top 10 | -0.87 | -14.8% / -14.9%, stopped 2006-05 | -11.2% / -11.9%, stopped 2020-03 |
+| no market filter | -0.87 | -19.1% / -19.2%, stopped 2006-05 | -15.8% / -17.8%, stopped 2020-03 |
+| base 12-1, top 15, market filter | -0.87 | -19.1% / -19.2%, stopped 2006-05 | -15.8% / -17.8%, stopped 2020-03 |
+| daily filter | -0.89 | -14.8% / -14.8%, stopped 2006-06 | -8.8% / -10.9%, stopped 2020-02 |
+| no buffer | -0.94 | -17.2% / -17.2%, stopped 2006-05 | -16.2% / -18.1%, stopped 2020-03 |
+| stop 2 ATR | -1.00 | -18.4% / -18.6%, stopped 2006-06 | -13.4% / -15.3%, stopped 2020-03 |
+
+"Stopped" means the 10% drawdown breaker paused trading in that month; the engine then stays paused
+until someone resumes it, so later months say little about the strategy. The drawdown can pass 10%
+because the breaker leaves open positions to their stops.
+
+SPY over the same windows: −29.7% (max DD −51.8%) and +23.8% (max DD −33.7%).
+
+**Is it the ranking or the limits?** The ranking. Two checks that the breaker cannot distort:
+- *Picks against the average member, next month, no costs, stops or limits (70 months).* Top 10% by
+  12-1 return: −0.43% a month (t −1.0). 6-1: −0.17% (t −0.4). Risk-adjusted: −0.60% (t −1.5). Calm
+  half only: −0.07% (t −0.2). None is positive.
+- *Random picks in the least bad steady setup (calm half, top 5; never stopped).* Pooled Sharpe −0.27
+  against a median of +0.24 for 20 random draws from the same stocks. Momentum lost to all 20. It also
+  traded more (105 round trips against roughly 80), which explains only a small part at 7 bps a side.
+
+**Verdict: rejected on tuning data.** No variant made money over the two windows together, so there
+was no candidate and **HOLDOUT, HOLDOUT2 and the 2023-26 vault were not opened** for this idea.
+`xsmom` is not in the strategy registry, so no config can run it.
+
+**Caveats.**
+- Both windows contain a crash and a sharp rebound (2008, 2020), the known worst case for momentum,
+  and are only six years. This does not show momentum never works; it shows no case for it here.
+- Members with no prices (about 7-21%, mostly bought or failed companies) are left out. That normally
+  flatters a long-only result, and the result is still negative.
+- No tuning data for 2009-2019: 2009-2017 is held out and 2018 is missing.
+- A stock that stops trading is sold at its last price.
+
+**Also found.** A strategy that emits `SignalDirection.CLOSE` through `DecisionEngine` opens a new
+short when it holds nothing, even with shorts off: `RiskManager.evaluate` treats anything that is not
+LONG as a sell order. No strategy emits CLOSE today. `xsmom` exits with a very low conviction SHORT.
+
 ## R9-01 — Why most of the cash sits idle, and what investing more does (real prices), 2026-12-21
 
 Live engine through the sim core on main 7c95f22, just before new shorts were turned off by
@@ -293,3 +353,150 @@ per-trade cap and the $50k position cap, so it needs the owner's approval.
 row. The original four were a lucky draw: of 40 random 4-stock lists from the 24, only 12% matched
 main's TUNE Sharpe and the median was 0.00. Tried on TUNE: 20 settings on two stock lists, plus
 those 40 lists. HOLDOUT was repeated once, unchanged, after the loss-limit fix landed.
+
+## R9-02 — Pyramiding, entry threshold, source weights, regime weighting on real prices, 2026-12-21
+
+Real daily prices (AAPL, MSFT, IBM, GOOG; bokeh_sampledata) through the live engine
+(`python -m trading_ai.research.engine_study`), composite at the live settings, next-open fills,
+5+2 bps. TUNE 2001-03 → 2008-12 only; one logged HOLDOUT check for the final candidate.
+
+TUNE results (live composite: Sharpe 0.31, CAGR +0.81%, max DD −5.8%, 115 trades):
+
+| question | variants (TUNE Sharpe / max DD) | verdict |
+|---|---|---|
+| pyramiding | off 0.31 / −5.8%; on −0.55 / −10.1% | **keep off** (settles Track E 5) |
+| entry threshold | 0.10: 0.40, 0.15: 0.31, 0.20: 0.27, 0.25: 0.34, 0.35: 0.43 | no consistent pattern; keep 0.15 |
+| source weights | equal 0.44 / −3.6%; drop tsmom 0.43; drop trend 0.41; drop volume 0.40; drop stat_edge 0.33; drop price_action 0.32; drop momentum 0.26; trend+tsmom heavy 0.24; adaptive off 0.19 | equal best; momentum and the adaptive weighting carry weight |
+| regime weighting | trend-follow in trends 0.32; reversed control 0.42 | the hypothesis fails (the control beats it) → noise; option stays off |
+
+Equal weights also won in each half of TUNE (2001–04: −0.27 vs −0.49; 2005–08: 0.71 vs 0.68,
+with shallower drawdowns), so it became the final candidate. **HOLDOUT (benchmark.py, vs main
+@519b4fe): Sharpe 0.82 → 0.65, max DD −1.9% → −1.9%, HOLDOUT2 0.21 → −0.19. Rejected.** The
+TUNE gain didn't survive the unseen years, so the hand-set weights stay.
+
+Lessons: with 4 stocks the spread between variants (~0.1–0.15 Sharpe) is the size of the noise,
+and 16 trials on TUNE buys a winner by chance. Also, `engine_study` builds a composite-only
+engine, while `benchmark.py` builds what `trading-ai run` builds (main's TUNE Sharpe is 0.63
+after the no-new-shorts change). Future studies should use the benchmark's engine builder so
+TUNE numbers line up with the scoreboard.
+
+## R9-02 — Paper T-bill sweep and the per-trade cap, 2026-12-22
+
+Four bench stocks, live engine, no new shorts, 5+2 bps. T-bill prices are built from the
+3-month yield less a 0.15% fee (no real fund history for these years).
+
+| | TUNE 2001-2008: return / max DD | HOLDOUT 2009-2013: return / Sharpe / max DD |
+|---|---|---|
+| sweep off | +8.0% / −3.1% | +4.1% / 0.82 / −1.9% |
+| sweep on | +28.4% / −2.4% | +4.0% / 0.81 / −1.9% |
+
+The sweep is worth roughly the T-bill yield on the idle cash: large in 2001-2008, slightly
+negative (spread costs) when yields were near zero. Its Sharpe on TUNE (2.03) is not a sign of
+skill, because Sharpe here is not measured over T-bills. It is off by default.
+
+**Per-trade cap.** TUNE, 4 stocks: 5% +8.0% / −3.1%, 6% +9.6% / −3.8%, 7.5% +12.1% / −4.7%,
+10% +16.4% / −6.2%, Sharpe 0.63 throughout. On 24 stocks 10% reached −9.5%, next to the 10%
+breaker; 7.5% reached −7.2%. Picked 7.5% on TUNE. `scripts/benchmark.py`: HOLDOUT Sharpe
+0.82 → 0.82, CAGR +0.97% → +1.45%, max DD −1.9% → −2.8%; HOLDOUT2 0.21 → 0.21, −1.1% → −1.6%.
+A bigger cap is scale, not edge. **The default is still 5%**: the appliance spec (4.1) requires
+the loss-at-stop, heat and liquidity floors first.
+
+## R9-03 — Is trend (tsmom 12-1) really better than the composite? 2026-12-21
+
+**Question.** PR 78 showed the shadow trend strategy at +25.6% (Sharpe 0.62) against +8.3%
+(0.28) for the live composite, 2001-2013. Is that skill, or just more time in a rising market?
+
+**Rules, fixed before any `wide20` run and before any blend was scored past 2008.** (Composite and
+trend over 2001-2013 were already known from PR 78, and `ohlcv4` tune had been read.) Windows:
+`tune` to 2008, `holdout` 2009 to Feb 2013, `later` Mar 2013 to 2022, read once. Candidates: trend
+alone, `vote` (both strategies tradable in `StrategyRouter`), `gated` (composite only in the
+trend's direction), `half_half` (two half-size accounts), `long_200d` (long above the 200-day
+average, trend's exits), `vote_long` (`vote` that never opens a short; added after the exits
+thread's no-shorts result, before the composite was scored on `wide20`). The pick is the one with the best Sharpe averaged over both price sets on
+`tune`. It is worth switching to only if, on `later`, (a) its Sharpe beats the composite's in at
+least 95% of paired block-bootstrap resamples, and (b) it also beats `always_long`, a control with
+trend's stops and sizing and no signal. (b) separates a trend edge from simply owning shares. The
+swarm's merge rule also applies: holdout Sharpe no lower and drawdown no deeper than main.
+
+**Pick, recorded before `holdout` and `later` were run:** `vote_long`, mean tune Sharpe 0.81
+(ohlcv4 0.75, wide20 0.87). Next: trend 0.77, `long_200d` 0.71, `half_half` 0.70, `vote` 0.67,
+`gated` 0.26. The live composite scores 0.31 on both.
+
+### R9-03 result
+
+Figures below are on the engine after X1-01 (no new shorts) and the loss-limit fix, with trading
+resumed 30 days after a safety stop (`--resume-days 30`; without that, a stopped account sat idle
+for years). `composite (live)` is today's live setup, `always long` is trend's stops and size with
+no signal. Sharpe / max drawdown:
+
+| window | composite (live) | trend | 200-day | pick: `vote_long` | always long |
+|---|---|---|---|---|---|
+| 4 stocks, 2001-08 (tune) | 0.63 / −3.1% | 0.52 / −8.6% | 0.45 / −7.3% | 0.75 / −6.5% | 0.35 / −14.6% |
+| 4 stocks, 2009-13 | 0.82 / −1.9% | 0.82 / −3.5% | 1.17 / −3.1% | 0.63 / −3.5% | 1.24 / −4.1% |
+| 20 stocks, 1991-2008 (tune) | 0.70 / −2.4% | 1.03 / −4.3% | 0.92 / −8.0% | 0.93 / −4.4% | 0.87 / −10.3% |
+| 20 stocks, 2009-13 | 0.55 / −1.1% | 0.71 / −3.4% | 0.84 / −3.1% | 0.61 / −3.4% | 0.81 / −6.2% |
+| 20 stocks, 2013-22 (later) | 0.50 / −1.6% | 0.90 / −5.8% | 1.24 / −4.4% | 0.88 / −5.6% | 1.00 / −7.6% |
+| S&P 500 + Nasdaq, 2013-18 | −0.14 / −1.2% | 0.57 / −1.7% | 0.51 / −2.2% | 0.69 / −1.6% | 0.72 / −2.3% |
+
+**Verdict: do not switch.** `vote_long` failed the holdout rule (0.63 / −3.5% against live 0.82 /
+−1.9% on the 4 stocks) and the pre-declared test on `later`: it beat live in 91% of resamples (bar:
+95%) and beat `always_long` in only 23%. Trend's lead over the composite is mostly more time in the
+market (about 3x the money invested, deeper falls); its alpha against holding the stocks is near
+zero in every window (t between −2 and 2), and on the original 4 stocks it no longer leads once
+shorts are off. On the 20-stock list it does beat live on most stocks (19, 17 and 18 of 20) and
+at 4x costs still did about as well as `always_long` (0.82 against 0.77, run before X1-01).
+
+**One lead for later, not evidence yet.** The 200-day filter on 20 stocks in 2013-22 beat both
+live (100% of resamples) and `always_long` (99%). It was not the pick, it is one of six candidates,
+and it lost to `always_long` on the other lists, so it runs in shadow only.
+
+**Limits of the data.** `wide20` has estimated highs and lows, flat volume, and only companies that
+survived to 2022. The composite runs without ML or news sentiment, as in the benchmark. Reproduce
+with `scripts/trend_study.py` (see its docstring).
+
+## R9-03 — 7.5% per-trade cap re-run on the hard risk floors, 2026-12-22
+
+On main 378fccc (PR 109), `scripts/benchmark.py`, default cap 5% → 7.5%:
+
+| window | Sharpe | CAGR | max DD |
+|---|---|---|---|
+| TUNE | 0.63 → 0.63 | +1.00% → +1.49% | −3.1% → −4.7% |
+| HOLDOUT | 0.82 → 0.82 | +0.97% → +1.45% | −1.9% → −2.8% |
+| HOLDOUT2 | 0.21 → 0.21 | +0.19% → +0.29% | −1.1% → −1.6% |
+
+The floors do not change the figures: none of them binds on the four bench stocks. A bigger
+cap is scale, not edge. On 24 stocks (TUNE) 7.5% reaches −7.2% against −4.9% at 5%.
+
+## R9-04 — All-weather ETF trend mix (spec 4.3), 2026-12-22
+
+- Change: new strategy kind `all_weather` (long while the trend is up, CLOSE when it turns,
+  never short), arena candidate `config/candidates/all_weather.yaml`, study
+  `scripts/all_weather_study.py`. Not in `config/strategies.yaml`, so nothing live changes.
+- Data: tuning years only, 2006-03..2008-12 and 2020-02..2022-12; SPY, EFA, EEM, IEF, TLT,
+  GLD, DBC (list fixed before any run). Live costs, next-open fills. No holdout or vault run.
+- Trials: 38 in suite `allweather` (18 variants, 4 of them the no-signal control, plus the
+  champion, on 2 windows) and 16 arena window scores.
+- "With sweep" adds T-bill interest on idle cash by arithmetic (5% kept back, 0.15% fee).
+
+CAGR / Sharpe over T-bills / max drawdown, with sweep:
+
+| | 2006-2008 | 2020-2022 |
+|---|---|---|
+| champion, 7.5% cap (shipped) | +5.40% / 0.75 / -1.8% | +1.75% / 0.71 / -1.1% |
+| all-weather sma200, 7.5% cap | +4.85% / 0.35 / -4.6% | +1.40% / 0.32 / -3.2% |
+| all-weather sma200, 10% cap | +5.10% / 0.38 / -5.2% | +2.73% / 0.61 / -4.0% |
+| always long, 10% cap (control) | +3.44% / -0.01 / -11.5% | -1.01% / -0.40 / -8.8% |
+| T-bills | +3.66% / 0 / 0% | +0.65% / 0 / 0% |
+| SPY (no sweep) | -12.18% / -0.48 / -51.8% | +7.97% / 0.40 / -33.7% |
+| 60/40 SPY/IEF (no sweep) | -4.42% / -0.49 / -30.9% | +3.37% / 0.25 / -21.3% |
+
+- Arena (shipped cap, no sweep, raw Sharpe; ETF10 has no DBC): ETF windows 0.68 and -0.02
+  against the champion's 0.18 and 0.79. Crisis suite -0.18 against 0.49, mostly from 2022
+  (-1.74) and a 2001-02 window where none of these ETFs trade. Verdict: does not pass.
+- The trend filter itself helps: it beat the no-signal control in both windows at every cap,
+  with about half the drawdown or less at 10%.
+- It invests 19-34%. The control tops out near 60% even at a 20% cap, consistent with the
+  6% heat ceiling and the 10% stop assumed when the engine passes no stops (not tested).
+- **Verdict: keep as a candidate, do not promote, do not spend a holdout run.** It does not
+  beat the champion on risk-adjusted return, and 2022 (stocks and bonds falling together)
+  is its worst case.

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
@@ -54,7 +55,6 @@ CORE_DEPS = [
 OPTIONAL_DEPS = [
     ("torch",                "Deep learning (LSTM / Transformer)"),
     ("stable_baselines3",    "Reinforcement learning (PPO)"),
-    ("lightgbm",             "ML — LightGBM"),
     ("alpaca",               "Alpaca Markets broker"),
     ("vaderSentiment",       "News sentiment analysis"),
     ("shap",                 "ML explainability (SHAP values)"),
@@ -87,7 +87,7 @@ def _check_optional() -> dict[str, bool]:
 
 # ── Broker configs ────────────────────────────────────────────
 
-BROKERS = {
+BROKERS: dict[str, dict[str, Any]] = {
     "1": {
         "name":    "Alpaca Markets",
         "desc":    "US stocks & crypto. Free paper trading. Recommended for beginners.",

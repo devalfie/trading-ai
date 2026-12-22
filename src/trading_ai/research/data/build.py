@@ -72,7 +72,7 @@ GROUPS = (
 
 def _git(where: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True,
-                          text=True).stdout.strip()
+                          text=True, encoding="utf-8").stdout.strip()
 
 
 def fetch(src: Path, s: Source) -> None:
@@ -330,17 +330,17 @@ def main(src: Path, out: Path, do_fetch: bool, jobs: int, write_manifest: bool) 
     pins = {n: {"sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)}
             for n, b in sorted(files.items())}
     if not write_manifest:
-        want = json.loads(MANIFEST.read_text())["files"]
+        want = json.loads(MANIFEST.read_text(encoding="utf-8"))["files"]
         if pins != want:
             raise click.ClickException("the rebuild does not match manifest.json; nothing written")
     for name, blob in files.items():
         (out / name).write_bytes(blob)
-    (out / "checks.json").write_text(json.dumps(info["checks"], indent=1, sort_keys=True))
+    (out / "checks.json").write_text(json.dumps(info["checks"], indent=1, sort_keys=True), encoding="utf-8")
     if write_manifest:
         doc = {"vault_start": VAULT_START, "files": pins, "groups": info["groups"],
                "sources": {s.key: {"repo": s.repo, "commit": s.commit, "licence": s.licence}
                            for s in SOURCES.values()}}
-        MANIFEST.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+        MANIFEST.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for name, c in info["checks"].items():
         tally = pd.Series([v["status"].split(" 2")[0].split(" after")[0]
                            for v in c.values()]).value_counts().to_dict()

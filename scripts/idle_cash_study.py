@@ -14,8 +14,8 @@ the owner; nothing here changes what the engine does.
 range is widened from close-to-close moves and orders fill at the NEXT close, which is later
 than the live engine would fill.
 
-``--tbill`` (Date, yield as a fraction, e.g. 0.05) also shows the result with idle cash
-earning the T-bill yield, less ``--fund-fee``.
+``--tbill`` (Date, yield as a fraction, e.g. 0.05) also replays each variant with the
+paper T-bill sweep (``portfolio/cash_sweep.py``), on fund prices built from that yield.
 
 Signals don't depend on the account, so each stock's are computed once (in parallel) and
 reused by every variant. One approximation follows: live, the 3-day cooldown skips a few
@@ -44,6 +44,7 @@ from backtest_report import load_csv, stats  # noqa: E402
 from trading_ai.brokers.paper import CommissionModel  # noqa: E402
 from trading_ai.core.models import RiskParameters, Signal, TimeFrame  # noqa: E402
 from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig  # noqa: E402
+from trading_ai.portfolio.cash_sweep import CashSweep  # noqa: E402
 from trading_ai.research.tournament import LIVE_THRESHOLD  # noqa: E402
 from trading_ai.sim import FixedSlippage, SimRunner  # noqa: E402
 from trading_ai.sim.backtest import round_trips  # noqa: E402
@@ -74,6 +75,7 @@ def variants() -> list[Variant]:
         *(Variant(f"[limit] confidence floor {f:.2f}", risk=replace(risk, min_confidence=f))
           for f in (0.45, 0.35, 0.20, 0.0)),
         Variant("[limit] 10% per trade", risk=replace(risk, max_position_size_pct=0.10)),
+        Variant("[limit] 7.5% per trade", risk=replace(risk, max_position_size_pct=0.075)),
     ]
 
 
@@ -110,13 +112,15 @@ class _Precomputed:
 
 def replay(tape: dict[str, pd.DataFrame], signals: dict[str, Signals], variant: Variant, *,
            capital: float = 100_000.0, commission_bps: float = 5.0,
-           slippage_bps: float = 2.0) -> dict[str, Any]:
+           slippage_bps: float = 2.0, fund: pd.Series | None = None) -> dict[str, Any]:
     """One variant through the live engine: stats, share invested per day, skip reasons."""
     reasons: Counter[str] = Counter()
     invested: list[float] = []
     engines: list[DecisionEngine] = []
 
     def factory(broker: Any, clock: Any) -> DecisionEngine:
+        sweep = (None if fund is None
+                 else CashSweep(broker, lambda: fund.loc[:clock()]))
         engine = DecisionEngine(
             broker, {s: _Precomputed(signals[s]) for s in tape},  # type: ignore[misc]
             config=variant.engine or EngineConfig(primary_timeframe=TimeFrame.D1),
@@ -132,6 +136,8 @@ def replay(tape: dict[str, pd.DataFrame], signals: dict[str, Signals], variant: 
         def recorded_check() -> str | None:
             gross = sum(abs(p.quantity * p.last_price) for p in broker.get_positions())
             invested.append(gross / broker.get_account().equity)
+            if sweep is not None:
+                sweep.accrue()
             return check_risk()
 
         engine.decide = counted_decide          # type: ignore[method-assign]
@@ -152,19 +158,14 @@ def replay(tape: dict[str, pd.DataFrame], signals: dict[str, Signals], variant: 
             "paused": engines[0].pause_reason}
 
 
-def with_cash_yield(equity: pd.Series, invested: np.ndarray, tbill: pd.Series, *,
-                    fee: float = 0.0015, buffer: float = 0.05) -> pd.Series:
+def fund_index(tbill: pd.Series, fee: float = 0.0015) -> pd.Series:
     """
-    ``equity`` if idle cash (less ``buffer``) earned the T-bill yield after ``fee``.
-    Yesterday's idle share earns the yield published the day before, for calendar days.
+    Stand-in total-return closes for a T-bill ETF, built from the 3-month yield
+    less the fund fee. A day's growth uses the yield published the day before.
     """
-    rate = tbill.reindex(equity.index, method="ffill").shift().fillna(0.0).to_numpy()
-    idle = np.clip(1 - invested - buffer, 0, 1)
-    idle = np.r_[0.0, idle[:-1]]
-    days = np.r_[0.0, np.diff(equity.index.values) / np.timedelta64(1, "D")]
-    earned = idle * np.clip(rate - fee, 0, None) * days / 365
-    growth = 1 + equity.pct_change().fillna(0).to_numpy() + earned
-    return pd.Series(equity.iloc[0] * np.cumprod(growth), index=equity.index)
+    days = pd.Series(tbill.index, index=tbill.index).diff().dt.days.fillna(0.0)
+    rate = (tbill.shift().fillna(0.0) - fee).clip(lower=0.0)
+    return (1 + rate * days / 365).cumprod() * 100.0
 
 
 def _load_tbill(path: Path) -> pd.Series:
@@ -216,9 +217,9 @@ def main(csv_path: Path, symbols: str, closes: Path | None, start: str, end: str
                    f"invested {inv.mean():5.1%} (max {inv.max():.0%})"
                    + (f"  STOPPED: {r['paused']}" if r["paused"] else ""))
         if rates is not None:
-            e = with_cash_yield(r["equity"], inv, rates, fee=fund_fee)
+            e = replay(window, signals, v, fund=fund_index(rates, fund_fee))["equity"]
             dd = float((e / e.cummax() - 1).min())
-            click.echo(f"{'  + T-bill yield on cash':30s} {e.iloc[-1] / e.iloc[0] - 1:+7.1%}  "
+            click.echo(f"{'  + T-bill sweep':30s} {e.iloc[-1] / e.iloc[0] - 1:+7.1%}  "
                        f"{'':13s}  max DD {dd:6.1%}")
         total = sum(r["reasons"].values())
         click.echo("    " + ", ".join(f"{k} {n / total:.0%}"

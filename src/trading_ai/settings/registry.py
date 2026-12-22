@@ -130,6 +130,10 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_PORTFOLIO_SECTORS_FILE", "portfolio", "config/sectors.yaml", "Sector map."),
     _V("TRADING_PORTFOLIO_ALLOW_SHORT", "portfolio", "false", "Allow short weights."),
     _V("TRADING_PORTFOLIO_FRACTIONAL", "portfolio", "false", "Fractional quantities."),
+    # cash sweep (paper only)
+    _V("TRADING_SWEEP_ENABLED", "portfolio", "false",
+       "Paper only: idle cash earns a T-bill ETF's total return."),
+    _V("TRADING_SWEEP_SYMBOL", "portfolio", "SGOV", "Fund the sweep follows."),
     # funding
     _V("TRADING_FUNDING_MAX_DEPOSIT", "funding", "10000", "Largest deposit."),
     _V("TRADING_FUNDING_MAX_WITHDRAWAL", "funding", "1000", "Largest withdrawal."),

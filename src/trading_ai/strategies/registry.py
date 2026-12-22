@@ -27,12 +27,15 @@ from typing import Any
 
 import yaml
 
+from trading_ai.strategies.all_weather import AllWeatherParams, AllWeatherStrategy
 from trading_ai.strategies.base import Strategy, StrategyMode
 from trading_ai.strategies.baselines import (
     MACrossParams,
     MACrossStrategy,
     RSIReversionParams,
     RSIReversionStrategy,
+    SMATrendParams,
+    SMATrendStrategy,
 )
 from trading_ai.strategies.composite import COMPOSITE_PARAMS, composite_factory
 from trading_ai.strategies.tsmom import TSMOMParams, TSMOMStrategy
@@ -170,7 +173,8 @@ def _params_of(cls: type) -> frozenset[str]:
 
 def default_registry(ml_ensemble: Any | None = None,
                      sentiment_analyser: Any | None = None) -> StrategyRegistry:
-    """Registry with the built-in kinds: ``composite``, ``ma_cross``, ``rsi_reversion``, ``tsmom``."""
+    """Registry with the built-in kinds: ``composite``, ``ma_cross``, ``rsi_reversion``,
+    ``tsmom``, ``sma_trend``."""
     reg = StrategyRegistry()
     reg.register("composite", composite_factory(ml_ensemble, sentiment_analyser), COMPOSITE_PARAMS)
     reg.register("ma_cross",
@@ -179,7 +183,13 @@ def default_registry(ml_ensemble: Any | None = None,
     reg.register("rsi_reversion",
                  lambda _sym, p: RSIReversionStrategy(RSIReversionParams(**dict(p))),
                  _params_of(RSIReversionParams))
+    reg.register("all_weather",
+                 lambda _sym, p: AllWeatherStrategy(AllWeatherParams(**dict(p))),
+                 _params_of(AllWeatherParams))
     reg.register("tsmom",
                  lambda _sym, p: TSMOMStrategy(TSMOMParams(**dict(p))),
                  _params_of(TSMOMParams))
+    reg.register("sma_trend",
+                 lambda _sym, p: SMATrendStrategy(SMATrendParams(**dict(p))),
+                 _params_of(SMATrendParams))
     return reg

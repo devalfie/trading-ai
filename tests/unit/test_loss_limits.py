@@ -18,12 +18,13 @@ from trading_ai.core.models import (
     TimeFrame,
 )
 from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
+from trading_ai.risk import policy
 from trading_ai.risk.limits import TradingLimits
 from trading_ai.sim import SimBroker, SimClock
 from trading_ai.storage.engine_state import EngineStateStore
 
 MON = datetime(2024, 1, 8, 15, tzinfo=UTC)
-BARS = pd.DataFrame({"close": [100.0]})
+BARS = pd.DataFrame({"close": [100.0], "volume": [1e6]})
 
 
 class _Gen:
@@ -34,6 +35,17 @@ class _Gen:
         return Signal(symbol=self.symbol, direction=SignalDirection.LONG, confidence=0.9,
                       components=(), regime=MarketRegime.TRENDING_BULL,
                       timestamp=datetime.now(UTC), entry_price=100.0)
+
+
+@pytest.fixture(autouse=True)
+def _no_sector_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    The rig holds half the account in one unmapped name, and moves the breaker
+    out of the way; only the loss limits are under test.
+    """
+    monkeypatch.setattr(policy, "MAX_SECTOR_WEIGHT", 1.0)
+    monkeypatch.setattr(policy, "MAX_BREAKER_DAILY_LOSS", 1.0)
+    monkeypatch.setattr(policy, "MAX_DRAWDOWN", 1.0)
 
 
 class Rig:

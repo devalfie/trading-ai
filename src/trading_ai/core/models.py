@@ -487,7 +487,7 @@ class RiskParameters:
     """
     max_daily_loss_pct:       float = 0.02    # 2 %
     max_weekly_loss_pct:      float = 0.05    # 5 %
-    max_position_size_pct:    float = 0.05    # 5 % of equity per trade
+    max_position_size_pct:    float = 0.075   # 7.5 % of equity per trade
     max_portfolio_exposure:   float = 0.80    # 80 % total notional
     max_correlation:          float = 0.70    # max pair correlation
     max_leverage:             float = 2.0

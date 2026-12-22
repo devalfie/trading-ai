@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,7 +74,9 @@ def test_v7_rounds_existing_rows_and_backs_up_first(tmp_path: Path) -> None:
     assert (cash, equity) == (0.3, 100.0)
     assert version == str(s.SCHEMA_VERSION) and s.SCHEMA_VERSION >= 7
     backups = list(tmp_path.glob("old.db.pre-v7-*.bak"))
-    assert len(backups) == 1 and (backups[0].stat().st_mode & 0o077) == 0
+    assert len(backups) == 1
+    if sys.platform != "win32":   # Windows has no POSIX modes; install.ps1 sets ACLs
+        assert (backups[0].stat().st_mode & 0o077) == 0
     # the backup holds the data as it was before the upgrade
     raw = create_engine(f"sqlite:///{backups[0]}")
     with raw.connect() as conn:

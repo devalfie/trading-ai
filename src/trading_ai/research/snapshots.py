@@ -67,7 +67,7 @@ class BarSnapshotStore:
             df[[c for c in COLUMNS if c in df.columns]].to_parquet(tmp)
             tmp.replace(path)
             meta = {**ref.__dict__, "saved_at": datetime.now(UTC).isoformat()}
-            (d / f"{ref.short}.json").write_text(json.dumps(meta, indent=2))
+            (d / f"{ref.short}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         return ref
 
     def load(self, symbol: str, timeframe: str, sha256: str) -> pd.DataFrame:

@@ -24,13 +24,15 @@ from tests.e2e.conftest import Checked
 from tests.e2e.harness import PriceFeed, Stack, StackConfig
 from trading_ai.core.models import SignalDirection
 from trading_ai.funding import FundingLimits
+from trading_ai.risk import policy
 from trading_ai.risk.limits import TradingLimits
 
 LONG = SignalDirection.LONG
 SYMBOLS = ["AAPL", "MSFT", "NVDA", "GOOG"]
-# Only the risk manager's 2% / 5% limits: breaker and gate out of the way.
-WIDE = TradingLimits(daily_loss_limit_pct=0.5, max_drawdown_pct=0.9,
-                     max_orders_per_minute=1000, max_orders_per_day=1000)
+def _wide() -> TradingLimits:
+    """Only the risk manager's 2% / 5% limits: breaker and gate out of the way."""
+    return TradingLimits(daily_loss_limit_pct=0.5, max_drawdown_pct=0.9,
+                         max_orders_per_minute=1000, max_orders_per_day=1000)
 
 
 class Clock:
@@ -51,6 +53,20 @@ def _tuesday() -> datetime:
     return d
 
 
+@pytest.fixture(autouse=True)
+def _wide_stops_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    These tests need full-size positions that fall without hitting a stop, which
+    the loss-at-stop ceiling exists to prevent. Lift it: only loss limits are
+    under test.
+    """
+    monkeypatch.setattr(policy, "MAX_LOSS_AT_STOP", 1.0)
+    monkeypatch.setattr(policy, "MAX_PORTFOLIO_HEAT", 1.0)
+    # Same for the breaker's ceilings: WIDE is meant to move it out of the way.
+    monkeypatch.setattr(policy, "MAX_BREAKER_DAILY_LOSS", 1.0)
+    monkeypatch.setattr(policy, "MAX_DRAWDOWN", 1.0)
+
+
 @pytest.fixture
 def clock() -> Clock:
     return Clock(_tuesday())
@@ -63,7 +79,7 @@ def feed() -> PriceFeed:
 
 @pytest.fixture
 def system(make_system, clock: Clock) -> Checked:  # type: ignore[no-untyped-def]
-    return make_system(StackConfig(symbols=SYMBOLS, limits=WIDE,  # type: ignore[no-any-return]
+    return make_system(StackConfig(symbols=SYMBOLS, limits=_wide(),  # type: ignore[no-any-return]
                                    engine_clock=clock))
 
 
@@ -158,7 +174,7 @@ def test_a_withdrawal_is_not_a_trading_loss(make_system, feed: PriceFeed,  # typ
                                              clock: Clock) -> None:
     """Moving money out must not look like a 2% daily loss."""
     system = make_system(StackConfig(
-        symbols=SYMBOLS, limits=WIDE, engine_clock=clock,
+        symbols=SYMBOLS, limits=_wide(), engine_clock=clock,
         funding_limits=FundingLimits(cooling_off_hours=0.0, max_withdrawal_cents=1_000_000,
                                      max_daily_withdrawal_cents=1_000_000)))
     s = system.stack

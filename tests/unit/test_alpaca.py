@@ -272,6 +272,15 @@ def test_account_mapping() -> None:
     assert acct.equity == 2500 and acct.day_trade_count == 2
 
 
+def test_account_without_day_trade_fields() -> None:
+    """Alpaca removed pattern_day_trader and daytrade_count on 2026-07-06."""
+    api = FakeTradingClient()
+    api.get_account = lambda: SimpleNamespace(  # type: ignore[attr-defined]
+        id=uuid.UUID(int=7), cash="1", equity="2", buying_power="3", currency="USD")
+    acct = _broker(api).get_account()
+    assert not acct.is_pattern_day_trader and acct.day_trade_count == 0
+
+
 def test_asset_info() -> None:
     info = _broker(FakeTradingClient()).get_asset_info("AAPL")
     assert info.exchange == "NASDAQ" and info.shortable and info.tradeable

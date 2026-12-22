@@ -482,7 +482,7 @@ def backup_collector(backup_dir: str | os.PathLike[str] | None = None,
         last = ddir / "last.json"
         if last.is_file():
             import json
-            data = json.loads(last.read_text())
+            data = json.loads(last.read_text(encoding="utf-8"))
             yield Sample("trading_ai_dr_drill_last_run_timestamp_seconds", "gauge",
                          "Unix time the last disaster-recovery drill finished.",
                          float(data.get("finished_at_unix", 0)))
@@ -522,7 +522,7 @@ def metrics_token(env: Mapping[str, str] | None = None) -> str | None:
     token = (env.get(TOKEN_ENV) or "").strip()
     path = (env.get(f"{TOKEN_ENV}_FILE") or "").strip()
     if not token and path:
-        token = Path(path).read_text().strip()
+        token = Path(path).read_text(encoding="utf-8").strip()
     return token or None
 
 

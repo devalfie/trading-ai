@@ -107,8 +107,8 @@ def _make_signal(direction: SignalDirection) -> Signal:
 def _make_engine(broker: DummyBroker, allow_short: bool) -> DecisionEngine:
     generator = DummyGenerator(_make_signal(SignalDirection.SHORT))
     engine = DecisionEngine(
-        broker=broker,
-        signal_generators={"AAPL": generator},
+        broker=broker,  # type: ignore[arg-type]
+        signal_generators={"AAPL": generator},  # type: ignore[dict-item]
         risk_params=RiskParameters(),
         config=EngineConfig(paper_mode=True, trading_enabled=True, allow_short=allow_short),
         initial_capital=100_000.0,
@@ -119,7 +119,7 @@ def _make_engine(broker: DummyBroker, allow_short: bool) -> DecisionEngine:
 def test_skip_short_signal_when_short_disabled() -> None:
     broker = DummyBroker(shortable=True)
     engine = _make_engine(broker, allow_short=False)
-    df = pd.DataFrame({"close": [150.0]})
+    df = pd.DataFrame({"close": [150.0], "volume": [1e6]})
 
     engine.on_bar("AAPL", df)
 
@@ -129,7 +129,7 @@ def test_skip_short_signal_when_short_disabled() -> None:
 def test_skip_short_signal_when_asset_not_shortable() -> None:
     broker = DummyBroker(shortable=False)
     engine = _make_engine(broker, allow_short=True)
-    df = pd.DataFrame({"close": [150.0]})
+    df = pd.DataFrame({"close": [150.0], "volume": [1e6]})
 
     engine.on_bar("AAPL", df)
 
@@ -141,13 +141,13 @@ def test_submit_long_signal_with_trading_enabled() -> None:
     signal = _make_signal(SignalDirection.LONG)
     generator = DummyGenerator(signal)
     engine = DecisionEngine(
-        broker=broker,
-        signal_generators={"AAPL": generator},
+        broker=broker,  # type: ignore[arg-type]
+        signal_generators={"AAPL": generator},  # type: ignore[dict-item]
         risk_params=RiskParameters(),
         config=EngineConfig(paper_mode=True, trading_enabled=True, allow_short=True),
         initial_capital=100_000.0,
     )
-    df = pd.DataFrame({"close": [150.0]})
+    df = pd.DataFrame({"close": [150.0], "volume": [1e6]})
 
     engine.on_bar("AAPL", df)
 
@@ -158,13 +158,13 @@ def test_submit_long_signal_with_trading_enabled() -> None:
 def test_paused_engine_places_no_orders() -> None:
     broker = DummyBroker(shortable=False)
     engine = DecisionEngine(
-        broker=broker,
-        signal_generators={"AAPL": DummyGenerator(_make_signal(SignalDirection.LONG))},
+        broker=broker,  # type: ignore[arg-type]
+        signal_generators={"AAPL": DummyGenerator(_make_signal(SignalDirection.LONG))},  # type: ignore[dict-item]
         risk_params=RiskParameters(),
         config=EngineConfig(paper_mode=True, trading_enabled=True, allow_short=True),
         initial_capital=100_000.0,
     )
-    df = pd.DataFrame({"close": [150.0]})
+    df = pd.DataFrame({"close": [150.0], "volume": [1e6]})
 
     engine.pause("test")
     assert engine.on_bar("AAPL", df) is not None
@@ -182,9 +182,9 @@ def test_default_config_opens_no_shorts_but_a_sell_signal_still_closes_a_long() 
     broker.connect()
     broker.set_price("AAPL", 150.0)
     generator = DummyGenerator(_make_signal(SignalDirection.LONG))
-    engine = DecisionEngine(broker=broker, signal_generators={"AAPL": generator},
+    engine = DecisionEngine(broker=broker, signal_generators={"AAPL": generator},  # type: ignore[dict-item]
                             config=EngineConfig(min_bars_between_signals=0))
-    df = pd.DataFrame({"close": [150.0]})
+    df = pd.DataFrame({"close": [150.0], "volume": [1e6]})
 
     engine.on_bar("AAPL", df)
     held = broker.get_position("AAPL")

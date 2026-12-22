@@ -42,6 +42,7 @@ from trading_ai.core.models import (
     TimeFrame,
 )
 from trading_ai.engine.adaptive_weights import AdaptiveWeightTracker
+from trading_ai.indicators.cache import indicator_cache
 from trading_ai.indicators.momentum import momentum_score
 from trading_ai.indicators.trend import trend_score
 from trading_ai.indicators.volume import volume_score
@@ -100,6 +101,10 @@ class GeneratorConfig:
     # bars (same-direction signals still pass). 0 = off. Cuts whipsaw trades
     # that pay spread and commission twice for no edge.
     flip_cooldown_bars:      int            = 0
+    # Regime weighting: per-regime multipliers on source weights, e.g.
+    # {"trending_bull": {"trend": 1.5, "momentum": 0.5}}. Regimes or sources
+    # not listed keep weight x1. Empty = off (default; R9-01 found no gain).
+    regime_weights: dict[str, dict[str, float]] = field(default_factory=dict)
     # Stop / target distances in ATRs, per regime. Trends get room to run;
     # ranges take profits quickly; high volatility widens the stop.
     regime_exits: dict[str, tuple[float, float]] = field(default_factory=lambda: {
@@ -148,6 +153,17 @@ class SignalGenerator:
         self._last_emit: tuple[SignalDirection, Any] | None = None
 
     def generate(
+        self,
+        df_primary: pd.DataFrame,
+        multi_tf_bars: dict[TimeFrame, pd.DataFrame] | None = None,
+        price: float | None = None,
+    ) -> Signal | None:
+        """Generate a composite Signal (see :meth:`_generate`); indicators shared
+        by several sources are computed once per call."""
+        with indicator_cache():
+            return self._generate(df_primary, multi_tf_bars, price)
+
+    def _generate(
         self,
         df_primary: pd.DataFrame,
         multi_tf_bars: dict[TimeFrame, pd.DataFrame] | None = None,
@@ -353,6 +369,9 @@ class SignalGenerator:
             weights = self._weight_tracker.effective_weights()
         else:
             weights = self.config.weights
+        tilt = self.config.regime_weights.get(regime.value)
+        if tilt:
+            weights = {src: w * tilt.get(src, 1.0) for src, w in weights.items()}
 
         weighted_sum  = 0.0
         total_weight  = 0.0
