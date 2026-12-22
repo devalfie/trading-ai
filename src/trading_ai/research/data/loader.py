@@ -137,8 +137,8 @@ def load_vault(group: str, *, who: str, change: str, log: Path,
 
 
 @lru_cache(maxsize=2)
-def _membership(directory: Path) -> pd.DataFrame:
-    return pd.read_csv(io.BytesIO(_read("membership.csv")), dtype=str, keep_default_na=False)
+def _membership(name: str, directory: Path) -> pd.DataFrame:
+    return pd.read_csv(io.BytesIO(_read(name)), dtype=str, keep_default_na=False)
 
 
 def universe(group: str, asof: str, n: int | None = None, *, method: str = "liquid",
@@ -154,7 +154,7 @@ def universe(group: str, asof: str, n: int | None = None, *, method: str = "liqu
     if info is None or info["vault"] or not info["stocks"]:
         raise CorpusError(f"{group!r} has no point-in-time universe")
     day = pd.Timestamp(asof).strftime("%Y-%m-%d")
-    m = _membership(corpus_dir())
+    m = _membership(info.get("membership", "membership.csv"), corpus_dir())
     m = m[(m["group"] == group) & (m["start"] <= day) & ((m["end"] == "") | (m["end"] > day))]
     table = _table(info["file"], corpus_dir())
     cut = pd.Timestamp(day, tz="UTC")

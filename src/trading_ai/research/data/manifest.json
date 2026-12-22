@@ -4,6 +4,10 @@
       "bytes": 1465436,
       "sha256": "85c3df57590e79b691ab6b8a66bf1a50fe1fde509fa1638a75227defc304600a"
     },
+    "etf_2018.csv.gz": {
+      "bytes": 223592,
+      "sha256": "f9bb3766cab92a761de2b592dd785e7f118f61cd2484f075b1a8710c5f20d329"
+    },
     "etf_2019.csv.gz": {
       "bytes": 507993,
       "sha256": "406b14b551143e69b63902f8adac7a3ea6dc740cab675da62467c502e65bf54e"
@@ -12,6 +16,10 @@
       "bytes": 103346,
       "sha256": "b70caf823c5f9cf532b58779b6f59bd98654b47ce07b06c76b71ca2650e13efb"
     },
+    "membership_2018.csv": {
+      "bytes": 27331,
+      "sha256": "f25d6bd5d9ee4e414f131414193feaed6cecfae8539d3d92c64e07f25468351b"
+    },
     "stocks_2005.csv.gz": {
       "bytes": 18534046,
       "sha256": "9e8dc503381f1a9186d3e288eeecafc6b047e98a0d0b204b7395daebdd5e19ec"
@@ -19,6 +27,10 @@
     "stocks_2012.csv.gz": {
       "bytes": 13626605,
       "sha256": "2ac2fca949339a956239af9af8dcc0d0d23b4bc71f8b0119b0e136b5e95f5bf0"
+    },
+    "stocks_2018.csv.gz": {
+      "bytes": 4389600,
+      "sha256": "aaad9e331715f463e76adafd7ffa1a388b5d558516f0b702edfd1addbf1e928c"
     },
     "stocks_2019.csv.gz": {
       "bytes": 9695824,
@@ -39,6 +51,16 @@
       "file": "etf_2005.csv.gz",
       "source": "stooq2017",
       "start": "2005-02-25",
+      "stocks": false,
+      "symbols": 28,
+      "vault": false
+    },
+    "etf_2018": {
+      "end": "2018-12-31",
+      "file": "etf_2018.csv.gz",
+      "scoring_start": "2018-01-01",
+      "source": "alpaca",
+      "start": "2016-12-01",
       "stocks": false,
       "symbols": 28,
       "vault": false
@@ -70,6 +92,17 @@
       "symbols": 553,
       "vault": false
     },
+    "stocks_2018": {
+      "end": "2018-12-31",
+      "file": "stocks_2018.csv.gz",
+      "membership": "membership_2018.csv",
+      "scoring_start": "2018-01-01",
+      "source": "alpaca",
+      "start": "2016-12-01",
+      "stocks": true,
+      "symbols": 533,
+      "vault": false
+    },
     "stocks_2019": {
       "end": "2022-12-30",
       "file": "stocks_2019.csv.gz",
@@ -99,6 +132,11 @@
     }
   },
   "sources": {
+    "alpaca": {
+      "commit": "",
+      "licence": "Alpaca's market data terms; private use only",
+      "repo": "data.alpaca.markets (API, SIP feed)"
+    },
     "brownbear": {
       "commit": "4e9cde8102829208a00d576cbd50685083d4a590",
       "licence": "MIT (code); prices originate from Yahoo Finance",

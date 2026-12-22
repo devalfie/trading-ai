@@ -6,11 +6,12 @@ import gzip
 import hashlib
 import json
 
+import click
 import numpy as np
 import pandas as pd
 import pytest
 
-from trading_ai.research.data import build, loader
+from trading_ai.research.data import alpaca, build, loader
 from trading_ai.research.data.loader import (
     CorpusError,
     CorpusMissingError,
@@ -199,9 +200,47 @@ def test_encode_is_deterministic():
 
 def test_committed_manifest_keeps_the_vault_apart():
     doc = json.loads((build.MANIFEST).read_text())
-    assert set(doc["sources"]) == set(build.SOURCES)
+    assert set(doc["sources"]) == {*build.SOURCES, "alpaca"}
     for name, g in doc["groups"].items():
         assert g["file"] in doc["files"]
         assert g["vault"] == name.startswith("vault_")
         assert (g["start"] >= doc["vault_start"]) == g["vault"]
         assert (g["end"] >= doc["vault_start"]) == g["vault"]
+
+
+def bar(day: str, price: float = 10.0) -> dict:
+    return {"t": f"{day}T05:00:00Z", "o": price, "h": price, "l": price, "c": price, "v": 100}
+
+
+def test_alpaca_fetch_follows_pages_and_stays_in_range():
+    seen = []
+
+    def get(params):
+        seen.append(params)
+        if "page_token" not in params:
+            return {"bars": {"A": [bar("2018-01-02")]}, "next_page_token": "x"}
+        return {"bars": {"A": [bar("2018-01-03", 11)]}, "next_page_token": None}
+
+    out = alpaca.fetch_bars(get, "2018-01-02", ["A"])
+    assert len(out["A"]) == 2 and len(seen) == 2
+    assert all(p["end"] == "2018-12-31" < build.VAULT_START for p in seen)
+    with pytest.raises(click.ClickException, match="after"):
+        alpaca.fetch_bars(lambda p: {"bars": {"A": [bar("2023-01-03")]}}, "2018-01-02", ["A"])
+
+
+def test_alpaca_asks_for_each_ticker_as_of_when_it_was_a_member():
+    iv = pd.DataFrame([("A", "A", "1996-01-02", ""), ("B", "B", "2018-06-18", ""),
+                       ("OLD", "Old", "1996-01-02", "2017-05-01")],
+                      columns=["ticker", "company", "start_date", "end_date"])
+    rows = alpaca.members(iv)
+    assert [r["member"] for r in rows] == ["A", "B"]
+    asked = []
+
+    def get(params):
+        asked.append((params["symbols"], params["asof"]))
+        return {"bars": {}}
+
+    alpaca.collect(get, rows)
+    assert asked == [("A", "2018-01-02"), ("B", "2018-06-18")]
+    with pytest.raises(click.ClickException, match="two companies"):
+        alpaca.collect(get, rows + rows[:1])
