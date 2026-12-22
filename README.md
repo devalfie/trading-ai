@@ -16,7 +16,7 @@ market regime ─ trending / ranging / high or low volatility
 multi-timeframe alignment
       │
       ▼
-models ─ XGBoost/LightGBM ensemble, optional LSTM and PPO agent, meta-labelling
+models ─ XGBoost ensemble, optional LSTM and PPO agent, meta-labelling
 sentiment ─ news headlines scored with VADER (optional)
       │
       ▼

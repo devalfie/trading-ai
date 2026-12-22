@@ -25,7 +25,7 @@ RUN python -m venv /opt/venv \
 # ── Stage 2: runtime ─────────────────────────────────────────
 FROM python:3.12-slim AS runtime
 
-# libgomp1: xgboost/lightgbm.  postgresql-client: pg_dump/pg_restore for backups.
+# libgomp1: xgboost.  postgresql-client: pg_dump/pg_restore for backups.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgomp1 \
         postgresql-client \
