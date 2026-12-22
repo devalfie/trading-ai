@@ -19,6 +19,9 @@ cd C:\trading-ai
 powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
 ```
 
+The `data` and `logs` folders and `.env` are limited to your account and
+administrators. If you create `.env` after installing, run the installer again.
+
 This creates `.venv`, registers the scheduled task `TradingAI` (at boot, whether
 or not anyone is logged on, no password stored), turns off sleep and hibernate on
 mains power, makes closing the lid do nothing on mains, and starts the engine.

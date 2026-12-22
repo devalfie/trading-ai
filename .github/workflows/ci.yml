@@ -77,6 +77,10 @@ jobs:
           $listen | Format-Table LocalAddress, LocalPort
           if ($listen | Where-Object { $_.LocalAddress -ne "127.0.0.1" }) { throw "Not loopback only" }
           .\deploy\windows\status.ps1 -Python $python
+          foreach ($path in "data", "logs", ".env", "data\trading.db") {
+            $who = (Get-Acl $path).Access.IdentityReference.Value
+            if ($who -match "BUILTIN\\Users|Authenticated Users|Everyone") { throw "$path is open: $who" }
+          }
           .\deploy\windows\stop.ps1
           if (-not (Select-String -Path logs\appliance.log -Pattern "Engine stopped \(exit 0\)" -Quiet)) {
             throw "The engine did not shut down cleanly"

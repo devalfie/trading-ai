@@ -39,6 +39,22 @@ if (-not $Python) {
 }
 $Python = (Get-Command $Python).Source
 
+# chmod does nothing on Windows, and a folder under C:\ is readable by every
+# local account. Limit the database, backups, logs and .env to this user,
+# SYSTEM and administrators.
+function Protect-Path([string]$Path, [string]$Inherit) {
+    Invoke-Checked "icacls" @($Path, "/inheritance:r", "/grant:r",
+        "*S-1-5-18:${Inherit}F", "*S-1-5-32-544:${Inherit}F",
+        "*$($identity.User.Value):${Inherit}F", "/q")
+}
+foreach ($name in "data", "logs") {
+    $dir = Join-Path $Root $name
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Protect-Path $dir "(OI)(CI)"
+}
+$envFile = Join-Path $Root ".env"
+if (Test-Path $envFile) { Protect-Path $envFile "" }
+
 $supervisor = Join-Path $PSScriptRoot "supervisor.py"
 $action = New-ScheduledTaskAction -Execute $Python -Argument "`"$supervisor`"" -WorkingDirectory $Root
 # At boot, and every 5 minutes as a watchdog for the supervisor itself
