@@ -500,3 +500,23 @@ CAGR / Sharpe over T-bills / max drawdown, with sweep:
 - **Verdict: keep as a candidate, do not promote, do not spend a holdout run.** It does not
   beat the champion on risk-adjusted return, and 2022 (stocks and bonds falling together)
   is its worst case.
+
+## A-01 — Pause after repeated stop-losses (idea from Freqtrade's protections), 2026-12-22
+
+- Question: do entries made right after a cluster of stop-outs (any symbol) do worse than other
+  entries? Champion replays on TUNE windows only; no engine change, no holdout run.
+- Method: recorded the time of each stop-loss exit, then split the closed trades by whether the
+  entry followed N or more stop-outs in the previous L bars (4 settings tried: 2/10, 3/10, 3/20,
+  4/20). A real pause would also change later trades, which this does not model.
+
+Mean profit per trade in dollars on a $100k account, entries the rule would block (count):
+
+| Window | 2 in 10 | 3 in 10 | 3 in 20 | 4 in 20 | All other trades |
+|---|---|---|---|---|---|
+| tech4 2001-2008 | -369 (2) | none | none | none | about +130 |
+| ETF10 2006-2008 | +27 (8) | -4 (4) | -79 (9) | -119 (6) | about +12 to +28 |
+| ETF10 2020-2022 | +74 (12) | +85 (5) | +226 (6) | +85 (5) | about +75 to +92 |
+
+- **Verdict: not built.** Blocked entries were worse in 2006-2008 and the same or better in
+  2020-2022, on very few trades. The daily loss, weekly loss and drawdown limits already stop
+  buying after large losses.
