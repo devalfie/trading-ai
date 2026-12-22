@@ -94,6 +94,16 @@ def test_alert_topic_is_long_random_and_accepted_by_ntfy(tmp_path: Path) -> None
     assert not other.exists()
 
 
+def test_extra_settings_are_asked_only_once_the_engine_knows_them(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = tmp_path / ".env"
+    monkeypatch.setattr(cfg, "BY_NAME", {})
+    cfg.ask_extras(env, {}, answers())              # nothing is asked
+    monkeypatch.setattr(cfg, "BY_NAME", {"TRADING_AI_BACKUP_COPY_DIR": None})
+    cfg.ask_extras(env, {}, answers('"E:\\backups"'))
+    assert env.read_text(encoding="utf-8") == "TRADING_AI_BACKUP_COPY_DIR=E:\\backups\n"
+
+
 def test_check_reports_each_part_in_plain_words(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:

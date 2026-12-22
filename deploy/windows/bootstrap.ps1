@@ -5,10 +5,13 @@ One line on a new laptop (PowerShell, "Run as administrator"):
 
 Installs Git and Python if they are missing, downloads the project to
 C:\trading-ai and runs setup.ps1. Running it again is safe.
+
+TRADING_AI_FOLDER chooses another folder; TRADING_AI_UNATTENDED=1 asks nothing
+and leaves power settings alone (used by the automated test).
 #>
 & {
     $ErrorActionPreference = "Stop"
-    $folder = "C:\trading-ai"
+    $folder = if ($env:TRADING_AI_FOLDER) { $env:TRADING_AI_FOLDER } else { "C:\trading-ai" }
     $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $admin) { throw "Start PowerShell with 'Run as administrator', then paste the line again." }
@@ -46,5 +49,7 @@ C:\trading-ai and runs setup.ps1. Running it again is safe.
         git clone https://github.com/devalfie/trading-ai $folder
         if ($LASTEXITCODE -ne 0) { throw "The download failed." }
     }
-    powershell -ExecutionPolicy Bypass -File (Join-Path $folder "deploy\windows\setup.ps1") -BasePython $python
+    $options = @("-BasePython", $python)
+    if ($env:TRADING_AI_UNATTENDED -eq "1") { $options += "-NonInteractive", "-NoPower" }
+    powershell -ExecutionPolicy Bypass -File (Join-Path $folder "deploy\windows\setup.ps1") @options
 }

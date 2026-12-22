@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from trading_ai.runtime import health
-from trading_ai.settings import apply_file_secrets, load_env_file
+from trading_ai.settings import BY_NAME, apply_file_secrets, load_env_file
 
 ROOT = Path(__file__).resolve().parents[2]
 PAPER_URL = "https://paper-api.alpaca.markets"
@@ -85,6 +85,7 @@ def ask_alpaca(env_file: Path, ask: Ask, ask_secret: Ask,
     print("\n1. Alpaca paper account (free, practice money only)")
     print("   Keys: https://app.alpaca.markets  > switch to Paper > API Keys.")
     print("   Press Enter to skip and use a practice account kept on this laptop.")
+    print("   To paste, right-click in this window (Ctrl+V may not work for hidden input).")
     while True:
         key = ask_secret("   Paper API key (hidden): ").strip()
         if not key:
@@ -95,8 +96,8 @@ def ask_alpaca(env_file: Path, ask: Ask, ask_secret: Ask,
                   "Keys for real money are never accepted.")
             continue
         secret = ask_secret("   Paper secret key (hidden): ").strip()
-        if not secret or any(c.isspace() or c in "\"'#" for c in key + secret):
-            print("   A key is missing or has spaces or quotes in it. Try again.")
+        if not secret or any(c.isspace() or not c.isprintable() or c in "\"'#" for c in key + secret):
+            print("   A key is missing or did not paste cleanly. Try again.")
             continue
         try:
             info = account(key, secret)
@@ -154,6 +155,26 @@ def ask_alerts(env_file: Path, current: str, ask: Ask,
             return
 
 
+# Asked only once the engine reads them (they are listed in the settings registry).
+EXTRAS = (
+    ("TRADING_HEARTBEAT_URL", "Outside 'still alive' check",
+     "A web address from a monitoring service that warns you if the laptop goes quiet."),
+    ("TRADING_AI_BACKUP_COPY_DIR", "Second place for backups",
+     "A folder on a USB drive or in a synced folder, so losing the laptop loses nothing."),
+)
+
+
+def ask_extras(env_file: Path, current: Mapping[str, str], ask: Ask) -> None:
+    for name, title, why in EXTRAS:
+        if name not in BY_NAME:
+            continue
+        print(f"\n{title} (optional)\n   {why}")
+        had = " to keep the saved one" if current.get(name) else " to skip"
+        value = ask(f"   Paste it, or press Enter{had}: ").strip().strip('"')
+        if value:
+            set_env(env_file, {name: value})
+
+
 def configure(env_file: Path, ask: Ask = input, ask_secret: Ask = getpass.getpass) -> None:
     current = load_env_file(env_file, {})
     if current.get("ALPACA_API_KEY") and ask(
@@ -162,6 +183,7 @@ def configure(env_file: Path, ask: Ask = input, ask_secret: Ask = getpass.getpas
     else:
         ask_alpaca(env_file, ask, ask_secret)
     ask_alerts(env_file, current.get("TRADING_NOTIFY_NTFY_TOPIC", ""), ask)
+    ask_extras(env_file, current, ask)
     print("\nSaved on this laptop only, in .env.")
 
 
