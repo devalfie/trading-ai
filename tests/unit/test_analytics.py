@@ -107,7 +107,7 @@ def test_activity_log_polling() -> None:
 
 def test_engine_records_activity() -> None:
     eng, _ = _engine(TradingLimits(max_order_value=10.0))
-    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0]}))
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
     eng.pause("test")
     kinds = [a.kind for a in eng.activity.recent()]
     assert kinds[0] == "pause" and "blocked" in kinds and "signal" in kinds
@@ -157,7 +157,7 @@ def test_analytics_endpoints_with_database(store) -> None:
     bus.publish(OrderEvent(order=broker.submit_order(Order("AAPL", OrderSide.BUY, 10))))
     rec.sync(broker)
     broker.set_price("AAPL", 110.0)
-    bus.publish(OrderEvent(order=broker.close_position("AAPL")))
+    bus.publish(OrderEvent(order=broker.close_position("AAPL")))  # type: ignore[arg-type]
     rec.sync(broker)
 
     c = _client(eng, HistorySource(store, book="paper:t"))

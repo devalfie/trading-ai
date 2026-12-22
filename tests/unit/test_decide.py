@@ -6,7 +6,7 @@ import pandas as pd
 
 from tests.unit.test_limits import _engine
 
-BAR = pd.DataFrame({"close": [100.0]})
+BAR = pd.DataFrame({"close": [100.0], "volume": [1e6]})
 
 
 def test_decide_sizes_an_order_but_submits_nothing() -> None:

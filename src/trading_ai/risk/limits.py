@@ -17,11 +17,13 @@ Two pieces:
   paused until an operator resumes it.
 
 Limits come from environment variables (see ``TradingLimits.from_env``) so
-they can be tightened on the server without a code change.
+they can be tightened on the server without a code change. They can't be
+loosened past the hard ceilings in ``trading_ai.risk.policy``.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -32,6 +34,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from trading_ai.core.models import Order, OrderSide, PortfolioSnapshot, Position
+from trading_ai.risk import policy
 
 ENV_PREFIX = "TRADING_LIMIT_"
 
@@ -57,6 +60,13 @@ class TradingLimits:
                 raise ValueError(f"{name} must be positive")
         if self.max_orders_per_minute < 1 or self.max_orders_per_day < 1:
             raise ValueError("order rate limits must be at least 1")
+        for name, ceiling in (("max_gross_exposure", policy.MAX_GROSS_EXPOSURE),
+                              ("daily_loss_limit_pct", policy.MAX_BREAKER_DAILY_LOSS),
+                              ("max_drawdown_pct", policy.MAX_DRAWDOWN)):
+            object.__setattr__(self, name, policy.clamp(name, getattr(self, name), ceiling))
+        for name in ("max_order_value", "max_position_value", "price_band_pct"):
+            if not math.isfinite(getattr(self, name)):
+                raise ValueError(f"{name} must be a finite number")
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> TradingLimits:
@@ -180,12 +190,26 @@ class PreTradeGate:
 
         if portfolio.equity <= 0:
             return GateDecision(False, "no_equity", "account equity is zero or negative")
-        gross = sum(abs(p.market_value) for s, p in positions.items() if s != order.symbol)
-        gross_after = (gross + position_value) / portfolio.equity
+        others = {s: abs(p.market_value) for s, p in positions.items() if s != order.symbol}
+        total_after = (sum(others.values()) + position_value) / portfolio.equity
+        # T-bill ETFs are cash: they don't use up the exposure limit, but
+        # nothing may take the account into margin.
+        invested = sum(v for s, v in others.items() if not policy.is_cash_sweep(s))
+        if not policy.is_cash_sweep(order.symbol):
+            invested += position_value
+        gross_after = invested / portfolio.equity
+        if total_after > policy.MAX_GROSS_EXPOSURE + 1e-9:
+            return GateDecision(False, "max_gross_exposure",
+                                f"all positions would be {total_after:.0%} of equity; "
+                                "no margin is allowed")
         if gross_after > lim.max_gross_exposure:
             return GateDecision(False, "max_gross_exposure",
                                 f"gross exposure would be {gross_after:.0%} of equity, "
                                 f"limit {lim.max_gross_exposure:.0%}")
+
+        blocked = self._envelope(order, last, position_value, others, portfolio.equity)
+        if blocked is not None:
+            return blocked
 
         with self._lock:
             self._roll()
@@ -197,6 +221,35 @@ class PreTradeGate:
                                     f"already {self._day_count} orders today")
 
         return GateDecision(True)
+
+    @staticmethod
+    def _envelope(order: Order, last: float, position_value: float,
+                  others: dict[str, float], equity: float) -> GateDecision | None:
+        """The hard ceilings, checked again here whatever sized the order."""
+        if policy.is_cash_sweep(order.symbol):
+            return None
+        slack = 1 + 1e-6
+        ceiling = policy.weight_ceiling(order.symbol)
+        if position_value > ceiling * equity * slack:
+            return GateDecision(False, "max_position_weight",
+                                f"{order.symbol} would be {position_value / equity:.1%} of "
+                                f"equity, ceiling {ceiling:.0%}")
+        distance = (abs(last - order.stop_loss) if order.stop_loss is not None
+                    else last * policy.UNKNOWN_STOP_DISTANCE)
+        loss = order.quantity * distance
+        if loss > policy.MAX_LOSS_AT_STOP * equity * slack:
+            return GateDecision(False, "max_loss_at_stop",
+                                f"{order.symbol} could lose {loss:,.2f} at its stop, ceiling "
+                                f"{policy.MAX_LOSS_AT_STOP * equity:,.2f}")
+        sector = policy.sector_of(order.symbol)
+        if sector is not None:
+            total = position_value + sum(v for s, v in others.items()
+                                         if policy.sector_of(s) == sector)
+            if total > policy.MAX_SECTOR_WEIGHT * equity * slack:
+                return GateDecision(False, "max_sector_weight",
+                                    f"{sector} sector would be {total / equity:.1%} of equity, "
+                                    f"ceiling {policy.MAX_SECTOR_WEIGHT:.0%}")
+        return None
 
     def record_submission(self) -> None:
         """Count an order that actually went to the broker."""
