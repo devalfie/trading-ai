@@ -296,8 +296,8 @@ def create_app(
 
     @app.post("/api/v1/control/resume", dependencies=control, response_model=StatusOut)
     def resume(request: Request) -> StatusOut:
-        engine.resume()
-        _audit(request, "control.resume")
+        note = engine.resume()   # e.g. "drawdown stop re-based at $X on resume (old peak $Y)"
+        _audit(request, "control.resume", **({"note": note} if note else {}))
         logger.warning("API: engine resumed via phone")
         return _status()
 
