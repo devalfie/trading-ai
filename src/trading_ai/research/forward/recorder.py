@@ -167,7 +167,7 @@ def _bar_rows(df: pd.DataFrame, since: date | None) -> list[list[Any]]:
 def _git_commit() -> str:
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True,
-                              text=True, timeout=5, check=False,
+                              text=True, encoding="utf-8", timeout=5, check=False,
                               cwd=Path(__file__).parent).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
