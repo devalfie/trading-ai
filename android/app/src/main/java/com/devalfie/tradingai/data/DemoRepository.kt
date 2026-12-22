@@ -70,6 +70,8 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
         activity.add(0, ActivityEntry(nextActivityId++, at.toString(), kind, level, message, symbol))
     }
 
+    override val promotion: com.devalfie.tradingai.promotion.PromotionApi = com.devalfie.tradingai.promotion.DemoPromotion(clock)
+
     override val controls: EngineControls = object : EngineControls {
         override suspend fun pause(reason: String): StatusDto {
             delay(300)

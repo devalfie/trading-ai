@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -73,7 +74,29 @@ def test_ledger_counts_and_skips_torn_lines(tmp_path: Path) -> None:
 def test_suites_are_fixed() -> None:
     assert [(w.start, w.end) for w in SUITES["tech4"].windows] == [("2001-03-13", "2008-12-31")]
     assert [w.name for w in SUITES["bench"].windows] == ["TUNE", "HOLDOUT", "HOLDOUT2"]
-    assert not SUITES["locked"].ready
+    # Arena windows never touch the bench holdout years (2009-01 .. 2017-11).
+    for name in ("tech4", "etf", "crisis"):
+        for w in SUITES[name].windows:
+            assert w.end < "2009-01-01" or w.start > "2017-11-30", w
+    assert all(w.start >= "2024-01-01" for w in SUITES["locked"].windows)
+    assert all(w.source.startswith("vault:") for w in SUITES["locked"].windows)
+
+
+def test_window_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    from trading_ai.research.arena import suites
+
+    fake = types.ModuleType("trading_ai.research.data")
+    fake.universe = lambda g, asof, n: types.SimpleNamespace(  # type: ignore[attr-defined]
+        symbols=tuple(f"{g}-{asof}-{i}" for i in range(n)))
+    monkeypatch.setitem(sys.modules, "trading_ai.research.data", fake)
+    w = Window("u", "2006-03-01", "2008-12-31", (), "universe:stocks_2005:2006-03-01:2")
+    assert suites.resolve_symbols(w) == ("stocks_2005-2006-03-01-0", "stocks_2005-2006-03-01-1")
+    v = Window("v", "2024-01-02", "2026-08-31", (), "vault:vault_stocks_2023:stocks_2019:2023-01-03:1")
+    assert suites.resolve_symbols(v) == ("stocks_2019-2023-01-03-0",)
+    with pytest.raises(ValueError, match="unknown price source"):
+        suites.window_tape(Window("x", "2020-01-01", "2020-02-01", ("A",), "nowhere:x"))
 
 
 def _run() -> WindowRun:
@@ -106,12 +129,25 @@ def test_leaderboard_latest_and_pass_bar() -> None:
             _rec("idea", 0.6, dd=-0.07, t="2026-12-21T01:00:00"),
             _rec("risky", 0.9, dd=-0.09, env={"TRADING_LIMIT_MAX_ORDER_VALUE": "1e9"})]
     board = latest(recs)
-    assert board["tech4"]["idea"]["score"]["sharpe"] == 0.6
+    assert board["tech4"]["idea"]["tech4"]["score"]["sharpe"] == 0.6
     ok, why = pass_bar("idea", board)
-    assert not ok and any("suites not available" in w for w in why)   # etf/crisis pending
+    assert not ok and any(w.startswith("etf: not run") for w in why)  # etf/crisis not run
     assert not any(w.startswith("tech4") for w in why)                # suite 1 is beaten
     _, why_r = pass_bar("risky", board)
     assert any("1.5× champion" in w for w in why_r) and any("TRADING_LIMIT_" in w for w in why_r)
     md = render(recs)
     assert md.index("| risky |") < md.index("| idea |") < md.index("| champion |")
     assert "Trials so far: 5." in md
+
+
+def test_multi_window_summary_waits_for_every_window() -> None:
+    from trading_ai.research.arena.leaderboard import summary
+
+    wins = {w.name: _rec("c", 0.2 * (i + 1), dd=-0.01 * (i + 1), suite="crisis")
+            for i, w in enumerate(SUITES["crisis"].windows)}
+    sm = summary(wins, "crisis")
+    assert sm is not None
+    assert sm["sharpe"] == pytest.approx(0.5) and sm["max_drawdown"] == pytest.approx(-0.04)
+    assert sm["trades"] == 36 and len(sm["per_window"]) == 4
+    del wins["crisis_2020"]
+    assert summary(wins, "crisis") is None

@@ -146,7 +146,7 @@ class _FeedProvider:
 
     def get_bars(self, symbol: str, timeframe: TimeFrame, start: Any = None,
                  end: Any = None, limit: int | None = None) -> pd.DataFrame:
-        return self.feed.frames[symbol]
+        return self.feed.frames[symbol].copy()   # live providers return a fresh frame
 
 
 # ══════════════════════════════════════════════════════════════
@@ -239,6 +239,15 @@ class StackConfig:
     # DecisionEngine(clock=): None = wall clock, as main.run. Tests that cross
     # days or weeks (loss limits) pass a clock they move forward.
     engine_clock: Callable[[], datetime] | None = None
+    # Shadow challengers {name: factory(symbol) -> generator}: main.run builds a
+    # ShadowRecorder from TRADING_SHADOW_CHALLENGERS and hands it to the service.
+    shadow_challengers: dict[str, Callable[[str], Any]] | None = None
+    # Smart execution (TRADING_EXEC_MODE=smart): main.run wraps the broker right
+    # after the recorder starts. ``exec_clock`` drives TWAP slices and time-outs;
+    # ``exec_ticks`` worker ticks run per cycle, each ``smart_exec.tick_interval_s`` apart.
+    smart_exec: Any = None                       # ExecutionConfig | None
+    exec_clock: Callable[[], datetime] | None = None
+    exec_ticks: int = 3
 
 
 @dataclass
@@ -268,6 +277,17 @@ class Stack:
                                       book=self.book)
         self.recorder.start(self.symbols, cfg.capital, self.event_bus)
 
+        # ── smart execution wraps the broker (main.run: after the recorder) ──
+        self.paper = self.broker
+        self.smart: Any = None
+        self.tca: Any = None
+        if cfg.smart_exec is not None:
+            from trading_ai.execution import SmartExecutionBroker, TcaStore
+            self.tca = TcaStore(engine=self.store.engine, book=self.book)
+            self.smart = SmartExecutionBroker(self.paper, cfg.smart_exec, tca=self.tca,
+                                              clock=cfg.exec_clock)
+            self.broker = self.smart
+
         self.generators = {s: generator_factory(s) for s in self.symbols}
         self.engine = DecisionEngine(
             broker=self.broker,
@@ -296,6 +316,10 @@ class Stack:
             self.store.dispose()
             raise
         self.engine.activity.attach_store(EventStore(self.store.engine, self.book))
+        if self.smart is not None:   # main.run: smart.halted, then smart.start()
+            _lease, _engine = self.lease, self.engine
+            self.smart.halted = lambda: (_engine.is_paused or _engine.risk_halted
+                                         or not _lease.held)
         self.explanations = ExplanationStore(self.store.engine, book=self.book)
         self.engine.attach_explanations(self.explanations)
 
@@ -351,12 +375,17 @@ class Stack:
             install_security(app, self.settings)
         self.client = TestClient(app, client=("127.0.0.1", 50000))
         self._service: Any = None
+        self.shadow: Any = None
+        if cfg.shadow_challengers:
+            from trading_ai.mlops.shadow import ShadowRecorder
+            self.shadow = ShadowRecorder(cfg.shadow_challengers, engine=self.store.engine)
 
     # ── one pass of the run loop ─────────────────────────────
 
     def cycle(self, feed: PriceFeed, moves: dict[str, float] | None = None) -> CycleResult:
         """One pass of the run loop (``main.run``'s loop body, or TradingService)."""
         self.bounded.tick()   # main.run: BoundedLimits.start() thread, every 30 s
+        self.exec_ticks()
         if self.cfg.use_service:
             return self._service_cycle(feed, moves)
         self.engine.heartbeat(max_age_seconds=self.cfg.heartbeat_max_age)
@@ -386,7 +415,7 @@ class Stack:
                 config=ServiceConfig(timeframe=TimeFrame.H1, fetch_deadline=None,
                                      heartbeat_max_age=self.cfg.heartbeat_max_age),
                 symbols=self.symbols, recorder=self.recorder, funding=self.funding,
-                lease=self.lease)
+                lease=self.lease, shadow=self.shadow)
         self.lease.renew()
         feed.step(moves)
         # "now" = the newest bar's close, so the stale-data guard sees fresh bars;
@@ -398,8 +427,20 @@ class Stack:
             raise RuntimeError(f"service cycle problems: {errors}")
         return CycleResult(report.signals, list(report.exits), report.breaker)
 
+    def exec_ticks(self) -> None:
+        """The smart-execution worker thread's ticks between two cycles (main.run: every 1 s)."""
+        if self.smart is None:
+            return
+        clock = self.cfg.exec_clock
+        for _ in range(self.cfg.exec_ticks):
+            if clock is not None and hasattr(clock, "advance"):
+                clock.advance(seconds=self.cfg.smart_exec.tick_interval_s)
+            self.smart.tick()
+
     def stop(self) -> None:
         """Clean shutdown (Ctrl+C path): positions kept, final snapshot saved."""
+        if self.smart is not None:
+            self.smart.stop()   # main.run: cancel working children before close
         self.recorder.stop(self.broker)
         self.lease.release()
         self.client.close()
