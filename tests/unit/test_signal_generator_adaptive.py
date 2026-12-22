@@ -78,3 +78,24 @@ def test_flip_cooldown_suppresses_quick_reversals():
                                                        enable_adaptive_weights=False))
     free.generate(up)
     free.generate(df2)  # no assertion on direction; must simply not raise
+
+
+def test_regime_weights_tilt_the_composite():
+    from trading_ai.core.models import MarketRegime
+
+    class _Fixed:
+        def detect(self, df):
+            class R:
+                regime = MarketRegime.TRENDING_BULL
+            return R()
+
+    df = make_ohlcv(320, seed=11)
+    base_cfg = GeneratorConfig(min_composite_score=0.0, enable_adaptive_weights=False)
+    tilt_cfg = GeneratorConfig(min_composite_score=0.0, enable_adaptive_weights=False,
+                               regime_weights={"trending_bull": {"trend": 50.0}})
+    base = SignalGenerator("X", regime_detector=_Fixed(), config=base_cfg).generate(df)
+    tilted = SignalGenerator("X", regime_detector=_Fixed(), config=tilt_cfg).generate(df)
+    assert base is not None and tilted is not None
+    trend = tilted.metadata["scores"]["trend"]
+    # A huge trend multiplier pulls the composite towards the trend score.
+    assert abs(tilted.metadata["composite"] - trend) < abs(base.metadata["composite"] - trend)
