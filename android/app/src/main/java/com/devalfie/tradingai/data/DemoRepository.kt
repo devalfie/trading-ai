@@ -192,7 +192,21 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
     override suspend fun activity(afterId: Long?, limit: Int): List<ActivityEntry> =
         activity.filter { afterId == null || it.id > afterId }.take(limit)
 
-    override suspend fun equity(range: String): EquityCurve {
+    private fun demoAccounts(now: Instant) = com.devalfie.tradingai.accounts.AccountsDto(
+        defaultBook = "paper:demo",
+        books = listOf(
+            com.devalfie.tradingai.accounts.BookDto("paper:demo", "Paper (demo)", "paper", "paper", "USD", 104_870.15, 61_250.40, 122_500.80, 358.50, 4, now.toString(), running = true, isDefault = true),
+            com.devalfie.tradingai.accounts.BookDto("alpaca:demo-live", "Alpaca live (demo)", "alpaca", "live", "USD", 5_120.00, 4_380.25, 4_380.25, 21.40, 1, now.toString(), running = true),
+        ),
+        consolidated = listOf(
+            com.devalfie.tradingai.accounts.ConsolidatedDto("USD", 109_990.15, 65_630.65, 379.90, 5, listOf("paper:demo", "alpaca:demo-live"), emptyList(), now.toString()),
+        ),
+        asOf = now.toString(),
+    )
+
+    override suspend fun accounts(): com.devalfie.tradingai.accounts.AccountsDto = demoAccounts(clock())
+
+    override suspend fun equity(range: String, book: String?): EquityCurve {
         val now = clock().truncatedTo(ChronoUnit.HOURS)
         val (count, step) = when (range) {
             "1d" -> 24 to ChronoUnit.HOURS.duration
@@ -213,7 +227,20 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
         return EquityCurve(range, points, now.toString())
     }
 
-    override suspend fun snapshot(equityRange: String): Snapshot {
+    override suspend fun snapshot(equityRange: String, book: String?): Snapshot =
+        snapshotFor(equityRange).let { snap ->
+            // Demo: other books reuse the same history; only the headline figures change.
+            val accounts = demoAccounts(clock())
+            snap.copy(
+                book = book, accounts = accounts,
+                execution = ExecutionSummary(30, 212, 64, 1_284_300.0, 2.4, 1.1, 3.8, 0.71, 308.20, 41.75),
+                account = com.devalfie.tradingai.accounts.AccountRules.overlay(
+                    snap.account, accounts, book, snap.dailyPnl, LocalDate.ofInstant(clock(), ZoneOffset.UTC).toString(),
+                ),
+            )
+        }
+
+    private suspend fun snapshotFor(equityRange: String): Snapshot {
         delay(400)
         val now = clock()
         val today = LocalDate.ofInstant(now, ZoneOffset.UTC)
