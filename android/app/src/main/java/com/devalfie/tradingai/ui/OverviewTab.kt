@@ -49,6 +49,7 @@ fun LazyListScope.overviewItems(
 ) {
     val c = snapshot.account.currency
     item(key = "account") { AccountCard(snapshot.account, snapshot.positions.size) }
+    snapshot.execution?.takeIf { it.fills > 0 }?.let { ex -> item(key = "execution") { ExecutionCard(ex, c) } }
     if (hasControls) {
         item(key = "controls") { ControlsCard(snapshot.status, snapshot.risk, busyAction, controls) }
     }
@@ -209,4 +210,15 @@ private fun limitSuffix(r: RiskStatus, key: String): String {
     val v = r.limits[key] as? JsonPrimitive ?: return ""
     if (v.doubleOrNull == null) return ""
     return " of " + Format.limitValue(key, v)
+}
+
+@Composable
+private fun ExecutionCard(ex: com.devalfie.tradingai.data.ExecutionSummary, currency: String) {
+    SectionCard("Execution quality (${ex.days ?: 30} days)") {
+        fun bps(v: Double?) = v?.let { String.format(java.util.Locale.ROOT, "%+.1f bp", it) } ?: "-"
+        Text("${ex.fills} fills over ${ex.orders} orders, ${Format.money(ex.notional, currency)} traded")
+        Text("Slippage vs price at decision: ${bps(ex.avgSlippageBps)} (positive = cost)")
+        Text("Average spread: ${bps(ex.avgSpreadBps)}" + (ex.limitFillShare?.let { " · ${Format.plainPercent(it)} filled by limit orders" } ?: ""))
+        Text("Estimated cost ${Format.money(ex.costUsd, currency)} + commission ${Format.money(ex.commission, currency)}", style = MaterialTheme.typography.bodySmall)
+    }
 }

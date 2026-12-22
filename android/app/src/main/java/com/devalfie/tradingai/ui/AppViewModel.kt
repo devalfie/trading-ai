@@ -105,6 +105,8 @@ data class UiState(
     val autoUpdateCheck: Boolean = true,
     /** The trading-limits screen, when open. */
     val limits: com.devalfie.tradingai.controls.LimitsUi? = null,
+    /** Account (book) being shown; null = the engine's own. */
+    val book: String? = null,
     /** The strategy promotion screen, when open. */
     val promotion: com.devalfie.tradingai.promotion.PromotionUi? = null,
 )
@@ -148,7 +150,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 pairing = false, pairingLink = null, configured = true, demo = false, error = null,
-                snapshot = null, activity = emptyList(), pairedAs = device.name,
+                snapshot = null, book = null, activity = emptyList(), pairedAs = device.name,
                 notice = "Paired as ${device.name}",
             )
         }
@@ -190,7 +192,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> Unit
         }
         _state.update {
-            it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null, why = null, limits = null, promotion = null)
+            it.copy(locked = true, snapshot = null, book = null, activity = emptyList(), transfer = null, notice = null, why = null, limits = null, promotion = null)
         }
     }
 
@@ -206,7 +208,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         cache.clear()
         resetRepository()
         _state.update {
-            it.copy(configured = true, demo = false, error = null, snapshot = null, activity = emptyList(), pairedAs = null)
+            it.copy(configured = true, demo = false, error = null, snapshot = null, book = null, activity = emptyList(), pairedAs = null)
         }
         refresh()
         startPolling()
@@ -226,7 +228,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         cache.clear()
         resetRepository()
         _state.update {
-            it.copy(configured = true, demo = true, error = null, snapshot = null, activity = emptyList(), pairedAs = null)
+            it.copy(configured = true, demo = true, error = null, snapshot = null, book = null, activity = emptyList(), pairedAs = null)
         }
         refresh()
         startPolling()
@@ -516,9 +518,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val repo = repository() ?: return
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            val result = runCatching { repo.snapshot(_state.value.equityRange) }
+            val book = _state.value.book
+            val result = runCatching { repo.snapshot(_state.value.equityRange, book) }
             val feed = runCatching { repo.activity(null, 100) }.getOrNull()
-            result.getOrNull()?.let { if (!_state.value.demo) cache.save(it) }
+            // The offline cache and widget always describe the engine's own account.
+            result.getOrNull()?.let { if (!_state.value.demo && book == null) cache.save(it) }
             _state.update {
                 it.copy(
                     loading = false,
@@ -531,12 +535,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Switch the dashboard to another account (book); null = the engine's own. */
+    fun selectBook(book: String?) {
+        val target = book?.takeUnless { b -> _state.value.snapshot?.accounts?.books?.any { it.book == b && it.isDefault } == true }
+        if (target == _state.value.book) return
+        _state.update { it.copy(book = target, snapshot = it.snapshot?.copy(positions = emptyList(), trades = emptyList())) }
+        refresh()
+    }
+
     fun setEquityRange(range: String) {
         if (range == _state.value.equityRange) return
         _state.update { it.copy(equityRange = range) }
         val repo = repository() ?: return
         viewModelScope.launch {
-            runCatching { repo.equity(range) }.onSuccess { curve ->
+            runCatching { repo.equity(range, _state.value.book) }.onSuccess { curve ->
                 _state.update { s -> s.copy(snapshot = s.snapshot?.copy(equity = curve)) }
             }.onFailure { e -> _state.update { it.copy(notice = e.message ?: "Couldn't load the chart") } }
         }

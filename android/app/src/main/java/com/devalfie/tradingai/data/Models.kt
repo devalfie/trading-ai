@@ -272,6 +272,26 @@ data class Snapshot(
     val transfers: List<Transfer> = emptyList(),
     val fetchedAt: String? = null,
     val warnings: List<String> = emptyList(),
+    /** The book shown (null = the engine's own), and the account list when the server has one. */
+    val book: String? = null,
+    val accounts: com.devalfie.tradingai.accounts.AccountsDto? = null,
+    /** Execution quality, when the server runs smart execution (404 = hidden). */
+    val execution: ExecutionSummary? = null,
 ) {
     val analyticsAvailable: Boolean get() = equity != null || dailyPnl != null || performance != null
 }
+
+/** GET /api/v1/execution/summary (v1.4; only with smart execution on). Slippage vs arrival mid, positive = cost. */
+@Serializable
+data class ExecutionSummary(
+    val days: Int? = null,
+    val fills: Int = 0,
+    val orders: Int = 0,
+    val notional: Double = 0.0,
+    @SerialName("avg_slippage_bps") val avgSlippageBps: Double? = null,
+    @SerialName("avg_slice_slippage_bps") val avgSliceSlippageBps: Double? = null,
+    @SerialName("avg_spread_bps") val avgSpreadBps: Double? = null,
+    @SerialName("limit_fill_share") val limitFillShare: Double? = null,
+    @SerialName("cost_usd") val costUsd: Double = 0.0,
+    val commission: Double = 0.0,
+)
