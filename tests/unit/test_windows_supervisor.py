@@ -147,3 +147,30 @@ def test_daily_backup_is_taken_and_restored(
         store.dispose()
     assert list((tmp_path / "data" / "backups").glob("trading-*.sqlite.gz"))
     assert not s.backup_due(1e9)          # fresh
+
+
+def test_stop_request_during_start_up_waits_for_the_trading_loop() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "appliance_entry", ROOT / "deploy" / "windows" / "engine_entry.py")
+    assert spec and spec.loader
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+    ran: list[str] = []
+
+    class Service:
+        def run_forever(self) -> None:
+            ran.append("loop")
+            stop()                      # once running, a request interrupts at once
+
+    stop = entry.StopRequest()
+    stop.guard(Service)
+    with pytest.raises(KeyboardInterrupt):
+        Service().run_forever()
+    assert ran == ["loop"]
+
+    stop = entry.StopRequest()
+    stop.guard(Service)
+    stop()                              # still starting: held, nothing is raised
+    with pytest.raises(KeyboardInterrupt):
+        Service().run_forever()
+    assert ran == ["loop"]              # delivered before any trading
