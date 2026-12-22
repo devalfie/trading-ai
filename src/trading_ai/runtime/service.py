@@ -37,6 +37,7 @@ import pandas as pd
 from loguru import logger
 
 from trading_ai.core.models import Signal, TimeFrame
+from trading_ai.engine.exits import Quote
 from trading_ai.runtime.calendar import MarketCalendar
 from trading_ai.runtime.scheduler import BarScheduler, ScheduleConfig
 
@@ -202,11 +203,16 @@ class TradingService:
             self.lease.release()
 
     def run_forever(self) -> None:
-        """Run scheduled cycles until :meth:`stop` (or KeyboardInterrupt)."""
+        """Run scheduled cycles until :meth:`stop` (or KeyboardInterrupt).
+
+        Between bars, stops and targets are checked every
+        ``TRADING_EXIT_CHECK_SECONDS``; entries only happen in cycles."""
         if not self._started:
             self.start()
         failures = 0
         last_housekeeping = self._monotonic()
+        exit_every = self.engine.exits.config.check_seconds
+        last_exit_check = self._monotonic()
         while not self._stop.is_set():
             now = self._now()
             due = self.scheduler.due(now)
@@ -224,14 +230,20 @@ class TradingService:
                 else:
                     if self.on_cycle is not None:
                         self.on_cycle(report)
-                last_housekeeping = self._monotonic()
+                last_housekeeping = last_exit_check = self._monotonic()
             elif self._monotonic() - last_housekeeping >= self.config.housekeeping_every:
                 self.housekeeping()
                 last_housekeeping = self._monotonic()
             self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
             if self._stop.is_set():
                 break
-            self._sleep(self._wait_seconds(self._now()))
+            if exit_every and self._monotonic() - last_exit_check >= exit_every:
+                self.check_exits_between_bars()
+                last_exit_check = self._monotonic()
+            wait = self._wait_seconds(self._now())
+            if exit_every:
+                wait = min(wait, max(0.0, exit_every - (self._monotonic() - last_exit_check)))
+            self._sleep(wait)
 
     def _wait_seconds(self, now: datetime) -> float:
         wake = self.scheduler.next_wakeup()
@@ -268,6 +280,58 @@ class TradingService:
         report.finished_at = self._now()
         self.last_report = report
         return report
+
+    def check_exits_between_bars(self) -> list[str]:
+        """
+        Sell-only pass over held positions that have saved stop/target levels and
+        an open market. Makes no broker or data calls when there are none. Does
+        nothing without the engine lease. Never raises.
+        """
+        try:
+            if self.lease is not None and not self.lease.held:
+                return []
+            now = self._now()
+            symbols = sorted(s for s, lv in self.engine.exits.all_levels().items()
+                             if not lv["broker_managed"] and self.calendar.is_open(s, now))
+            if not symbols:
+                return []
+            quotes = self._quotes(symbols)
+            closed = list(self.engine.check_exits_between_bars(quotes, self._now()))
+            if closed:
+                self._sync()
+            return closed
+        except Exception as exc:
+            logger.warning(f"Between-bar exit check failed: {exc}")
+            return []
+
+    def _quotes(self, symbols: list[str]) -> dict[str, Quote]:
+        """Fresh timestamped prices: the broker's last trades, else 1-minute bars."""
+        live = getattr(self.engine.broker, "get_latest_quotes", None)
+        if live is not None:
+            return {s: Quote(price, at) for s, (price, at) in live(symbols).items()}
+        end = self._now().astimezone(UTC).replace(tzinfo=None)
+        out: dict[str, Quote] = {}
+        deadline = time.monotonic() + (self.config.fetch_deadline or 30.0)
+
+        def work() -> None:
+            for sym in symbols:
+                if time.monotonic() >= deadline:
+                    return
+                try:
+                    df = self.provider.get_bars(sym, TimeFrame.M1,
+                                                start=end - timedelta(minutes=15), end=end)
+                    if df is None or df.empty:
+                        continue
+                    at = pd.Timestamp(df.index[-1])
+                    at = at.tz_localize(UTC) if at.tzinfo is None else at.tz_convert(UTC)
+                    out[sym] = Quote(float(df["close"].iloc[-1]), at.to_pydatetime())
+                except Exception as exc:
+                    logger.debug(f"{sym}: no 1-minute price for the exit check: {exc}")
+
+        worker = threading.Thread(target=work, name="exit-quotes", daemon=True)
+        worker.start()
+        worker.join(max(0.0, deadline - time.monotonic()))
+        return dict(out)
 
     def housekeeping(self) -> None:
         """Book-keeping that is useful even while every market is shut."""
