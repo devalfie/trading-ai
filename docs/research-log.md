@@ -294,7 +294,7 @@ row. The original four were a lucky draw: of 40 random 4-stock lists from the 24
 main's TUNE Sharpe and the median was 0.00. Tried on TUNE: 20 settings on two stock lists, plus
 those 40 lists. HOLDOUT was repeated once, unchanged, after the loss-limit fix landed.
 
-## R9-01 — Pyramiding, entry threshold, source weights, regime weighting on real prices, 2026-12-21
+## R9-02 — Pyramiding, entry threshold, source weights, regime weighting on real prices, 2026-12-21
 
 Real daily prices (AAPL, MSFT, IBM, GOOG; bokeh_sampledata) through the live engine
 (`python -m trading_ai.research.engine_study`), composite at the live settings, next-open fills,
