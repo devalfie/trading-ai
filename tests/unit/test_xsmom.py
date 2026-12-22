@@ -182,4 +182,4 @@ def test_engine_holds_within_limits_and_never_goes_short(allow_short):
     assert not res.errors
     sides = [(o.symbol, o.side) for o in res.orders]
     assert ("A", "buy") in sides and ("A", "sell") in sides
-    assert max(exposure) < 0.055
+    assert max(exposure) < RiskParameters().max_position_size_pct * 1.1   # cap + price drift
