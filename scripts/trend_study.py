@@ -591,7 +591,7 @@ def report(wheels: Path, out: Path, windows: str) -> None:
             s["by_year"] = {str(y): float((1 + g).prod() - 1) for y, g in r.groupby(r.index.year)}
             s["per_symbol"] = {k: v for x in group.get(n, []) for k, v in x["contrib"].items()}
             summary[f"{tape}/{w}/x{m:g}/{n}"] = s
-    (out / f"summary-{windows.replace(',', '_')}.json").write_text(json.dumps(summary, indent=1))
+    (out / f"summary-{windows.replace(',', '_')}.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
