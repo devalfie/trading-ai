@@ -107,6 +107,11 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                snapshot?.accounts?.takeIf { com.devalfie.tradingai.accounts.AccountRules.showSwitcher(it) }?.let { accounts ->
+                    item(key = "accounts") {
+                        com.devalfie.tradingai.accounts.AccountSwitcher(accounts, state.book, viewModel::selectBook)
+                    }
+                }
                 state.error?.let { err ->
                     item(key = "error") {
                         SectionCard(container = MaterialTheme.colorScheme.errorContainer) {
