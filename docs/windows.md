@@ -80,6 +80,8 @@ logs in.
 * **Health**, every 5 minutes, written to `data\health.json`: free disk, free
   memory, battery, clock drift (against `time.windows.com`), database integrity,
   backup age. An alert when one gets worse. These alert only; they do not stop trading.
+* **Forward record**, hourly attempts, one entry per trading day: the orders each strategy
+  intends, written before the outcome. `python scripts\forward_report.py report` shows it.
 * **Backup**, daily, into `data\backups`, each followed by a restore into a
   scratch copy. Copy that folder somewhere else now and then: a backup on the same
   disk does not survive losing the laptop.

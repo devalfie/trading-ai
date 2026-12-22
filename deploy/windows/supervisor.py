@@ -8,6 +8,7 @@ Task Scheduler starts this at boot (deploy/windows/install.ps1). It
 * never starts live trading: ``--live`` is not reachable from any setting, and
   the live confirmation variable is blanked in the engine's environment;
 * takes a daily backup and proves it restores (scripts/backup.py, dr_drill.py);
+* records each day's intended orders before the outcome (forward_report.py);
 * writes data/health.json and sends a phone alert (ntfy) when it gets worse;
 * stops cleanly when data/appliance.stop appears.
 
@@ -211,6 +212,8 @@ class Supervisor:
         self.stopping = threading.Event()
         self._backup_thread: threading.Thread | None = None
         self._last_backup_try = float("-inf")
+        self._record_thread: threading.Thread | None = None
+        self._last_record_try = float("-inf")
         self._reported: dict[str, str] = {}
 
     # ── engine process ──────────────────────────────────────
@@ -288,6 +291,32 @@ class Supervisor:
         logger.info("Backup taken and restore test passed")
         return True
 
+    # ── forward record ──────────────────────────────────────
+
+    def record_due(self, now: float) -> bool:
+        """Hourly: the script itself writes each trading day exactly once."""
+        if self._record_thread is not None and self._record_thread.is_alive():
+            return False
+        if os.environ.get("TRADING_AI_DATA_PROVIDER", "").lower() == "synthetic":
+            return False    # invented prices are not forward evidence
+        return now - self._last_record_try >= 3600
+
+    def record_forward(self) -> bool:
+        symbols = os.environ.get("TRADING_AI_SYMBOLS") or "AAPL,MSFT"
+        cmd = [sys.executable, str(ROOT / "scripts" / "forward_report.py"),
+               "record", "--symbols", symbols]
+        try:
+            result = subprocess.run(cmd, env={**os.environ, "PYTHONUTF8": "1"},
+                                    capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=1800)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning(f"Forward record failed, will retry: {exc}")
+            return False
+        output = (result.stdout + result.stderr).strip()[-500:]
+        if result.returncode != 0:
+            logger.warning(f"Forward record not written, will retry: {output}")
+        return result.returncode == 0
+
     def check_health(self) -> None:
         report = health.collect()
         health.write_report(report, Path("data/health.json"))
@@ -309,6 +338,12 @@ class Supervisor:
                 self._last_backup_try = now
                 self._backup_thread = threading.Thread(target=self.backup, name="backup")
                 self._backup_thread.start()
+            if self.record_due(now):
+                self._last_record_try = now
+                # Daemon: a half-finished attempt is simply retried after a restart.
+                self._record_thread = threading.Thread(
+                    target=self.record_forward, name="forward-record", daemon=True)
+                self._record_thread.start()
         except Exception as exc:  # noqa: BLE001 - never let housekeeping stop the watchdog
             logger.error(f"Housekeeping failed: {exc}")
 
