@@ -413,6 +413,7 @@ class Stack:
             self._service = TradingService(
                 self.engine, _FeedProvider(feed),
                 config=ServiceConfig(timeframe=TimeFrame.H1, fetch_deadline=None,
+                                     closed_bars_only=False,   # feed bars are complete
                                      heartbeat_max_age=self.cfg.heartbeat_max_age),
                 symbols=self.symbols, recorder=self.recorder, funding=self.funding,
                 lease=self.lease, shadow=self.shadow)

@@ -37,9 +37,14 @@ import pandas as pd
 from loguru import logger
 
 from trading_ai.core.models import Signal, TimeFrame
-from trading_ai.engine.exits import Quote
+from trading_ai.engine.exits import MAX_QUOTE_AGE, Quote
+from trading_ai.runtime.bars import closed_bars
 from trading_ai.runtime.calendar import MarketCalendar
 from trading_ai.runtime.scheduler import BarScheduler, ScheduleConfig
+
+STOPS_BLIND_AFTER = timedelta(minutes=15)
+"""Alert when a held symbol has had no fresh price for this long in market hours."""
+_DAILY_RETRY = timedelta(seconds=60)
 
 _INTRADAY_HISTORY = (TimeFrame.M1, TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1)
 
@@ -58,6 +63,9 @@ class ServiceConfig:
     """Skip a symbol whose newest bar is older than this (None: 2 bars
     intraday, 4 days for daily bars, which covers long weekends)."""
     stale_guard: bool = True
+    closed_bars_only: bool = True
+    """Decide only on finished bars (see ``runtime.bars``). Replays turn this
+    off: their newest bar is already complete."""
     heartbeat_max_age: float = 900.0
     """``/healthz`` fails when no heartbeat for this long."""
     max_sleep: float = 30.0
@@ -89,6 +97,11 @@ class SymbolResult:
     status: str                  # signal | no signal | no data | stale | timeout | error
     signal: Signal | None = None
     detail: str | None = None
+    fetch_failed: bool = False
+
+    @property
+    def no_data(self) -> bool:
+        return self.fetch_failed or self.status in ("no data", "stale", "timeout")
 
 
 @dataclass
@@ -168,6 +181,11 @@ class TradingService:
         self._next_match_at = 0.0
         self._started = False
         self.last_report: CycleReport | None = None
+        self._cycles_without_data = 0
+        self._data_alerted = False
+        self._quote_seen: dict[str, datetime] = {}     # last fresh price per held symbol
+        self._quote_alerted: set[str] = set()
+        self._stops_restored = False
 
     # ── lifecycle ────────────────────────────────────────────
 
@@ -178,6 +196,17 @@ class TradingService:
         self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
         for sym, at in sorted(self.scheduler.plan().items()):
             logger.info(f"Schedule: {sym} next at {at:%a %Y-%m-%d %H:%M:%S} UTC")
+        self._restore_stops()
+
+    def _restore_stops(self) -> None:
+        """
+        At start-up, and while a saved stop still waits for its position (an
+        order that fills later), so it is watched before the next bar.
+        """
+        if self._stops_restored and not self.engine.exits.has_intents():
+            return
+        if self.lease is None or self.lease.held:
+            self._stops_restored = self.engine.restore_stops()
 
     def stop(self) -> None:
         """Ask ``run_forever`` to return after the current step (thread-safe)."""
@@ -228,6 +257,7 @@ class TradingService:
                     if failures >= self.config.max_consecutive_failures:
                         raise
                 else:
+                    self._retry_daily(report)
                     if self.on_cycle is not None:
                         self.on_cycle(report)
                 last_housekeeping = last_exit_check = self._monotonic()
@@ -270,6 +300,7 @@ class TradingService:
         report = CycleReport(started_at=now)
         for sym in symbols:
             report.results.append(self._process_symbol(sym, now))
+        self._watch_data(report)
 
         report.exits = list(self.engine.check_exits())
         self.engine.sync_broker_stops()
@@ -292,12 +323,19 @@ class TradingService:
             if self.lease is not None and not self.lease.held:
                 return []
             self.engine.settle_unknown()   # a late-found fill needs its stop now
+            self._restore_stops()
             now = self._now()
             symbols = sorted(s for s, lv in self.engine.exits.all_levels().items()
                              if not lv["broker_managed"] and self.calendar.is_open(s, now))
             if not symbols:
+                self._watch_quotes([], {}, now)    # market shut: yesterday's clock stops
                 return []
-            quotes = self._quotes(symbols)
+            try:
+                quotes = self._quotes(symbols)
+            except Exception as exc:
+                logger.warning(f"No prices for the between-bar exit check: {exc}")
+                quotes = {}
+            self._watch_quotes(symbols, quotes, self._now())
             closed = list(self.engine.check_exits_between_bars(quotes, self._now()))
             # Recorded at once, so a fill is matched even after a crash.
             placed = self.engine.sync_broker_stops()
@@ -307,6 +345,61 @@ class TradingService:
         except Exception as exc:
             logger.warning(f"Between-bar exit check failed: {exc}")
             return []
+
+    # ── blindness: no data must never be silent ──────────────
+
+    def _watch_data(self, report: CycleReport) -> None:
+        """Alert when cycle after cycle gets no usable prices at all."""
+        if not report.results:
+            return
+        if not all(r.no_data for r in report.results):
+            self._cycles_without_data = 0
+            if self._data_alerted:
+                self._data_alerted = False
+                self.engine.activity.record("data_outage", "Price data is back")
+            return
+        still_open = [s for s in self.symbols if self.calendar.is_open(s, report.started_at)]
+        if len(report.results) < len(still_open):
+            return      # a retry of a few symbols says nothing about the rest
+        self._cycles_without_data += 1
+        # Daily cycles retry every minute; intraday ones are a bar apart.
+        daily = self.config.timeframe.seconds >= TimeFrame.D1.seconds
+        if self._cycles_without_data >= (3 if daily else 2) and not self._data_alerted:
+            self._data_alerted = True
+            why = report.results[0].detail or report.results[0].status
+            self.engine.activity.record(
+                "data_outage", f"No usable price data for any symbol, so no trading decisions "
+                               f"are being made ({why[:200]})", level="critical")
+
+    def _watch_quotes(self, symbols: list[str], quotes: dict[str, Quote],
+                      now: datetime) -> None:
+        """Alert when a held position's stop can't be checked for lack of prices."""
+        for sym in set(self._quote_seen) - set(symbols):     # sold, or market shut
+            del self._quote_seen[sym]
+            self._quote_alerted.discard(sym)
+        for sym in symbols:
+            quote = quotes.get(sym)
+            if quote is not None and now - quote.at <= MAX_QUOTE_AGE:
+                self._quote_seen[sym] = now
+                self._quote_alerted.discard(sym)
+            # Saved levels decide this, not the broker: during a broker outage
+            # it can't say what is held, and that is when the alert matters.
+            elif (now - self._quote_seen.setdefault(sym, now) >= STOPS_BLIND_AFTER
+                  and sym not in self._quote_alerted):
+                self._quote_alerted.add(sym)
+                self.engine.activity.record(
+                    "data_outage", f"No fresh price for {sym} for "
+                                   f"{STOPS_BLIND_AFTER.seconds // 60} minutes: its stop-loss "
+                                   f"is not being checked", level="critical", symbol=sym)
+
+    def _retry_daily(self, report: CycleReport) -> None:
+        """A daily symbol gets one slot a day, so try again while the market is open."""
+        if self.config.timeframe.seconds < TimeFrame.D1.seconds:
+            return
+        at = self._now() + _DAILY_RETRY
+        for r in report.results:
+            if r.no_data and self.calendar.is_open(r.symbol, at):
+                self.scheduler.retry(r.symbol, at)
 
     def _quotes(self, symbols: list[str]) -> dict[str, Quote]:
         """Fresh timestamped prices: the broker's last trades, else 1-minute bars."""
@@ -367,12 +460,21 @@ class TradingService:
     def _process_symbol(self, sym: str, now: datetime) -> SymbolResult:
         try:
             df, problem = self._fetch(sym, now)
+        except Exception as exc:
+            logger.warning(f"{sym}: {exc}")
+            return SymbolResult(sym, "error", detail=str(exc), fetch_failed=True)
+        try:
             if problem is not None:
                 return problem
             assert df is not None
             broker = self.engine.broker
             if hasattr(broker, "set_price"):   # paper broker marks to the latest close
                 broker.set_price(sym, float(df["close"].iloc[-1]))
+            if self.config.closed_bars_only:   # after the mark: that wants the latest price
+                df = closed_bars(df, sym, now, self.config.timeframe, self.calendar,
+                                 self.scheduler.config.daily_before_close)
+                if df.empty:
+                    return SymbolResult(sym, "no data", detail="no finished bar yet")
             signal = self.engine.on_bar(sym, df)
             if self.shadow is not None:
                 self.shadow.observe(sym, df, signal)   # never raises, never trades

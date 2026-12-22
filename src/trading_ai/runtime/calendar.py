@@ -151,6 +151,10 @@ class MarketCalendar:
         """The NYSE session whose New York calendar date is ``at``'s date."""
         return self._nyse.session(_utc(at).astimezone(NEW_YORK).date())
 
+    def session_on(self, day: date) -> Session | None:
+        """The NYSE session on a calendar date, or None if closed all day."""
+        return self._nyse.session(day)
+
     def sessions_from(self, at: datetime, days: int = 14) -> list[Session]:
         """NYSE sessions starting from ``at``'s New York date, for up to ``days`` days."""
         start = _utc(at).astimezone(NEW_YORK).date()

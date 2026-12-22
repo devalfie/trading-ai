@@ -45,6 +45,11 @@ def test_no_setting_can_start_live_trading_or_open_the_network() -> None:
     assert cmd[cmd.index("--api-host") + 1] == "127.0.0.1"
 
 
+def test_default_is_the_backtested_timeframe() -> None:
+    cmd = sup.engine_command({}, 8765)
+    assert cmd[cmd.index("--timeframe") + 1] == "1d"
+
+
 def test_settings_become_arguments() -> None:
     cmd = sup.engine_command({"TRADING_AI_SYMBOLS": "SPY", "TRADING_AI_TIMEFRAME": "1d",
                               "TRADING_AI_TRADE": "false"}, 9000, dashboard=False)
@@ -142,3 +147,30 @@ def test_daily_backup_is_taken_and_restored(
         store.dispose()
     assert list((tmp_path / "data" / "backups").glob("trading-*.sqlite.gz"))
     assert not s.backup_due(1e9)          # fresh
+
+
+def test_stop_request_during_start_up_waits_for_the_trading_loop() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "appliance_entry", ROOT / "deploy" / "windows" / "engine_entry.py")
+    assert spec and spec.loader
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+    ran: list[str] = []
+
+    class Service:
+        def run_forever(self) -> None:
+            ran.append("loop")
+            stop()                      # once running, a request interrupts at once
+
+    stop = entry.StopRequest()
+    stop.guard(Service)
+    with pytest.raises(KeyboardInterrupt):
+        Service().run_forever()
+    assert ran == ["loop"]
+
+    stop = entry.StopRequest()
+    stop.guard(Service)
+    stop()                              # still starting: held, nothing is raised
+    with pytest.raises(KeyboardInterrupt):
+        Service().run_forever()
+    assert ran == ["loop"]              # delivered before any trading
