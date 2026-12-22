@@ -1,0 +1,11 @@
+# Arena candidate for the all-weather core (spec 4.3). Not used by the live engine.
+#   python scripts/arena.py run -c champion -c config/candidates/all_weather.yaml -s etf
+name: all_weather
+description: trend-filtered equity, bond, gold and commodity ETFs, rest in cash
+strategies:
+  - id: all_weather
+    kind: all_weather
+    mode: live
+    capital_budget: 1.0
+    symbols: [SPY, EFA, EEM, IEF, TLT, GLD, DBC]
+    params: {rule: sma, period: 200}

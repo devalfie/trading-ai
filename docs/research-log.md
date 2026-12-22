@@ -466,3 +466,37 @@ On main 378fccc (PR 109), `scripts/benchmark.py`, default cap 5% → 7.5%:
 
 The floors do not change the figures: none of them binds on the four bench stocks. A bigger
 cap is scale, not edge. On 24 stocks (TUNE) 7.5% reaches −7.2% against −4.9% at 5%.
+
+## R9-04 — All-weather ETF trend mix (spec 4.3), 2026-12-22
+
+- Change: new strategy kind `all_weather` (long while the trend is up, CLOSE when it turns,
+  never short), arena candidate `config/candidates/all_weather.yaml`, study
+  `scripts/all_weather_study.py`. Not in `config/strategies.yaml`, so nothing live changes.
+- Data: tuning years only, 2006-03..2008-12 and 2020-02..2022-12; SPY, EFA, EEM, IEF, TLT,
+  GLD, DBC (list fixed before any run). Live costs, next-open fills. No holdout or vault run.
+- Trials: 38 in suite `allweather` (18 variants, 4 of them the no-signal control, plus the
+  champion, on 2 windows) and 16 arena window scores.
+- "With sweep" adds T-bill interest on idle cash by arithmetic (5% kept back, 0.15% fee).
+
+CAGR / Sharpe over T-bills / max drawdown, with sweep:
+
+| | 2006-2008 | 2020-2022 |
+|---|---|---|
+| champion, 7.5% cap (shipped) | +5.40% / 0.75 / -1.8% | +1.75% / 0.71 / -1.1% |
+| all-weather sma200, 7.5% cap | +4.85% / 0.35 / -4.6% | +1.40% / 0.32 / -3.2% |
+| all-weather sma200, 10% cap | +5.10% / 0.38 / -5.2% | +2.73% / 0.61 / -4.0% |
+| always long, 10% cap (control) | +3.44% / -0.01 / -11.5% | -1.01% / -0.40 / -8.8% |
+| T-bills | +3.66% / 0 / 0% | +0.65% / 0 / 0% |
+| SPY (no sweep) | -12.18% / -0.48 / -51.8% | +7.97% / 0.40 / -33.7% |
+| 60/40 SPY/IEF (no sweep) | -4.42% / -0.49 / -30.9% | +3.37% / 0.25 / -21.3% |
+
+- Arena (shipped cap, no sweep, raw Sharpe; ETF10 has no DBC): ETF windows 0.68 and -0.02
+  against the champion's 0.18 and 0.79. Crisis suite -0.18 against 0.49, mostly from 2022
+  (-1.74) and a 2001-02 window where none of these ETFs trade. Verdict: does not pass.
+- The trend filter itself helps: it beat the no-signal control in both windows at every cap,
+  with about half the drawdown or less at 10%.
+- It invests 19-34%. The control tops out near 60% even at a 20% cap, consistent with the
+  6% heat ceiling and the 10% stop assumed when the engine passes no stops (not tested).
+- **Verdict: keep as a candidate, do not promote, do not spend a holdout run.** It does not
+  beat the champion on risk-adjusted return, and 2022 (stocks and bonds falling together)
+  is its worst case.
