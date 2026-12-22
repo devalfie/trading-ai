@@ -400,3 +400,16 @@ breaker; 7.5% reached −7.2%. Picked 7.5% on TUNE. `scripts/benchmark.py`: HOLD
 0.82 → 0.82, CAGR +0.97% → +1.45%, max DD −1.9% → −2.8%; HOLDOUT2 0.21 → 0.21, −1.1% → −1.6%.
 A bigger cap is scale, not edge. **The default is still 5%**: the appliance spec (4.1) requires
 the loss-at-stop, heat and liquidity floors first.
+
+## R9-03 — 7.5% per-trade cap re-run on the hard risk floors, 2026-12-22
+
+On main 378fccc (PR 109), `scripts/benchmark.py`, default cap 5% → 7.5%:
+
+| window | Sharpe | CAGR | max DD |
+|---|---|---|---|
+| TUNE | 0.63 → 0.63 | +1.00% → +1.49% | −3.1% → −4.7% |
+| HOLDOUT | 0.82 → 0.82 | +0.97% → +1.45% | −1.9% → −2.8% |
+| HOLDOUT2 | 0.21 → 0.21 | +0.19% → +0.29% | −1.1% → −1.6% |
+
+The floors do not change the figures: none of them binds on the four bench stocks. A bigger
+cap is scale, not edge. On 24 stocks (TUNE) 7.5% reaches −7.2% against −4.9% at 5%.
