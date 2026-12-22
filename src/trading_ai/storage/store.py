@@ -16,13 +16,25 @@ Usage
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import Table, case, create_engine, delete, desc, func, insert, select, update
+from sqlalchemy import (
+    Table,
+    case,
+    create_engine,
+    delete,
+    desc,
+    event,
+    func,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy.engine import Connection, Engine, make_url
 
 from trading_ai.core.models import OrderSide, Trade
@@ -33,6 +45,22 @@ DEFAULT_DATABASE_URL = "sqlite:///data/trading.db"
 DATABASE_URL_ENV = "TRADING_AI_DATABASE_URL"
 
 FINAL_ORDER_STATUSES = ("filled", "cancelled", "rejected", "expired")
+
+SQLITE_BUSY_TIMEOUT_MS = 30_000
+
+
+def _configure_sqlite(dbapi_connection: Any, _record: Any) -> None:
+    """WAL lets readers and the writer work at once; the timeout makes a second
+    writer wait instead of failing with "database is locked"."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
+        cursor.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError as exc:
+        # Switching modes needs the file to itself; a later connection retries.
+        logger.warning(f"Could not switch SQLite to WAL mode: {exc}")
+    finally:
+        cursor.close()
 
 
 def resolve_database_url(url: str | None = None) -> str:
@@ -72,6 +100,8 @@ class TradingStore:
 
         self.engine: Engine = create_engine(self.url, **kwargs)
         self.dialect = self.engine.dialect.name
+        if self.dialect == "sqlite":
+            event.listen(self.engine, "connect", _configure_sqlite)
         s.metadata.create_all(self.engine)
         self._ensure_schema_version()
         logger.info(f"TradingStore ready ({self.dialect}: {parsed.render_as_string(hide_password=True)})")

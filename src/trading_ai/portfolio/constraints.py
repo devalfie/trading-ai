@@ -48,7 +48,7 @@ class SectorMap:
             if path is None:
                 return cls({})
             raise FileNotFoundError(p)
-        raw = yaml.safe_load(p.read_text()) or {}
+        raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         if not isinstance(raw, dict):
             raise ValueError(f"{p}: expected a mapping of sector -> list of symbols")
         mapping: dict[str, str] = {}

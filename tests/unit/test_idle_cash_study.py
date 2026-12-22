@@ -1,4 +1,4 @@
-"""Idle-cash study: close-only bars, cash yield, and the cached-signal replay."""
+"""Idle-cash study: close-only bars, fund prices, and the cached-signal replay."""
 
 import sys
 from pathlib import Path
@@ -13,8 +13,8 @@ from idle_cash_study import (  # noqa: E402
     Variant,
     bars_from_closes,
     compute_signals,
+    fund_index,
     replay,
-    with_cash_yield,
 )
 
 from trading_ai.core.models import RiskParameters, TimeFrame  # noqa: E402
@@ -40,17 +40,12 @@ def test_close_only_bars_are_valid_and_use_no_future_closes():
                                   check_freq=False)
 
 
-def test_cash_yield_pays_only_idle_cash_after_fee():
+def test_fund_index_earns_yesterdays_yield_after_the_fee():
     idx = pd.date_range("2005-01-03", periods=366, freq="D", tz="UTC")
-    flat = pd.Series(100_000.0, index=idx)
-    rate = pd.Series(0.05, index=idx)
-    half = with_cash_yield(flat, np.full(366, 0.5), rate, fee=0.01, buffer=0.0)
-    assert half.iloc[-1] == pytest.approx(100_000 * (1 + 0.02 / 365) ** 365)
-    # A yield published on day 10 is first earned from day 10 to day 11.
-    late = with_cash_yield(flat, np.zeros(366), rate.iloc[10:], fee=0.0, buffer=0.0)
-    assert late.iloc[10] == flat.iloc[0] and late.iloc[11] > flat.iloc[0]
-    fully_invested = with_cash_yield(flat, np.ones(366), rate)
-    assert (fully_invested == 100_000.0).all()
+    fund = fund_index(pd.Series(0.05, index=idx), fee=0.01)
+    assert fund.iloc[-1] / fund.iloc[0] == pytest.approx((1 + 0.04 / 365) ** 365)
+    late = fund_index(pd.Series([0.0] * 10 + [0.05] * 356, index=idx), fee=0.0)
+    assert late.iloc[10] == late.iloc[0] and late.iloc[11] > late.iloc[10]
 
 
 def test_replay_matches_across_runs_and_reports_the_confidence_floor():
@@ -66,3 +61,7 @@ def test_replay_matches_across_runs_and_reports_the_confidence_floor():
     a, b = replay(tape, signals, loose), replay(tape, signals, loose)
     assert a["stats"]["orders"] > 0 and 0 < a["invested"].max() < 0.10
     pd.testing.assert_series_equal(a["equity"], b["equity"])
+    fund = fund_index(pd.Series(0.05, index=tape["AAA"].index))
+    swept = replay(tape, signals, loose, fund=fund)
+    assert swept["equity"].iloc[-1] > a["equity"].iloc[-1]
+    assert swept["stats"]["orders"] == a["stats"]["orders"]

@@ -58,11 +58,11 @@ def main(argv: list[str] | None = None) -> int:
         responses = capture_responses(stack)
 
     problems: list[str] = []
-    current = json.loads(OPENAPI_FILE.read_text()) if OPENAPI_FILE.exists() else None
+    current = json.loads(OPENAPI_FILE.read_text(encoding="utf-8")) if OPENAPI_FILE.exists() else None
     if current != schema:
         problems.append(f"{OPENAPI_FILE.relative_to(REPO)} is out of date")
         if not args.check:
-            OPENAPI_FILE.write_text(_dump(schema))
+            OPENAPI_FILE.write_text(_dump(schema), encoding="utf-8")
 
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     wanted = {f"{name}.json" for name in responses}
@@ -72,12 +72,12 @@ def main(argv: list[str] | None = None) -> int:
             stale.unlink()
     for name, body in responses.items():
         path = SNAPSHOT_DIR / f"{name}.json"
-        old = json.loads(path.read_text()) if path.exists() else None
+        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
         diffs = ["missing"] if old is None else shape_diff(shape(old), shape(body))
         if diffs:
             problems += [f"snapshot {name}.json: {d}" for d in diffs]
             if not args.check:
-                path.write_text(_dump(body))
+                path.write_text(_dump(body), encoding="utf-8")
 
     if not problems:
         print("API contract is up to date.")

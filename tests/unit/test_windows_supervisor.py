@@ -1,0 +1,144 @@
+"""The supervisor's decisions: paper lock, loopback, restarts, orphans, backups."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+pytest.importorskip("psutil")
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "appliance_supervisor", ROOT / "deploy" / "windows" / "supervisor.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sup = _load()
+
+HOSTILE = {
+    "TRADING_AI_MODE": "live",
+    "TRADING_AI_CONFIRM_LIVE": "I_UNDERSTAND_REAL_MONEY",
+    "ALPACA_BASE_URL": "https://api.alpaca.markets",
+    "TRADING_API_HOST": "0.0.0.0",
+    "DASHBOARD_HOST": "0.0.0.0",
+}
+
+
+def test_no_setting_can_start_live_trading_or_open_the_network() -> None:
+    env = sup.engine_environment(HOSTILE, HOSTILE)
+    assert env["TRADING_AI_CONFIRM_LIVE"] == ""   # set, so .env cannot fill it back in
+    assert env["ALPACA_BASE_URL"] == sup.PAPER_URL
+    assert env["TRADING_API_HOST"] == env["DASHBOARD_HOST"] == "127.0.0.1"
+    cmd = sup.engine_command(HOSTILE, 8765)
+    assert "--paper" in cmd and "--live" not in cmd and "--confirm-live" not in cmd
+    assert cmd[cmd.index("--api-host") + 1] == "127.0.0.1"
+
+
+def test_settings_become_arguments() -> None:
+    cmd = sup.engine_command({"TRADING_AI_SYMBOLS": "SPY", "TRADING_AI_TIMEFRAME": "1d",
+                              "TRADING_AI_TRADE": "false"}, 9000, dashboard=False)
+    assert cmd[cmd.index("--symbols") + 1] == "SPY"
+    assert "--no-trade" in cmd and "--with-dashboard" not in cmd
+    with pytest.raises(ValueError):
+        sup.engine_command({"TRADING_AI_BROKER": "somebroker"}, 9000)
+
+
+def test_api_token_is_only_invented_when_none_exists() -> None:
+    assert len(sup.engine_environment({}, {})["TRADING_API_TOKEN"]) >= 32
+    assert "TRADING_API_TOKEN" not in sup.engine_environment({}, {"TRADING_API_TOKEN": "x" * 40})
+    assert "TRADING_API_TOKEN" not in sup.engine_environment({}, {"TRADING_API_TOKEN_FILE": "t"})
+
+
+def test_paper_book_only_for_the_paper_broker() -> None:
+    assert sup.engine_environment({}, {})["TRADING_AI_PAPER_BOOK"] == "main"
+    assert sup.engine_environment({"TRADING_AI_BROKER": "alpaca"}, {})["TRADING_AI_PAPER_BOOK"] == ""
+
+
+def test_watchdog_waits_for_start_up_then_counts_failures() -> None:
+    dog = sup.Watchdog(grace=100, max_failures=3)
+    assert not any(dog.probe(False, t) for t in (10, 50, 99))
+    assert [dog.probe(False, t) for t in (101, 131, 161)] == [False, False, True]
+    dog.started()
+    assert not dog.probe(True, 5)
+    # once it has been healthy, the grace period no longer applies
+    assert [dog.probe(False, t) for t in (35, 65, 95)] == [False, False, True]
+
+
+def test_restart_delay_grows_and_resets() -> None:
+    dog = sup.Watchdog(min_delay=5, max_delay=60, stable_after=600)
+    assert [dog.restart_delay(1, 10) for _ in range(5)] == [5, 10, 20, 40, 60]
+    assert dog.restart_delay(1, 3600) == 5
+    assert dog.restart_delay(sup.EXIT_LEASE_HELD, 1) == 60
+
+
+def test_pid_file_recognises_only_the_same_process(tmp_path: Path) -> None:
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    path = tmp_path / "engine.pid"
+    try:
+        sup.write_pid(path, child.pid)
+        assert sup.read_pid(path) == child.pid
+        path.write_text(f"{child.pid} 1.0\n", encoding="utf-8")   # a reused pid
+        assert sup.read_pid(path) is None
+        sup.write_pid(path, child.pid)
+    finally:
+        sup.kill_tree(child.pid)
+        child.wait(10)
+    assert sup.read_pid(path) is None
+
+
+def test_stop_file_means_do_not_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "appliance.stop").write_text("", encoding="utf-8")
+    s = sup.Supervisor()
+    monkeypatch.setattr(s, "start_engine", lambda: pytest.fail("must not start"))
+    assert s.run() == 0
+
+
+def test_crashed_engine_is_restarted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    s = sup.Supervisor(watchdog=sup.Watchdog(min_delay=0.05), health_every=3600)
+    monkeypatch.setattr(s, "_housekeeping", lambda: None)
+    monkeypatch.setattr(sup, "send_alert", lambda *a: None)
+    starts = []
+
+    def fake_start() -> None:
+        starts.append(1)
+        if len(starts) == 3:
+            s.stopping.set()
+        s.child = subprocess.Popen([sys.executable, "-c", "raise SystemExit(1)"])
+        sup.write_pid(s.engine_pid, os.getpid())
+
+    monkeypatch.setattr(s, "start_engine", fake_start)
+    assert s.run() == 0
+    assert len(starts) == 3 and not s.supervisor_pid.exists()
+
+
+def test_daily_backup_is_taken_and_restored(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trading_ai.storage import TradingStore
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TRADING_AI_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TRADING_AI_BACKUP_DIR", raising=False)
+    s = sup.Supervisor()
+    assert not s.backup_due(1e9)          # no database yet
+    store = TradingStore("sqlite:///data/trading.db")   # still open: WAL, live writer
+    try:
+        assert s.backup_due(1e9)
+        assert s.backup()
+    finally:
+        store.dispose()
+    assert list((tmp_path / "data" / "backups").glob("trading-*.sqlite.gz"))
+    assert not s.backup_due(1e9)          # fresh

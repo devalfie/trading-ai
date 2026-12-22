@@ -105,7 +105,8 @@ def test_create_verify_restore_round_trip(tmp_path: Path) -> None:
 
     made = backup.create_backup(target, bdir)
     assert made.name.endswith(".sqlite.gz")
-    assert (made.stat().st_mode & 0o777) == 0o600
+    if sys.platform != "win32":   # Windows has no POSIX modes; install.ps1 sets ACLs
+        assert (made.stat().st_mode & 0o777) == 0o600
     assert backup.verify_backup(made) == {"trades": 5}
 
     # Data changes after the backup (simulate a bad day)...

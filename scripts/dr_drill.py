@@ -291,7 +291,7 @@ def write_result(result: DrillResult, backup_dir: Path) -> Path:
     path = out / f"drill-{stamp.strftime(bk.STAMP_FORMAT)}.json"
     for p in (path, out / "last.json"):
         tmp = p.with_name(f".{p.name}.tmp")
-        tmp.write_text(body)
+        tmp.write_text(body, encoding="utf-8")
         os.replace(tmp, p)   # atomic: /metrics never reads half a file
     return path
 

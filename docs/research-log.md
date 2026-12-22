@@ -379,3 +379,77 @@ and 16 trials on TUNE buys a winner by chance. Also, `engine_study` builds a com
 engine, while `benchmark.py` builds what `trading-ai run` builds (main's TUNE Sharpe is 0.63
 after the no-new-shorts change). Future studies should use the benchmark's engine builder so
 TUNE numbers line up with the scoreboard.
+
+## R9-02 — Paper T-bill sweep and the per-trade cap, 2026-12-22
+
+Four bench stocks, live engine, no new shorts, 5+2 bps. T-bill prices are built from the
+3-month yield less a 0.15% fee (no real fund history for these years).
+
+| | TUNE 2001-2008: return / max DD | HOLDOUT 2009-2013: return / Sharpe / max DD |
+|---|---|---|
+| sweep off | +8.0% / −3.1% | +4.1% / 0.82 / −1.9% |
+| sweep on | +28.4% / −2.4% | +4.0% / 0.81 / −1.9% |
+
+The sweep is worth roughly the T-bill yield on the idle cash: large in 2001-2008, slightly
+negative (spread costs) when yields were near zero. Its Sharpe on TUNE (2.03) is not a sign of
+skill, because Sharpe here is not measured over T-bills. It is off by default.
+
+**Per-trade cap.** TUNE, 4 stocks: 5% +8.0% / −3.1%, 6% +9.6% / −3.8%, 7.5% +12.1% / −4.7%,
+10% +16.4% / −6.2%, Sharpe 0.63 throughout. On 24 stocks 10% reached −9.5%, next to the 10%
+breaker; 7.5% reached −7.2%. Picked 7.5% on TUNE. `scripts/benchmark.py`: HOLDOUT Sharpe
+0.82 → 0.82, CAGR +0.97% → +1.45%, max DD −1.9% → −2.8%; HOLDOUT2 0.21 → 0.21, −1.1% → −1.6%.
+A bigger cap is scale, not edge. **The default is still 5%**: the appliance spec (4.1) requires
+the loss-at-stop, heat and liquidity floors first.
+
+## R9-03 — Is trend (tsmom 12-1) really better than the composite? 2026-12-21
+
+**Question.** PR 78 showed the shadow trend strategy at +25.6% (Sharpe 0.62) against +8.3%
+(0.28) for the live composite, 2001-2013. Is that skill, or just more time in a rising market?
+
+**Rules, fixed before any `wide20` run and before any blend was scored past 2008.** (Composite and
+trend over 2001-2013 were already known from PR 78, and `ohlcv4` tune had been read.) Windows:
+`tune` to 2008, `holdout` 2009 to Feb 2013, `later` Mar 2013 to 2022, read once. Candidates: trend
+alone, `vote` (both strategies tradable in `StrategyRouter`), `gated` (composite only in the
+trend's direction), `half_half` (two half-size accounts), `long_200d` (long above the 200-day
+average, trend's exits), `vote_long` (`vote` that never opens a short; added after the exits
+thread's no-shorts result, before the composite was scored on `wide20`). The pick is the one with the best Sharpe averaged over both price sets on
+`tune`. It is worth switching to only if, on `later`, (a) its Sharpe beats the composite's in at
+least 95% of paired block-bootstrap resamples, and (b) it also beats `always_long`, a control with
+trend's stops and sizing and no signal. (b) separates a trend edge from simply owning shares. The
+swarm's merge rule also applies: holdout Sharpe no lower and drawdown no deeper than main.
+
+**Pick, recorded before `holdout` and `later` were run:** `vote_long`, mean tune Sharpe 0.81
+(ohlcv4 0.75, wide20 0.87). Next: trend 0.77, `long_200d` 0.71, `half_half` 0.70, `vote` 0.67,
+`gated` 0.26. The live composite scores 0.31 on both.
+
+### R9-03 result
+
+Figures below are on the engine after X1-01 (no new shorts) and the loss-limit fix, with trading
+resumed 30 days after a safety stop (`--resume-days 30`; without that, a stopped account sat idle
+for years). `composite (live)` is today's live setup, `always long` is trend's stops and size with
+no signal. Sharpe / max drawdown:
+
+| window | composite (live) | trend | 200-day | pick: `vote_long` | always long |
+|---|---|---|---|---|---|
+| 4 stocks, 2001-08 (tune) | 0.63 / −3.1% | 0.52 / −8.6% | 0.45 / −7.3% | 0.75 / −6.5% | 0.35 / −14.6% |
+| 4 stocks, 2009-13 | 0.82 / −1.9% | 0.82 / −3.5% | 1.17 / −3.1% | 0.63 / −3.5% | 1.24 / −4.1% |
+| 20 stocks, 1991-2008 (tune) | 0.70 / −2.4% | 1.03 / −4.3% | 0.92 / −8.0% | 0.93 / −4.4% | 0.87 / −10.3% |
+| 20 stocks, 2009-13 | 0.55 / −1.1% | 0.71 / −3.4% | 0.84 / −3.1% | 0.61 / −3.4% | 0.81 / −6.2% |
+| 20 stocks, 2013-22 (later) | 0.50 / −1.6% | 0.90 / −5.8% | 1.24 / −4.4% | 0.88 / −5.6% | 1.00 / −7.6% |
+| S&P 500 + Nasdaq, 2013-18 | −0.14 / −1.2% | 0.57 / −1.7% | 0.51 / −2.2% | 0.69 / −1.6% | 0.72 / −2.3% |
+
+**Verdict: do not switch.** `vote_long` failed the holdout rule (0.63 / −3.5% against live 0.82 /
+−1.9% on the 4 stocks) and the pre-declared test on `later`: it beat live in 91% of resamples (bar:
+95%) and beat `always_long` in only 23%. Trend's lead over the composite is mostly more time in the
+market (about 3x the money invested, deeper falls); its alpha against holding the stocks is near
+zero in every window (t between −2 and 2), and on the original 4 stocks it no longer leads once
+shorts are off. On the 20-stock list it does beat live on most stocks (19, 17 and 18 of 20) and
+at 4x costs still did about as well as `always_long` (0.82 against 0.77, run before X1-01).
+
+**One lead for later, not evidence yet.** The 200-day filter on 20 stocks in 2013-22 beat both
+live (100% of resamples) and `always_long` (99%). It was not the pick, it is one of six candidates,
+and it lost to `always_long` on the other lists, so it runs in shadow only.
+
+**Limits of the data.** `wide20` has estimated highs and lows, flat volume, and only companies that
+survived to 2022. The composite runs without ML or news sentiment, as in the benchmark. Reproduce
+with `scripts/trend_study.py` (see its docstring).
