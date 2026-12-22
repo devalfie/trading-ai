@@ -42,6 +42,7 @@ from trading_ai.analytics import performance as perf
 from trading_ai.api.config import ApiSettings
 from trading_ai.api.devices import Authorizer, DeviceRegistry, devices_router
 from trading_ai.api.history import HistorySource
+from trading_ai.api.safety_view import SafetyView
 from trading_ai.api.schemas import (
     AccountOut,
     ActivityOut,
@@ -70,6 +71,7 @@ from trading_ai.api.trades import BrokerFillsTradeSource, TradeSource
 from trading_ai.core.models import Trade
 from trading_ai.engine.decision_engine import DecisionEngine
 from trading_ai.funding.models import FundingError
+from trading_ai.risk import policy
 
 if TYPE_CHECKING:
     from trading_ai.funding.service import FundingService
@@ -222,8 +224,11 @@ def create_app(
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                                 f"broker unavailable ({what})") from exc
 
+    safety = SafetyView(engine)
+
     def _status() -> StatusOut:
         recon = engine.reconciliation_state() or {}
+        drawdown = safety.drawdown_from_high()
         return StatusOut(
             reconciliation_ok=recon.get("ok"),
             reconciliation_issues=recon.get("issues", []),
@@ -235,6 +240,9 @@ def create_app(
             symbols=engine.symbols,
             controls_enabled=authz.scope_enabled("control"),
             as_of=datetime.now(UTC),
+            drawdown_from_high=drawdown,
+            drawdown_floor=policy.MAX_DRAWDOWN_FROM_HIGH,
+            floor_blocked=safety.floor_blocks(drawdown),
         )
 
     # Plain `def` routes: broker calls block, FastAPI runs these in a threadpool.
@@ -252,8 +260,10 @@ def create_app(
                                                          "positions")]
         pos = _broker_call(engine.broker.get_positions, "positions")
         out = []
+        stops = safety.broker_stop_symbols() if pos else set()
         for p in pos:
             item = PositionOut.build(p)
+            item.broker_stop = p.symbol in stops
             lv = engine.exits.levels(p.symbol)
             if lv is not None:  # levels the engine actually enforces
                 item.stop_loss = lv.effective_stop()

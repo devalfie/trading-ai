@@ -290,6 +290,19 @@ otherwise `404`. Read scope.
   avg_slippage_bps, avg_slice_slippage_bps, avg_spread_bps, limit_fill_share, cost_usd,
   commission}`.
 
+## Safety rails (v1.5)
+
+All additive; apps must treat them as optional.
+
+* `GET /status` adds `drawdown_from_high` (fraction below the account's highest equity, or
+  `null` when unknown), `drawdown_floor` (0.20) and `floor_blocked`. While `floor_blocked`
+  is true new trades stay blocked whatever is pressed: Resume does not lift it.
+* `GET /positions` adds `broker_stop`: true when a stop order for that position is resting
+  at the broker (Alpaca, one day at a time), so it still works if the engine's computer is
+  asleep. False when there is none or it is unknown. Always false for another `?book=`.
+
+Both are cached for up to a minute.
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).
