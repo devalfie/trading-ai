@@ -313,3 +313,35 @@ per-trade cap and the $50k position cap, so it needs the owner's approval.
 row. The original four were a lucky draw: of 40 random 4-stock lists from the 24, only 12% matched
 main's TUNE Sharpe and the median was 0.00. Tried on TUNE: 20 settings on two stock lists, plus
 those 40 lists. HOLDOUT was repeated once, unchanged, after the loss-limit fix landed.
+
+### R9-01 result
+
+Figures below are on the engine after X1-01 (no new shorts) and the loss-limit fix, with trading
+resumed 30 days after a safety stop (`--resume-days 30`; without that, a stopped account sat idle
+for years). `composite (live)` is today's live setup, `always long` is trend's stops and size with
+no signal. Sharpe / max drawdown:
+
+| window | composite (live) | trend | 200-day | pick: `vote_long` | always long |
+|---|---|---|---|---|---|
+| 4 stocks, 2001-08 (tune) | 0.63 / −3.1% | 0.52 / −8.6% | 0.45 / −7.3% | 0.75 / −6.5% | 0.35 / −14.6% |
+| 4 stocks, 2009-13 | 0.82 / −1.9% | 0.82 / −3.5% | 1.17 / −3.1% | 0.63 / −3.5% | 1.24 / −4.1% |
+| 20 stocks, 1991-2008 (tune) | 0.70 / −2.4% | 1.03 / −4.3% | 0.92 / −8.0% | 0.93 / −4.4% | 0.87 / −10.3% |
+| 20 stocks, 2009-13 | 0.55 / −1.1% | 0.71 / −3.4% | 0.84 / −3.1% | 0.61 / −3.4% | 0.81 / −6.2% |
+| 20 stocks, 2013-22 (later) | 0.50 / −1.6% | 0.90 / −5.8% | 1.24 / −4.4% | 0.88 / −5.6% | 1.00 / −7.6% |
+| S&P 500 + Nasdaq, 2013-18 | −0.14 / −1.2% | 0.57 / −1.7% | 0.51 / −2.2% | 0.69 / −1.6% | 0.72 / −2.3% |
+
+**Verdict: do not switch.** `vote_long` failed the holdout rule (0.63 / −3.5% against live 0.82 /
+−1.9% on the 4 stocks) and the pre-declared test on `later`: it beat live in 91% of resamples (bar:
+95%) and beat `always_long` in only 23%. Trend's lead over the composite is mostly more time in the
+market (about 3x the money invested, deeper falls); its alpha against holding the stocks is near
+zero in every window (t between −2 and 2), and on the original 4 stocks it no longer leads once
+shorts are off. On the 20-stock list it does beat live on most stocks (19, 17 and 18 of 20) and
+at 4x costs still did about as well as `always_long` (0.82 against 0.77, run before X1-01).
+
+**One lead for later, not evidence yet.** The 200-day filter on 20 stocks in 2013-22 beat both
+live (100% of resamples) and `always_long` (99%). It was not the pick, it is one of six candidates,
+and it lost to `always_long` on the other lists, so it runs in shadow only.
+
+**Limits of the data.** `wide20` has estimated highs and lows, flat volume, and only companies that
+survived to 2022. The composite runs without ML or news sentiment, as in the benchmark. Reproduce
+with `scripts/trend_study.py` (see its docstring).

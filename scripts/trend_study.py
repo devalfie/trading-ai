@@ -59,6 +59,7 @@ from backtest_report import load_csv  # noqa: E402
 
 import trading_ai.engine.signal_generator as sg  # noqa: E402
 import trading_ai.indicators.volatility as volmod  # noqa: E402
+import trading_ai.strategies.baselines as basemod  # noqa: E402
 import trading_ai.strategies.tsmom as tsmod  # noqa: E402
 from trading_ai.analysis.market_regime import RegimeResult, RuleBasedRegimeDetector  # noqa: E402
 from trading_ai.brokers.paper import CommissionModel  # noqa: E402
@@ -185,7 +186,7 @@ def install_cache() -> None:
         _ORIG[name] = getattr(sg, name)
         setattr(sg, name, _memo(name, _ORIG[name]))
     _ORIG["atr"] = volmod.atr
-    volmod.atr = tsmod.atr = _memo("atr", _ORIG["atr"])
+    volmod.atr = tsmod.atr = basemod.atr = _memo("atr", _ORIG["atr"])
     _ORIG["regime"] = RuleBasedRegimeDetector.detect
 
     def detect(self: Any, df: pd.DataFrame) -> RegimeResult:
@@ -237,14 +238,14 @@ class Contender:
 
 
 CONTENDERS: dict[str, Contender] = {
-    "composite": Contender("composite"),                       # live today
+    "composite": Contender("composite"),                       # live until shorts were turned off
     "trend": Contender("tsmom"),                               # the shadow strategy
     "vote": Contender("vote"),                                 # both tradable in StrategyRouter
     "gated": Contender("gated"),                               # composite, only with the trend
     "long_200d": Contender("long_200d"),                       # long above the 200-day average
     "vote_long": Contender("vote", allow_short=False),         # vote, never opening a short
     # Controls: not candidates.
-    "composite_long": Contender("composite", allow_short=False),
+    "composite_long": Contender("composite", allow_short=False),   # live since X1-01
     "always_long": Contender("always_long"),                   # same exits, no signal at all
 }
 SENSITIVITY: dict[str, Contender] = {
@@ -256,18 +257,15 @@ SENSITIVITY: dict[str, Contender] = {
 
 
 class AlwaysLong:
-    """Trend's exits, position size and long-only rule, minus its signal.
-    ``above_sma`` keeps only the bars that close above that average."""
+    """Trend's exits, position size and long-only rule, minus its signal."""
 
-    def __init__(self, symbol: str, above_sma: int | None = None) -> None:
-        self._symbol, self._sma = symbol, above_sma
+    def __init__(self, symbol: str) -> None:
+        self._symbol = symbol
 
     def generate(self, df_primary: pd.DataFrame, **_: Any) -> Any:
         if len(df_primary) < 254:
             return None
         price = float(df_primary["close"].iloc[-1])
-        if self._sma and price <= df_primary["close"].iloc[-self._sma:].mean():
-            return None
         a = float(volmod.atr(df_primary, 20).iloc[-1])
         return replace(LONG_TEMPLATE, symbol=self._symbol, entry_price=price,
                        stop_loss=price - 4 * a, timestamp=df_primary.index[-1].to_pydatetime())
@@ -309,12 +307,36 @@ def make_generator(c: Contender, sym: str) -> Any:
     if c.kind == "always_long":
         return AlwaysLong(sym)
     if c.kind == "long_200d":
-        return AlwaysLong(sym, above_sma=200)
+        return StrategySignalAdapter(reg.build(
+            StrategySpec(id="sma_trend", kind="sma_trend"), sym), sym)
     if c.kind == "vote":
         return StrategyRouter(sym, [(s, reg.build(s, sym)) for s in (comp, trend)])
     if c.kind == "gated":
         return Gated(StrategySignalAdapter(reg.build(comp, sym), sym))
     return StrategySignalAdapter(reg.build(comp if c.kind == "composite" else trend, sym), sym)
+
+
+class Resumed:
+    """Models an owner who presses resume ``days`` after a safety stop paused trading.
+    Without this, one stop ends an account's trading for the rest of a window."""
+
+    def __init__(self, inner: Any, engine: dict[str, Any], clock: Any, days: int,
+                 log: list[Any]) -> None:
+        self._inner, self._engine, self._clock = inner, engine, clock
+        self._wait, self._log = pd.Timedelta(days=days), log
+
+    def generate(self, df_primary: pd.DataFrame, **kw: Any) -> Any:
+        eng, now = self._engine["engine"], self._clock()
+        if eng.is_paused or eng.risk_halted:
+            since = self._engine.setdefault("since", now)
+            if now - since >= self._wait:
+                eng.resume()
+                # Re-base the drawdown peak on every resume, so a stop can't fire again at once.
+                # resume() now does this itself, but only when the drawdown stop was reached.
+                eng._portfolio.peak_equity = eng.broker.get_account().equity
+                self._engine.pop("since")
+                self._log.append(now)
+        return self._inner.generate(df_primary, **kw)
 
 
 # ── replay ──────────────────────────────────────────────────────
@@ -339,11 +361,17 @@ def replay(job: dict[str, Any]) -> dict[str, Any]:
     index = sorted(set().union(*(d.index for d in sliced.values())))
     warm = max(260, int(np.searchsorted(pd.DatetimeIndex(index), t0)))
 
+    resumes: list[Any] = []
+
     def factory(broker: Any, clock: Any) -> DecisionEngine:
         gens = {s: make_generator(c, s) for s in sliced}
-        return DecisionEngine(broker, gens, config=EngineConfig(  # type: ignore[arg-type]
+        ref: dict[str, Any] = {}
+        if job["resume_days"]:
+            gens = {s: Resumed(g, ref, clock, job["resume_days"], resumes) for s, g in gens.items()}
+        ref["engine"] = DecisionEngine(broker, gens, config=EngineConfig(  # type: ignore[arg-type]
             primary_timeframe=TimeFrame.D1, allow_short=c.allow_short),
             initial_capital=CAPITAL, clock=clock)
+        return ref["engine"]  # type: ignore[no-any-return]
 
     m = job["cost_mult"]
     res = SimRunner(factory, timeframe=TimeFrame.D1, initial_capital=CAPITAL,
@@ -368,7 +396,7 @@ def replay(job: dict[str, Any]) -> dict[str, Any]:
     return {**{k: job[k] for k in ("name", "tape", "window_name", "cost_mult", "basket")},
             "equity": eq, "net": net, "contrib": contrib, "orders": len(res.orders),
             "entries": sum(1 for o in res.orders if o.notes.startswith("confidence=")),
-            "errors": len(res.errors)}
+            "errors": len(res.errors), "resumes": resumes}
 
 
 _LOADED: list[tuple[str, tuple[str, ...]]] = []
@@ -477,9 +505,11 @@ def cache(wheels: Path, out: Path, workers: int, tapes: str) -> None:
 @click.option("--tapes", default="ohlcv4,wide20", show_default=True)
 @click.option("--names", default=",".join(CONTENDERS), show_default=True)
 @click.option("--sensitivity", is_flag=True, help="Trend parameter variants instead")
+@click.option("--resume-days", default=30, show_default=True,
+              help="Resume this many days after a safety stop; 0 = never")
 @click.option("--costs", default="1", show_default=True, help="Cost multiples of 5+2 bps")
 def run(wheels: Path, out: Path, workers: int, windows: str, tapes: str, names: str,
-        sensitivity: bool, costs: str) -> None:
+        sensitivity: bool, resume_days: int, costs: str) -> None:
     """Replay the contenders and save one pickle per run."""
     data = load_tapes(wheels)
     pool = SENSITIVITY if sensitivity else {n: CONTENDERS[n] for n in names.split(",")}
@@ -496,7 +526,7 @@ def run(wheels: Path, out: Path, workers: int, windows: str, tapes: str, names: 
                     continue
                 jobs.append({"wheels": wheels, "out": out, "tape": t, "window_name": w,
                              "window": WINDOWS[w], "symbols": syms, "basket": i, "name": n,
-                             "contender": c, "cost_mult": m, "file": f})
+                             "contender": c, "cost_mult": m, "resume_days": resume_days, "file": f})
     (out / "runs").mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor(workers) as ex:
         for job, res in zip(jobs, ex.map(replay, jobs), strict=True):
@@ -535,24 +565,29 @@ def report(wheels: Path, out: Path, windows: str) -> None:
         click.echo(f"\n== {tape} {w} costs x{m:g}  {idx[0].date()}..{idx[-1].date()}  "
                    f"hold-all Sharpe {sharpe((mkt - rf).to_numpy()):.2f}")
         click.echo(f"{'':15s}{'return':>8s}{'CAGR':>7s}{'Sharpe':>7s}{'xs.Shp':>7s}{'maxDD':>7s}"
-                   f"{'invest':>7s}{'beta':>6s}{'alpha':>7s}{'t':>6s}{'@3%vol':>7s}{'trades':>7s}"
+                   f"{'invest':>7s}{'beta':>6s}{'alpha':>7s}{'t':>6s}{'@3%vol':>7s}{'trades':>7s}{'stops':>6s}"
                    f"  Sharpe minus composite [5%, 95%] P(>0)")
         for n, (r, net) in rets.items():
             s = score(r, net, mkt, rf)
             trades = sum(x["entries"] for x in group.get(n, []))
+            stops = sum(len(x["resumes"]) for x in group.get(n, []))
             line = (f"{n:15s}{s['ret']:+8.1%}{s['cagr']:+7.2%}{s['sharpe']:7.2f}"
                     f"{s['sharpe_ex']:7.2f}{s['dd']:7.1%}{s['net']:7.1%}{s['beta']:6.2f}"
-                    f"{s['alpha']:+7.2%}{s['alpha_t']:6.1f}{s['cagr_3vol']:+7.2%}{trades:7d}")
+                    f"{s['alpha']:+7.2%}{s['alpha_t']:6.1f}{s['cagr_3vol']:+7.2%}{trades:7d}{stops:6d}")
             if "composite" in rets and n != "composite":
                 lo, hi, p = bootstrap_diff(r.to_numpy(), rets["composite"][0].to_numpy())
                 line += f"  [{lo:+.2f}, {hi:+.2f}] {p:.0%}"
                 s.update(diff_lo=lo, diff_hi=hi, p_better=p)
+            if "composite_long" in rets and n != "composite_long":
+                lo, hi, p = bootstrap_diff(r.to_numpy(), rets["composite_long"][0].to_numpy())
+                line += f"  vs composite_long [{lo:+.2f}, {hi:+.2f}] {p:.0%}"
+                s.update(p_better_composite_long=p)
             if "always_long" in rets and n not in ("always_long",):
                 lo, hi, p = bootstrap_diff(r.to_numpy(), rets["always_long"][0].to_numpy())
                 line += f"  vs always_long {p:.0%}"
                 s.update(p_better_always_long=p)
             click.echo(line)
-            s["trades"] = trades
+            s["trades"], s["safety_stops"] = trades, stops
             s["by_year"] = {str(y): float((1 + g).prod() - 1) for y, g in r.groupby(r.index.year)}
             s["per_symbol"] = {k: v for x in group.get(n, []) for k, v in x["contrib"].items()}
             summary[f"{tape}/{w}/x{m:g}/{n}"] = s
