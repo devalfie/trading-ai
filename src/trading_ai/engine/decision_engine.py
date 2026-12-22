@@ -34,10 +34,12 @@ from trading_ai.core.events import (
     OrderEvent,
     SignalEvent,
 )
+from trading_ai.core.exceptions import OrderOutcomeUnknownError
 from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
     Order,
     OrderSide,
+    OrderStatus,
     OrderType,
     PortfolioSnapshot,
     RiskParameters,
@@ -303,6 +305,8 @@ class DecisionEngine:
         self._lock      = threading.Lock()
         # One close at a time: the run loop's exit checks vs the API's kill switch.
         self._close_lock = threading.RLock()
+        # Entries whose submit outcome is unknown: client id -> (order, signal).
+        self._awaiting: dict[str, tuple[Order, Signal]] = {}
         self._running   = False
         self._paused    = False
         self._pause_reason: str | None = None
@@ -499,17 +503,34 @@ class DecisionEngine:
 
         try:
             submitted = self._broker.submit_order(order)
+        except OrderOutcomeUnknownError as exc:
+            logger.error(f"Order outcome unknown: {exc}")
+            self._activity.record("error", f"Unknown whether the {symbol} order reached the "
+                                  "broker; holding further orders for it", level="critical",
+                                  symbol=symbol)
+            if order.status == OrderStatus.PENDING and order.client_id:
+                self._awaiting[order.client_id] = (order, signal)
+                self._note_submission(symbol, signal)
+            return signal
         except Exception as exc:
             logger.error(f"Order submission failed: {exc}")
             return signal
 
         # The order is at the broker: record it before anything that could
         # raise, so a filled position always has its stop and cooldown.
+        self._note_submission(symbol, signal)
+        self._protect_and_publish(submitted, order, signal)
+        return signal
+
+    def _note_submission(self, symbol: str, signal: Signal) -> None:
         self._gate.record_submission()
         self._last_signal[symbol] = self._now()
         self._roll_day()
         self._signal_count_today[symbol] = self._signal_count_today.get(symbol, 0) + 1
         self._open_signals[symbol] = signal
+
+    def _protect_and_publish(self, submitted: Order, order: Order, signal: Signal) -> None:
+        symbol = order.symbol
         try:
             self._exits.set_levels(symbol, order.side,
                                    submitted.filled_price or signal.entry_price,
@@ -524,7 +545,23 @@ class DecisionEngine:
         except Exception as exc:
             logger.error(f"Order event publish failed: {exc}")
 
-        return signal
+    def settle_unknown(self) -> None:
+        """Resolve orders whose outcome was unknown; a filled entry gets its stop."""
+        settle = getattr(self._broker, "settle_unknown", None)
+        if settle is None:
+            return
+        with self._close_lock:
+            try:
+                settled = settle()
+            except Exception as exc:
+                logger.warning(f"Could not check unsettled orders: {exc}")
+                return
+            for order, filled in settled:
+                entry = self._awaiting.pop(order.client_id or "", None)
+                if filled and entry is not None:
+                    self._protect_and_publish(order, *entry)
+                elif filled:
+                    self._bus.publish(OrderEvent(order=order, action="created"))
 
     def process_market_event(self, event: MarketDataEvent) -> None:
         """Handler for MarketDataEvent — called by the event bus."""
@@ -545,6 +582,7 @@ class DecisionEngine:
         Enforce stop-loss / take-profit on open positions. Call every cycle.
         Runs even while paused (pause blocks new entries, not protection).
         """
+        self.settle_unknown()
         try:
             positions = self._broker.get_positions()
         except Exception as exc:

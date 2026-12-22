@@ -25,6 +25,8 @@ Environment variables:
 from __future__ import annotations
 
 import os
+import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,8 +38,10 @@ from trading_ai.brokers.base import AbstractBroker, AccountInfo, AssetInfo
 from trading_ai.core.exceptions import (
     AuthenticationError,
     BrokerConnectionError,
+    OrderOutcomeUnknownError,
     OrderRejectedError,
 )
+from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
     AssetClass,
     Order,
@@ -70,6 +74,9 @@ _STATUS_MAP: dict[str, OrderStatus] = {
     "expired": OrderStatus.EXPIRED,
 }
 
+# How long an order Alpaca says it doesn't have may still be on its way.
+UNKNOWN_GRACE_SECONDS = 120.0
+
 _TYPE_MAP: dict[str, OrderType] = {t.value: t for t in OrderType}
 
 
@@ -89,6 +96,21 @@ def _as_dt(value: Any) -> datetime | None:
     except ValueError:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+def _status_code(exc: BaseException) -> int | None:
+    try:
+        code = getattr(exc, "status_code", None)
+    except Exception:  # the SDK derives it from a response that may be missing
+        return None
+    return code if isinstance(code, int) else None
+
+
+def _is_refusal(exc: BaseException) -> bool:
+    """True only when Alpaca answered and said no, so no order exists."""
+    code = _status_code(exc)
+    return (code is not None and 400 <= code < 500 and code != 408
+            and "client_order_id must be unique" not in str(exc))
 
 
 def _import_alpaca() -> Any:
@@ -134,6 +156,10 @@ class AlpacaBroker(AbstractBroker):
         self._api: Any = None        # alpaca.trading.client.TradingClient
         self._data: Any = None       # alpaca.data.historical.StockHistoricalDataClient
         self._connected = False
+        # Submits whose outcome is unknown: client id -> (order, monotonic time).
+        self._unsettled: dict[str, tuple[Order, float]] = {}
+        self._unsettled_lock = threading.Lock()
+        self._monotonic = time.monotonic
         # Opt-in: send entries as bracket orders so Alpaca itself holds the
         # stop-loss and take-profit (survives engine downtime and gaps between
         # cycles). Whole-share entries only (Alpaca rule).
@@ -272,9 +298,12 @@ class AlpacaBroker(AbstractBroker):
     # by client id, so only a lost connection is retried. reraise keeps callers
     # seeing OrderRejectedError rather than tenacity's RetryError.
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10),
-           retry=retry_if_not_exception_type(OrderRejectedError), reraise=True)
+           retry=retry_if_not_exception_type((OrderRejectedError, OrderOutcomeUnknownError)),
+           reraise=True)
     def submit_order(self, order: Order) -> Order:
         self._require_connection()
+        self._block_while_unknown(order)
+        order.client_id = order.client_id or new_client_id()
         try:
             # If this is a new short order, verify the asset supports shorting/margin.
             if order.side == OrderSide.SELL:
@@ -301,29 +330,91 @@ class AlpacaBroker(AbstractBroker):
                         )
 
             bracket = self._use_bracket(order)
-            raw = self._api.submit_order(order_data=self._build_request(order, bracket))
-            order.broker_exits = bracket
-            order.order_id     = str(raw.id)
-            order.status       = OrderStatus.SUBMITTED
-            order.submitted_at = datetime.now(UTC)
-            return order
+            request = self._build_request(order, bracket)
         except OrderRejectedError:
             order.status = OrderStatus.REJECTED
             raise
+        except Exception as exc:          # nothing has been sent yet
+            raise self._refused(order, exc) from exc
+
+        try:
+            raw = self._api.submit_order(order_data=request)
         except Exception as exc:
-            adopted = self._find_by_client_id(order)
-            if adopted is not None:
+            state = self._lookup(order)
+            if state == "found":
                 logger.warning(
                     f"Alpaca submit for {order.symbol} errored ({type(exc).__name__}) but the "
                     f"order exists (client id {order.client_id}); adopting it, not resubmitting."
                 )
-                return adopted
-            order.status = OrderStatus.REJECTED
+                return order
+            if _is_refusal(exc):
+                raise self._refused(order, exc) from exc
+            order.broker_exits = bracket
+            order.status = OrderStatus.PENDING
+            with self._unsettled_lock:
+                self._unsettled[order.client_id or ""] = (order, self._monotonic())
             logger.error(
-                f"Alpaca submit_order failed for {order.symbol} {order.side.value}: "
-                f"{type(exc).__name__}: {exc}"
+                f"Alpaca submit for {order.symbol} {order.side.value} has an unknown outcome "
+                f"({type(exc).__name__}: {exc}); no further order for it until settled."
             )
-            raise OrderRejectedError(order.order_id, str(exc)) from exc
+            raise OrderOutcomeUnknownError(order.order_id, str(exc)) from exc
+        order.broker_exits = bracket
+        order.order_id     = str(raw.id)
+        order.status       = OrderStatus.SUBMITTED
+        order.submitted_at = datetime.now(UTC)
+        return order
+
+    def _refused(self, order: Order, exc: Exception) -> OrderRejectedError:
+        order.status = OrderStatus.REJECTED
+        logger.error(
+            f"Alpaca submit_order failed for {order.symbol} {order.side.value}: "
+            f"{type(exc).__name__}: {exc}"
+        )
+        return OrderRejectedError(order.order_id, str(exc))
+
+    def _block_while_unknown(self, order: Order) -> None:
+        """Raise unless every unknown order for this symbol is settled, or ``order``
+        only sells down what is really held while the unknown one was a buy."""
+        self.settle_unknown(order.symbol)
+        with self._unsettled_lock:
+            waiting = [o for o, _ in self._unsettled.values() if o.symbol == order.symbol]
+        if not waiting:
+            return
+        held = self.get_position(order.symbol)
+        if (held is not None and order.side != held.side
+                and order.quantity <= held.quantity + 1e-9
+                and all(o.side != order.side for o in waiting)):
+            return
+        raise OrderOutcomeUnknownError(
+            order.order_id, f"an earlier {order.symbol} order is still unsettled")
+
+    def settle_unknown(self, symbol: str | None = None) -> list[tuple[Order, bool]]:
+        """
+        Look up orders whose outcome was unknown. Returns those now settled as
+        ``(order, filled)``; ``filled`` False means nothing was bought or sold.
+        """
+        with self._unsettled_lock:
+            waiting = [(k, o, t) for k, (o, t) in self._unsettled.items()
+                       if symbol is None or o.symbol == symbol]
+        settled: list[tuple[Order, bool]] = []
+        for key, order, since in waiting:
+            state = self._lookup(order)
+            if state == "found" and order.filled_qty > 0:
+                filled = True
+            elif state == "found" and order.status in (
+                    OrderStatus.CANCELLED, OrderStatus.REJECTED, OrderStatus.EXPIRED):
+                filled = False
+            elif state == "missing" and self._monotonic() - since >= UNKNOWN_GRACE_SECONDS:
+                order.status, filled = OrderStatus.REJECTED, False
+            else:
+                continue
+            with self._unsettled_lock:
+                if self._unsettled.pop(key, None) is None:
+                    continue          # another thread settled it first
+            logger.warning(f"Unknown {order.symbol} order settled: "
+                           f"{'filled' if filled else 'nothing filled'}")
+            settled.append((order, filled))
+        return settled
 
     def _use_bracket(self, order: Order) -> bool:
         return (self._bracket and order.order_type == OrderType.MARKET
@@ -356,21 +447,20 @@ class AlpacaBroker(AbstractBroker):
             out.extend(self._convert_order(leg) for leg in (getattr(raw, "legs", None) or []))
         return out
 
-    def _find_by_client_id(self, order: Order) -> Order | None:
-        """After an ambiguous submit error, check whether the order reached Alpaca."""
+    def _lookup(self, order: Order) -> str:
+        """Find ``order`` by client id: "found" (and updated), "missing" or "unknown"."""
         if not order.client_id:
-            return None
+            return "unknown"
         try:
-            raw = self._api.get_order_by_client_id(order.client_id)
-        except Exception:
-            return None
-        found = self._convert_order(raw)
+            found = self._convert_order(self._api.get_order_by_client_id(order.client_id))
+        except Exception as exc:
+            return "missing" if _status_code(exc) == 404 else "unknown"
         order.order_id = found.order_id
         order.status = found.status
         order.filled_qty = found.filled_qty
         order.filled_price = found.filled_price
         order.submitted_at = found.submitted_at or datetime.now(UTC)
-        return order
+        return "found"
 
     def cancel_order(self, order_id: str) -> bool:
         self._require_connection()
