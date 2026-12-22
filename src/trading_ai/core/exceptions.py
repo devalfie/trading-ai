@@ -49,6 +49,16 @@ class OrderRejectedError(BrokerError):
                          {"order_id": order_id, "reason": reason})
 
 
+class OrderOutcomeUnknownError(BrokerError):
+    """
+    The broker may or may not hold the order (the reply and the lookup were
+    both lost). Not a rejection: nothing may be resubmitted until it is settled.
+    """
+    def __init__(self, order_id: str, reason: str) -> None:
+        super().__init__(f"Order {order_id!r} outcome unknown: {reason}",
+                         {"order_id": order_id, "reason": reason})
+
+
 class BrokerConnectionError(BrokerError):
     """Raised when the broker API is unreachable."""
 
