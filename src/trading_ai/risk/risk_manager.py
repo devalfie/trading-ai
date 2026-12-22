@@ -149,6 +149,11 @@ class RiskManager:
     def is_halted(self) -> bool:
         return self._emergency_stop
 
+    @property
+    def max_drawdown_pct(self) -> float:
+        """Drawdown from peak that halts trading: twice the weekly loss limit."""
+        return self.params.max_weekly_loss_pct * 2
+
     # ── Main evaluation ─────────────────────────────────────
 
     def evaluate(
@@ -226,7 +231,7 @@ class RiskManager:
 
         # ── 5. Drawdown limit ────────────────────────────────
         checks_run.append("drawdown_limit")
-        max_dd_limit = self.params.max_weekly_loss_pct * 2  # 2x weekly as drawdown hard stop
+        max_dd_limit = self.max_drawdown_pct
         if portfolio.current_drawdown >= max_dd_limit:
             self._fire_breach("max_drawdown", portfolio.current_drawdown, max_dd_limit)
             self.emergency_stop(f"Drawdown {portfolio.current_drawdown:.2%} > {max_dd_limit:.2%}")
