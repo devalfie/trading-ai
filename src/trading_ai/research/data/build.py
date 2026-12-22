@@ -329,8 +329,12 @@ def main(src: Path, out: Path, do_fetch: bool, jobs: int, write_manifest: bool) 
     files, info = build(src, jobs, src)
     pins = {n: {"sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)}
             for n, b in sorted(files.items())}
+    # Groups fetched from an API (alpaca.py) are not rebuilt here; keep their pins.
+    old = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    api = {n: g for n, g in old.get("groups", {}).items() if g.get("source") == "alpaca"}
+    api_files = {f for g in api.values() for f in (g["file"], g.get("membership")) if f}
     if not write_manifest:
-        want = json.loads(MANIFEST.read_text(encoding="utf-8"))["files"]
+        want = {n: p for n, p in old["files"].items() if n not in api_files}
         if pins != want:
             raise click.ClickException("the rebuild does not match manifest.json; nothing written")
     for name, blob in files.items():
@@ -340,6 +344,10 @@ def main(src: Path, out: Path, do_fetch: bool, jobs: int, write_manifest: bool) 
         doc = {"vault_start": VAULT_START, "files": pins, "groups": info["groups"],
                "sources": {s.key: {"repo": s.repo, "commit": s.commit, "licence": s.licence}
                            for s in SOURCES.values()}}
+        if api:
+            doc["groups"] |= api
+            doc["files"] |= {n: old["files"][n] for n in api_files}
+            doc["sources"]["alpaca"] = old["sources"]["alpaca"]
         MANIFEST.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for name, c in info["checks"].items():
         tally = pd.Series([v["status"].split(" 2")[0].split(" after")[0]

@@ -14,10 +14,12 @@ not: they come from third parties and this repository is public. They live in
 | `stocks_2005` | S&P 500 members, including later failures | 2005-01 to 2012-09 | tune on 2005-2008 only |
 | `stocks_2012` | S&P 500 members | 2012-01 to 2017-11 | not for tuning |
 | `stocks_2019` | S&P 500 members | 2019-01 to 2022-12 | tuning |
+| `etf_2018`, `stocks_2018` | the same funds and index, from Alpaca | 2018 (earlier bars are warm-up) | **check set, not for tuning** |
 | `vault_etf_2023`, `vault_stocks_2023` | the same funds and index | 2023-01 to 2026-08 | **final test only** |
 
-There are no fund or stock bars for 2017-11 to 2018-12. The engine needs about
-260 bars to warm up, so trading can start around 2006-03 and 2020-02.
+The engine needs about 260 bars to warm up, so trading can start around 2006-03
+and 2020-02. The 2018 groups start in 2016-12 for that reason only: score them
+from 2018-01-01 and do not judge or tune anything on the earlier bars.
 
 **Do not tune on 2009-2017, whatever the symbol.** Those are the same years as
 the bench's HOLDOUT and HOLDOUT2, so tuning there weakens them. The loader does
@@ -76,6 +78,25 @@ research and do not redistribute them.
   inadequately sourced) and pandejesal/WSB-Alpha-System (no licence).
 
 `checks.json`, next to the prices, has the result for every symbol.
+
+## The 2018 groups
+
+Fetched from Alpaca's market-data API with a free paper account
+(`adjustment=all`, all-exchange feed). Every member in 2018 has prices
+(533 names; 99% of the index has the year of history `universe` needs).
+Daily returns were compared with the HerdingAI closes for the 114 stocks and
+27 funds it also has. Alpaca misses a few adjustments, for example SPY's June
+2018 dividend, so SPY's 2018 return reads -5.0% instead of -4.6%. The prices are
+left as Alpaca gave them.
+
+Alpaca re-adjusts history after each new dividend, so a new fetch will not match
+the pinned checksums. To replace the pinned files:
+
+```bash
+export ALPACA_API_KEY=... ALPACA_SECRET_KEY=...   # never commit these
+python -m trading_ai.research.data.alpaca --sp500 corpus-src/sp500 \
+    --reference corpus-src/herding/output/daily_prices.parquet --out /tmp/corpus
+```
 
 ## Known gaps
 
