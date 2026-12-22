@@ -513,7 +513,7 @@ def run(wheels: Path, out: Path, workers: int, windows: str, tapes: str, names: 
     """Replay the contenders and save one pickle per run."""
     data = load_tapes(wheels)
     pool = SENSITIVITY if sensitivity else {n: CONTENDERS[n] for n in names.split(",")}
-    jobs = []
+    jobs: list[dict[str, Any]] = []
     for t, w in itertools.product(tapes.split(","), windows.split(",")):
         for i, syms in enumerate(baskets(t, list(data[t]))):
             for (n, c), m in itertools.product(pool.items(), map(float, costs.split(","))):
@@ -568,7 +568,7 @@ def report(wheels: Path, out: Path, windows: str) -> None:
                    f"{'invest':>7s}{'beta':>6s}{'alpha':>7s}{'t':>6s}{'@3%vol':>7s}{'trades':>7s}{'stops':>6s}"
                    f"  Sharpe minus composite [5%, 95%] P(>0)")
         for n, (r, net) in rets.items():
-            s = score(r, net, mkt, rf)
+            s: dict[str, Any] = score(r, net, mkt, rf)
             trades = sum(x["entries"] for x in group.get(n, []))
             stops = sum(len(x["resumes"]) for x in group.get(n, []))
             line = (f"{n:15s}{s['ret']:+8.1%}{s['cagr']:+7.2%}{s['sharpe']:7.2f}"

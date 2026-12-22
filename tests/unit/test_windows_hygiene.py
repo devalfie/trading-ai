@@ -10,7 +10,7 @@ from trading_ai.storage import TradingStore
 
 ROOT = Path(__file__).resolve().parents[2]
 # Owned by the data-collection workstream; to be fixed there.
-NOT_YET = ("research/data/",)
+NOT_YET: tuple[str, ...] = ()
 
 
 def _missing_encoding(path: Path) -> Iterator[str]:

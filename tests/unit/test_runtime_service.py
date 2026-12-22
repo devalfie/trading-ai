@@ -192,3 +192,16 @@ def test_daily_history_covers_a_twelve_month_lookback() -> None:
     trading_bars = days * 252 // 365
     assert trading_bars >= TSMOMStrategy().warmup_bars >= 252
     assert trading_bars >= 400   # the window backtest_report/arena hand the engine
+
+
+def test_a_failing_accrual_does_not_stop_the_others():
+    seen = []
+
+    def broken(now):
+        raise RuntimeError("feed down")
+
+    service = TradingService.__new__(TradingService)
+    service.accruals = (broken, seen.append)
+    service._accrue(datetime(2026, 12, 21))
+
+    assert seen == [datetime(2026, 12, 21)]
