@@ -146,7 +146,7 @@ def main(argv: list[str]) -> int:
     if not path.exists():
         print(f"error: {path} not found. Start from: cp .env.example .env", file=sys.stderr)
         return 1
-    values, raw = parse_env(path.read_text())
+    values, raw = parse_env(path.read_text(encoding="utf-8"))
     r = check(values, raw)
     check_file(path, r)
     for w in r.warnings:

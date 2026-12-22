@@ -49,7 +49,7 @@ def _sha256(path: Path) -> str:
 
 def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text)
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -163,7 +163,7 @@ class ModelRegistry:
         for d in sorted(p for p in base.iterdir() if p.is_dir()):
             mf = d / "manifest.json"
             if mf.exists():
-                out.append(ModelVersion(_safe_symbol(symbol), d.name, d, json.loads(mf.read_text())))
+                out.append(ModelVersion(_safe_symbol(symbol), d.name, d, json.loads(mf.read_text(encoding="utf-8"))))
         return out
 
     def get(self, symbol: str, version: str) -> ModelVersion:
@@ -173,7 +173,7 @@ class ModelRegistry:
         mf = path / "manifest.json"
         if not mf.exists():
             raise FileNotFoundError(f"No model {symbol}/{version}")
-        return ModelVersion(_safe_symbol(symbol), version, path, json.loads(mf.read_text()))
+        return ModelVersion(_safe_symbol(symbol), version, path, json.loads(mf.read_text(encoding="utf-8")))
 
     def champion(self, symbol: str) -> ModelVersion | None:
         ptr = self._pointer(symbol)
@@ -210,7 +210,7 @@ class ModelRegistry:
         if not p.exists():
             return None
         try:
-            return json.loads(p.read_text())
+            return json.loads(p.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             return None
 

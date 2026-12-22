@@ -104,7 +104,7 @@ def _report_bh(run: Any) -> float:
 def _git(*args: str) -> str:
     try:
         return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
-                              check=True).stdout.strip()
+                              check=True, encoding="utf-8").stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return ""
 
@@ -212,13 +212,13 @@ def main(out_dir: Path | None, compare: Path | None, windows: str, jobs: int,
         out_dir = shared if shared.parent.is_dir() else ROOT / "bench-results"
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{sha}{'-dirty' if dirty else ''}.json"
-    path.write_text(json.dumps(doc, indent=2, default=str))
+    path.write_text(json.dumps(doc, indent=2, default=str), encoding="utf-8")
     if ledger:
         _to_ledger(doc)
         lb = Ledger().path.parent / "leaderboard.md"
         lb.write_text(render(Ledger().records()), encoding="utf-8")
 
-    base = json.loads(compare.read_text()) if compare else None
+    base = json.loads(compare.read_text(encoding="utf-8")) if compare else None
     click.echo(table(doc, base))
     if base:
         click.echo("\n" + verdict(doc, base))

@@ -38,7 +38,7 @@ DEFAULT_SYMBOLS = "SPY,QQQ,AAPL,MSFT,GLD,TLT"
 def _git_commit() -> str | None:
     try:
         out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True,
-                             text=True, timeout=5, check=False)
+                             text=True, timeout=5, check=False, encoding="utf-8")
         return out.stdout.strip() or None
     except Exception:
         return None
@@ -70,7 +70,7 @@ def _previous(out_dir: Path, today: str) -> dict[str, Any] | None:
     if not runs:
         return None
     try:
-        return json.loads(runs[-1].read_text())
+        return json.loads(runs[-1].read_text(encoding="utf-8"))
     except Exception:
         return None
 
@@ -137,7 +137,7 @@ def run_nightly(provider: Any, symbols: list[str], *, out_dir: Path, snapshot_ro
     }
     path = out_dir / f"{today}.json"
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(report, indent=2, default=str))
+    tmp.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     tmp.replace(path)
     logger.info(f"Nightly study written to {path}")
     if store is not None:

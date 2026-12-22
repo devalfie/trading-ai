@@ -196,8 +196,9 @@ class AlpacaBroker(AbstractBroker):
             equity       = float(acct.equity or 0),
             buying_power = float(acct.buying_power or 0),
             currency     = str(_val(getattr(acct, "currency", None)) or "USD"),
-            is_pattern_day_trader = bool(acct.pattern_day_trader),
-            day_trade_count = int(acct.daytrade_count or 0),
+            # Alpaca removed these two on 2026-07-06 (FINRA Notice 26-10).
+            is_pattern_day_trader = bool(getattr(acct, "pattern_day_trader", None)),
+            day_trade_count = int(getattr(acct, "daytrade_count", None) or 0),
         )
 
     # ── Positions ────────────────────────────────────────────

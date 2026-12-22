@@ -212,7 +212,7 @@ def main(csv_path: Path | None, symbols: str, start: str | None, end: str | None
     if json_path:
         json_path.parent.mkdir(parents=True, exist_ok=True)
         report["trades"] = json.loads(trades.to_json(orient="records", date_format="iso"))
-        json_path.write_text(json.dumps(report, indent=2, default=str))
+        json_path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
         click.echo(f"\nwrote {json_path}")
 
 
