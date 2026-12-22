@@ -45,6 +45,11 @@ def test_no_setting_can_start_live_trading_or_open_the_network() -> None:
     assert cmd[cmd.index("--api-host") + 1] == "127.0.0.1"
 
 
+def test_default_is_the_backtested_timeframe() -> None:
+    cmd = sup.engine_command({}, 8765)
+    assert cmd[cmd.index("--timeframe") + 1] == "1d"
+
+
 def test_settings_become_arguments() -> None:
     cmd = sup.engine_command({"TRADING_AI_SYMBOLS": "SPY", "TRADING_AI_TIMEFRAME": "1d",
                               "TRADING_AI_TRADE": "false"}, 9000, dashboard=False)

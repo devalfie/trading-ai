@@ -1,0 +1,106 @@
+"""The live loop decides on finished bars only, and never goes blind quietly."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pandas as pd
+
+from tests.unit.test_runtime_service import CAL, FakeClock, Provider, bars, ny, service
+from trading_ai.core.models import TimeFrame
+from trading_ai.engine.exits import Quote
+from trading_ai.notify.subscriber import NotifyingSubscriber
+from trading_ai.runtime.bars import closed_bars
+
+LEAD = timedelta(minutes=10)
+
+
+def frame(*stamps: datetime) -> pd.DataFrame:
+    return pd.DataFrame({"close": range(len(stamps))}, index=pd.DatetimeIndex(stamps))
+
+
+def kept(df: pd.DataFrame, now: datetime, tf: TimeFrame, symbol: str = "AAPL") -> int:
+    return len(closed_bars(df, symbol, now, tf, CAL, LEAD))
+
+
+def test_forming_hourly_bar_is_dropped_until_it_ends() -> None:
+    df = frame(ny(2026, 12, 21, 9, 30), ny(2026, 12, 21, 10, 30))
+    assert kept(df, ny(2026, 12, 21, 11, 0), TimeFrame.H1) == 1
+    assert kept(df, ny(2026, 12, 21, 11, 30), TimeFrame.H1) == 2
+
+
+def test_last_hourly_bar_ends_at_the_session_close() -> None:
+    df = frame(ny(2026, 12, 21, 15, 30))
+    assert kept(df, ny(2026, 12, 21, 16, 0), TimeFrame.H1) == 1
+
+
+def test_daily_bar_counts_only_from_the_pre_close_run() -> None:
+    df = frame(datetime(2026, 12, 18, tzinfo=UTC), datetime(2026, 12, 21, tzinfo=UTC))
+    assert kept(df, ny(2026, 12, 21, 11, 0), TimeFrame.D1) == 1     # a restart mid-session
+    assert kept(df, ny(2026, 12, 21, 15, 50), TimeFrame.D1) == 2    # the scheduled run
+
+
+def test_crypto_daily_bar_waits_for_midnight() -> None:
+    df = frame(datetime(2026, 12, 20, tzinfo=UTC), datetime(2026, 12, 21, tzinfo=UTC))
+    now = datetime(2026, 12, 21, 0, 0, 30, tzinfo=UTC)
+    assert kept(df, now, TimeFrame.D1, "BTC-USD") == 1
+
+
+def test_engine_never_sees_the_forming_bar() -> None:
+    now = ny(2026, 12, 21, 11, 0)
+    seen: list[pd.DataFrame] = []
+
+    class Forming(Provider):
+        def get_bars(self, symbol: str, tf: TimeFrame, start: datetime,
+                     end: datetime) -> pd.DataFrame:
+            return bars(now, tf=tf)     # newest bar starts "now"
+
+    svc = service(Forming(), fetch_deadline=None, timeframe=TimeFrame.H1)
+    svc.engine.on_bar = lambda _sym, df: seen.append(df)        # type: ignore[method-assign]
+    svc.run_cycle(now=now)
+    assert seen[0].index[-1] == pd.Timestamp(now.astimezone(UTC) - timedelta(hours=1))
+
+
+class Down(Provider):
+    def get_bars(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
+        raise ConnectionError("feed blocked")
+
+
+def outages(svc: Any) -> list[Any]:
+    return [a for a in svc.engine.activity.recent() if a.kind == "data_outage"]
+
+
+def test_outage_alerts_once_then_reports_recovery() -> None:
+    svc = service(Down(), fetch_deadline=None, timeframe=TimeFrame.H1)
+    for hour in (10, 11, 12, 13):
+        svc.run_cycle(now=ny(2026, 12, 21, hour))
+    assert [a.level for a in outages(svc)] == ["critical"]
+    alert = NotifyingSubscriber(notifier=None).to_alert(outages(svc)[0])  # type: ignore[arg-type]
+    assert alert is not None and alert.priority == "urgent"
+    svc.provider = Provider()
+    svc.run_cycle(now=ny(2026, 12, 21, 14))
+    assert [a.level for a in outages(svc)] == ["info", "critical"]
+
+
+def test_failed_daily_run_is_retried_the_same_day() -> None:
+    clock = FakeClock(ny(2026, 12, 21, 15, 50))
+    svc = service(Down(), clock=clock, fetch_deadline=None)
+    svc.scheduler.start(svc.symbols, clock.now())
+    svc.scheduler.due(clock.now())
+    svc._retry_daily(svc.run_cycle(now=clock.now()))
+    assert svc.scheduler.due(clock.now() + timedelta(seconds=60)) == svc.symbols
+
+
+def test_stops_with_no_fresh_price_raise_an_alert() -> None:
+    svc = service(Provider(), fetch_deadline=None)
+    svc.run_cycle(now=ny(2026, 12, 21, 11))               # opens a position
+    sym = svc.symbols[0]
+    start = ny(2026, 12, 21, 11)
+    old = {sym: Quote(100.0, start - timedelta(hours=1))}
+    svc._watch_quotes([sym], old, start)
+    svc._watch_quotes([sym], {}, start + timedelta(minutes=14))
+    assert not outages(svc)
+    svc._watch_quotes([sym], {}, start + timedelta(minutes=15))
+    svc._watch_quotes([sym], {}, start + timedelta(minutes=16))
+    assert [(a.symbol, a.level) for a in outages(svc)] == [(sym, "critical")]
