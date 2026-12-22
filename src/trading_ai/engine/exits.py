@@ -20,8 +20,10 @@ position when one is crossed.
 * Exits keep running while the engine is paused: pause stops new entries,
   not protection. After a kill there is nothing left to protect.
 
-Limitation: stops live in the engine, not at the broker, so they only work
-while it runs, and a fast move or overnight gap can fill beyond the stop.
+Alpaca also holds a copy of each stop as a day order (see
+``AlpacaBroker.sync_protective_stops``). It lapses at that day's close; take-profits
+and trailing updates still need the engine. A fast move or overnight gap can fill
+beyond the stop.
 """
 
 from __future__ import annotations

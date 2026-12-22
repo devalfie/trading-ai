@@ -81,6 +81,9 @@ def test_runner_replays_a_tape_longer_than_max_history():
         def check_exits(self):
             return []
 
+        def sync_broker_stops(self):
+            return 0
+
         def check_risk(self):
             return None
 

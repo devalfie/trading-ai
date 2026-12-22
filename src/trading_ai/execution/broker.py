@@ -200,6 +200,10 @@ class SmartExecutionBroker(AbstractBroker):
         settle = getattr(self.inner, "settle_unknown", None)
         return [] if settle is None else settle()
 
+    def sync_protective_stops(self, levels: dict[str, float]) -> int:
+        sync = getattr(self.inner, "sync_protective_stops", None)
+        return 0 if sync is None else sync(levels)
+
     def submit_order(self, order: Order) -> Order:
         if not self.config.enabled or order.order_type != OrderType.MARKET or order.quantity <= 0:
             return self.inner.submit_order(order)
