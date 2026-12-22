@@ -96,7 +96,7 @@ def engine_command(env: Mapping[str, str], port: int, dashboard: bool = True) ->
     cmd = [sys.executable, str(ENTRY), "--log-level", "INFO",
            "--log-file", str(Path("logs") / "engine.log"), "run",
            "--symbols", env.get("TRADING_AI_SYMBOLS") or "AAPL,MSFT",
-           "--timeframe", env.get("TRADING_AI_TIMEFRAME") or "1h",
+           "--timeframe", env.get("TRADING_AI_TIMEFRAME") or "1d",   # what was backtested
            "--broker", broker, "--paper",
            "--with-api", "--api-host", "127.0.0.1", "--api-port", str(port)]
     if (env.get("TRADING_AI_TRADE") or "true").strip().lower() in ("false", "0", "no"):

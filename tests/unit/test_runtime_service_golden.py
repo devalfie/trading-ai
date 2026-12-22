@@ -109,7 +109,8 @@ def test_run_cycle_matches_legacy_loop(tmp_path: Any) -> None:
     old_engine, old_broker, old_rec = build(tmp_path, "old")
     new_engine, new_broker, new_rec = build(tmp_path, "new")
     service = TradingService(new_engine, tape_new, recorder=new_rec, calendar=AlwaysOpen(),
-                             config=ServiceConfig(timeframe=TF, fetch_deadline=None))
+                             config=ServiceConfig(timeframe=TF, fetch_deadline=None,
+                                                  closed_bars_only=False))  # tape bars: complete
 
     for i in range(1, CYCLES + 1):
         tape_old.cycle = tape_new.cycle = i
