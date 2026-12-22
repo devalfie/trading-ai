@@ -31,7 +31,9 @@ def test_supervisor_runs_and_stops_the_engine(tmp_path: Path) -> None:
            if not k.startswith(("TRADING_", "ALPACA_", "DASHBOARD_"))}
     env.update(TRADING_AI_DATA_PROVIDER="synthetic", TRADING_AI_SYMBOLS="AAPL",
                PYTHONPATH=str(ROOT / "src"), PYTHONUTF8="1")
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP
     log = tmp_path / "logs" / "appliance.log"
     proc = subprocess.Popen(
         [sys.executable, str(tmp_path / "deploy/windows/supervisor.py"), "--no-dashboard",
