@@ -26,12 +26,16 @@ class DayRecord:
     arms: dict[str, dict[str, Any]]          # name -> {orders, cost_bps, config, ...}
     bars: dict[str, list[list[Any]]]         # symbol -> [date, prev_close, open, close]
     source: str = ""
+    shortlist: tuple[str, ...] = ()          # the market scan's picks known that day
+    pool: tuple[str, ...] = ()               # names the random pickers may draw from
+    seed: int = 0
 
     @classmethod
     def from_entry(cls, entry: dict[str, Any]) -> DayRecord:
         d = entry["detail"]
         return cls(date.fromisoformat(entry["target"]), entry["at"], d["arms"], d["bars"],
-                   d.get("source", ""))
+                   d.get("source", ""), tuple(d.get("shortlist", ())),
+                   tuple(d.get("pool", ())), int(d.get("seed", 0)))
 
 
 @dataclass
@@ -42,6 +46,7 @@ class Account:
     cost_bps: float = 0.0
     curve: list[tuple[date, float]] = field(default_factory=list)
     trades: int = 0
+    invested: list[float] = field(default_factory=list)  # share of equity held, daily
     expired: int = 0                         # orders with no next bar to fill on
     configs: list[str] = field(default_factory=list)
 
@@ -110,6 +115,7 @@ def replay(records: Iterable[DayRecord], calendar: MarketCalendar) -> Book:
                     if sym in bars:
                         acct.holdings[sym] *= bars[sym][2] / bars[sym][1]     # session
                 acct.curve.append((day, acct.equity))
+                acct.invested.append(sum(map(abs, acct.holdings.values())) / acct.equity)
         late = rec.written_at >= next_open(calendar, rec.asof)
         if late:
             book.late.append(rec.asof)

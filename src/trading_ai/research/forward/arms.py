@@ -11,6 +11,16 @@ TBILL_COST_BPS = 2.0    # as the paper T-bill sweep charges
 # The fund, and dividend-adjusted series, the paper sweep earns by default. Fixed
 # on purpose: a benchmark that changes part way through measures nothing.
 TBILL = "SGOV"
+INDEX = "SPY"
+SCAN = "scan"           # the champion, opening only names on that day's market-scan shortlist
+
+# Random-pick control: the champion's trades, same days and sizes, but the names
+# drawn from this list. Fixed before any result, so it cannot be chosen to flatter.
+POOL = ("AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "BRK-B", "JPM", "V", "MA",
+        "UNH", "JNJ", "LLY", "PFE", "XOM", "CVX", "PG", "KO", "PEP", "WMT",
+        "COST", "HD", "MCD", "DIS", "NKE", "CAT", "HON", "IBM", "CSCO", "VZ")
+PICKERS = 200
+SEED = 2026
 
 
 @dataclass(frozen=True)
@@ -23,11 +33,22 @@ class Benchmark:
     cost_bps: float = COST_BPS
 
 
+@dataclass(frozen=True)
+class TrendRule:
+    """Hold the index while it closes above its average, else T-bills."""
+
+    name: str = "trend_200"
+    index: str = INDEX
+    cash: str = TBILL
+    days: int = 200
+    cost_bps: float = COST_BPS
+
+
 def benchmarks() -> list[Benchmark]:
     return [
         Benchmark("tbill", {TBILL: 1.0}, cost_bps=TBILL_COST_BPS),
-        Benchmark("spy", {"SPY": 1.0}),
-        Benchmark("sixty_forty", {"SPY": 0.6, "AGG": 0.4}, rebalance_monthly=True),
+        Benchmark("spy", {INDEX: 1.0}),
+        Benchmark("sixty_forty", {INDEX: 0.6, "AGG": 0.4}, rebalance_monthly=True),
     ]
 
 

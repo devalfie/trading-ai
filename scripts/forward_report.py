@@ -6,7 +6,8 @@ The forward paper record (spec 4.4). Needs no API keys.
     python scripts/forward_report.py report     # any time, offline
 
 ``record`` writes the day's intended orders for the champion, challengers,
-T-bills, SPY and 60/40 to the audit log in the trading database
+T-bills, SPY, 60/40, a 200-day trend rule and the market-scan shortlist to the
+audit log in the trading database
 (``TRADING_AI_DATABASE_URL``). Exit 0 = written or already there, 1 = not
 written (try again before the next open). ``report`` exits 2 if the audit
 chain is broken.
@@ -15,6 +16,7 @@ chain is broken.
 from __future__ import annotations
 
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import click
@@ -26,6 +28,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from trading_ai.research.forward import arms, recorder  # noqa: E402
 from trading_ai.research.forward import report as reporting  # noqa: E402
+from trading_ai.runtime.calendar import MarketCalendar  # noqa: E402
 from trading_ai.storage.store import resolve_database_url  # noqa: E402
 
 
@@ -44,15 +47,20 @@ def cli(ctx: click.Context, db: str | None) -> None:
 @cli.command()
 @click.option("--symbols", default="AAPL,MSFT", show_default=True,
               help="What the engine arms trade; match `trading-ai run`")
+@click.option("--scan-dir", type=click.Path(path_type=Path), default=ROOT / "data" / "universe",
+              help="Where the market scan keeps its shortlist")
 @click.pass_obj
-def record(db_engine: object, symbols: str) -> None:
+def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
     from trading_ai.data import YFinanceProvider
 
     names = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    calendar, now = MarketCalendar(), datetime.now(UTC)
     try:
+        shortlist = recorder.read_shortlist(scan_dir, calendar, now)
         result = recorder.record_day(
             db_engine, YFinanceProvider(cache_ttl_seconds=0, disk_cache=False),  # type: ignore[arg-type]
-            names, arms.engine_candidates(), arms.benchmarks())
+            names, arms.engine_candidates(), arms.benchmarks(), trend=arms.TrendRule(),
+            shortlist=shortlist, pool=arms.POOL, calendar=calendar, now=now)
     except recorder.NotRecordedError as exc:
         click.echo(f"Not recorded: {exc}")
         sys.exit(0 if "already recorded" in str(exc) else 1)
