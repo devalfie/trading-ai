@@ -40,6 +40,17 @@ protective_exits = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
+pending_exits = Table(           # stop and target of an entry not yet confirmed
+    "pending_exits", metadata,
+    Column("book", String(128), primary_key=True),
+    Column("symbol", String(32), primary_key=True),
+    Column("side", String(8), nullable=False),
+    Column("entry_price", Float(precision=53)),
+    Column("stop_loss", Float(precision=53)),
+    Column("take_profit", Float(precision=53)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
 
 class ExitStore:
     def __init__(self, engine: Engine, book: str) -> None:
@@ -67,3 +78,22 @@ class ExitStore:
         with self.engine.begin() as conn:
             conn.execute(delete(protective_exits).where(
                 protective_exits.c.book == self.book, protective_exits.c.symbol == symbol))
+
+    # ── intended levels, saved before the order is sent ─────
+
+    def save_intent(self, symbol: str, values: dict[str, Any]) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(delete(pending_exits).where(
+                pending_exits.c.book == self.book, pending_exits.c.symbol == symbol))
+            conn.execute(insert(pending_exits).values(
+                book=self.book, symbol=symbol, created_at=datetime.now(UTC), **values))
+
+    def load_intents(self) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            return [dict(r) for r in conn.execute(
+                select(pending_exits).where(pending_exits.c.book == self.book)).mappings()]
+
+    def remove_intent(self, symbol: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(delete(pending_exits).where(
+                pending_exits.c.book == self.book, pending_exits.c.symbol == symbol))

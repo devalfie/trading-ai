@@ -52,6 +52,7 @@ from trading_ai.engine.exits import ExitConfig, ExitManager, Quote
 from trading_ai.engine.reconciliation import Reconciler
 from trading_ai.engine.signal_generator import SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
+from trading_ai.risk import policy
 from trading_ai.risk.limits import CircuitBreaker, PreTradeGate, TradingLimits
 from trading_ai.risk.policy import MAX_DRAWDOWN_FROM_HIGH
 from trading_ai.risk.risk_manager import RiskManager
@@ -501,6 +502,8 @@ class DecisionEngine:
         if self._explanations is not None:
             self._explanations.save(signal, order, d.risk_result)   # never raises
 
+        self._exits.intend(symbol, order.side, signal.entry_price,
+                           order.stop_loss, order.take_profit)
         try:
             submitted = self._broker.submit_order(order)
         except OrderOutcomeUnknownError as exc:
@@ -514,8 +517,11 @@ class DecisionEngine:
             return signal
         except Exception as exc:
             logger.error(f"Order submission failed: {exc}")
+            self._exits.forget_intent(symbol)    # definitely not at the broker
             return signal
 
+        if submitted.status == OrderStatus.REJECTED:
+            self._exits.forget_intent(symbol)
         # The order is at the broker: record it before anything that could
         # raise, so a filled position always has its stop and cooldown.
         self._note_submission(symbol, signal)
@@ -609,7 +615,13 @@ class DecisionEngine:
                                   symbol=symbol)
             self._close_position(symbol, reason=reason)
 
-        return self._exits.check(positions, self._safe_price, close)
+        def unprotected(symbol: str) -> None:
+            if not policy.is_cash_sweep(symbol):
+                self._activity.record(
+                    "error", f"{symbol} is held with no stop-loss. The engine will not sell "
+                             "it on its own: check it", level="critical", symbol=symbol)
+
+        return self._exits.check(positions, self._safe_price, close, unprotected)
 
     def check_exits_between_bars(self, quotes: Mapping[str, Quote],
                                  now: datetime) -> list[str]:
