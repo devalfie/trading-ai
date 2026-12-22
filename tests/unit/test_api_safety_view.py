@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
@@ -32,7 +31,7 @@ def _get(engine: DecisionEngine, path: str):  # type: ignore[no-untyped-def]
 
 def _stop(symbol: str, client_id: str) -> Order:
     return Order(symbol=symbol, side=OrderSide.SELL, order_type=OrderType.STOP, quantity=1.0,
-                 stop_price=90.0, client_id=client_id, created_at=datetime.now(UTC))
+                 stop_price=90.0, client_id=client_id)
 
 
 def test_status_reports_the_floor() -> None:
