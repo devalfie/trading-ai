@@ -78,6 +78,10 @@ def table(*symbols: str) -> pd.DataFrame:
     ("MINT", "PIMCO Enhanced Short Maturity Active ETF", True),
     ("GSY", "Invesco Ultra Short Duration ETF", True),
     ("JPST", "JPMorgan Ultra-Short Income ETF", True),
+    ("DUSB", "Dimensional Ultrashort Fixed Income ETF", True),
+    ("FTLS", "First Trust Long/Short Equity ETF", True),
+    ("PFF", "iShares Preferred and Income Securities ETF", True),
+    ("STEN", "iShares Large Cap 10% Target Buffer Sep ETF", True),
 ])
 def test_ordinary_securities_are_scanned(symbol, name, etf):
     assert listing.exclusion(symbol, name, etf) is None
@@ -99,6 +103,8 @@ def test_ordinary_securities_are_scanned(symbol, name, etf):
     ("SOXL", "Direxion Daily Semiconductor Bull 3X Shares", True),
     ("NVDL", "GraniteShares 2x Long NVDA Daily ETF", True),
     ("TBF", "ProShares Short 20+ Year Treasury", True),
+    ("SJB", "ProShares Short High Yield", True),
+    ("DGZ", "DB Gold Short ETN due February 15, 2038", True),
 ])
 def test_other_securities_are_left_out(symbol, name, etf):
     assert listing.exclusion(symbol, name, etf)
@@ -291,7 +297,8 @@ def test_command_line_end_to_end(tmp_path, monkeypatch):
     spec.loader.exec_module(cli_module)
 
     session = date.fromisoformat(scan.last_completed_session(datetime.now(UTC)))
-    monkeypatch.setattr(listing, "todays_listing", lambda root, today: (table("AAA"), today))
+    monkeypatch.setattr(listing, "todays_listing", lambda root, today, fallback=None: (table("AAA"), today))
+    monkeypatch.delenv("ALPACA_API_KEY", raising=False)
     monkeypatch.setattr(cli_module, "Updater", lambda root: Updater(
         root, fetch=Vendor({"AAA": bars(end=session)}), sleep=lambda _: None))
     out = CliRunner().invoke(cli_module.cli, ["--dir", str(tmp_path), "run"])

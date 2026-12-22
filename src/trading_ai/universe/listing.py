@@ -37,17 +37,25 @@ _NOT_COMMON = re.compile(
     r"\bnotes? due\b|\bsenior notes\b|\bdebentures?\b|\bETNs?\b|exchange[- ]traded notes?|"
     r"%", re.IGNORECASE)
 
+# A fund is not a warrant, unit or preferred share, whatever it holds or is named after
+# ("Preferred Securities ETF", "10% Buffer ETF"). Debt notes are still left out.
+_DEBT = re.compile(r"\bETNs?\b|exchange[- ]traded notes?|\bnotes? due\b|\bsenior notes\b|"
+                   r"\bdebentures?\b", re.IGNORECASE)
+
 # Partnership "common units" (large pipeline companies) are ordinary shares, not SPAC units.
 _PARTNERSHIP = re.compile(r"common units|limited partner", re.IGNORECASE)
 
 # Leveraged and inverse funds, judged by name (ETFs only). "Short-Term",
 # "Ultra-Short Bond" and "Short Duration" are ordinary bond funds and stay.
 _GEARED = re.compile(
-    r"leveraged|inverse|\b-?\d(\.\d+)?x\b|ultrapro|ultrashort\b|"
+    r"leveraged|inverse|\b-?\d(\.\d+)?x\b|ultrapro|"
+    r"ultrashort\b(?![- ](term|duration|income|bond|fixed|treasury))|"
     r"\bultra\b(?![- ]short)|\bbull\b|\bbear\b|daily target|"
     r"\bshort\b(?![- ](term|duration|maturity|treasury|bond|government|municipal|corporate|"
-    r"income))(?<!ultra short)(?<!ultra-short)(?<!enhanced short)|"
+    r"income|muni))(?<!ultra short)(?<!ultra-short)(?<!enhanced short)|"
     r"\b(2|3)x\b", re.IGNORECASE)
+
+_LONG_SHORT = re.compile(r"long[/ -]short", re.IGNORECASE)    # a hedged fund, not an inverse one
 
 
 class ListingError(RuntimeError):
@@ -58,9 +66,9 @@ def exclusion(symbol: str, name: str, etf: bool) -> str | None:
     """Why this security is not scanned, or None to scan it."""
     if not _SYMBOL.match(symbol):
         return "symbol"
-    if _NOT_COMMON.search(_PARTNERSHIP.sub("", name)):
+    if (_DEBT if etf else _NOT_COMMON).search(_PARTNERSHIP.sub("", name)):
         return "not common stock or fund"
-    if etf and _GEARED.search(name):
+    if etf and _GEARED.search(_LONG_SHORT.sub("", name)):
         return "leveraged or inverse"
     return None
 
@@ -107,18 +115,28 @@ def download(get: Callable[[str], str] = http_get) -> pd.DataFrame:
     return pd.concat(frames).drop_duplicates("symbol").sort_values("symbol", ignore_index=True)
 
 
-def todays_listing(root: Path, today: date,
-                   get: Callable[[str], str] = http_get) -> tuple[pd.DataFrame, date]:
-    """Today's listing (saved under ``root/listings``), or a recent saved one."""
+def todays_listing(root: Path, today: date, get: Callable[[str], str] = http_get,
+                   fallback: Callable[[], pd.DataFrame] | None = None
+                   ) -> tuple[pd.DataFrame, date]:
+    """
+    Today's listing (saved under ``root/listings``), or a recent saved one.
+    ``fallback`` supplies the list when the directory cannot be read.
+    """
     folder = root / "listings"
     path = folder / f"{today.isoformat()}.csv.gz"
     if not path.exists():
-        try:
-            table = download(get)
-        except (requests.RequestException, ListingError, ValueError) as exc:
-            logger.warning(f"Symbol directory not read: {exc}")
-        else:
-            replace_atomically(path, lambda tmp: table.to_csv(tmp, index=False,
+        table = None
+        for source in (lambda: download(get), fallback):
+            if source is None:
+                continue
+            try:
+                table = source()
+                break
+            except (requests.RequestException, ListingError, RuntimeError, ValueError) as exc:
+                logger.warning(f"Symbol list not read: {exc}")
+        if table is not None:
+            found = table
+            replace_atomically(path, lambda tmp: found.to_csv(tmp, index=False,
                                                               compression="gzip"))
     saved = sorted(p for p in folder.glob("*.csv.gz") if p.name[:10] <= today.isoformat())
     if saved:
