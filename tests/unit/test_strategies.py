@@ -6,6 +6,7 @@ import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 from sqlalchemy import create_engine, inspect, text
@@ -19,6 +20,7 @@ from trading_ai.strategies import (
     CompositeSignalStrategy,
     MACrossStrategy,
     RSIReversionStrategy,
+    SMATrendStrategy,
     Strategy,
     StrategyConfigError,
     StrategyContext,
@@ -29,7 +31,7 @@ from trading_ai.strategies import (
     build_routers,
     default_registry,
 )
-from trading_ai.strategies.baselines import MACrossParams, RSIReversionParams
+from trading_ai.strategies.baselines import MACrossParams, RSIReversionParams, SMATrendParams
 from trading_ai.strategies.migration import _v3_strategy_id
 
 REPO = Path(__file__).resolve().parents[2]
@@ -235,7 +237,23 @@ def test_baselines_respect_warmup():
     assert RSIReversionStrategy().on_bars(_ctx(df)) == []
 
 
+def test_sma_trend_is_long_only_above_its_average():
+    strat = SMATrendStrategy()
+    up = make_ohlcv(260)
+    up["close"] = np.linspace(100, 160, 260)
+    up["high"], up["low"] = up["close"] + 1, up["close"] - 1
+    (intent,) = strat.on_bars(_ctx(up))
+    assert intent.direction == SignalDirection.LONG and intent.conviction == 0.8
+    # High-low range is 2 and daily steps are small, so the stop is 4 ATR = 8 below.
+    assert intent.stop == pytest.approx(152, abs=0.1) and intent.target is None
+    down = up.assign(close=up["close"].to_numpy()[::-1])
+    assert strat.on_bars(_ctx(down)) == []
+    assert strat.on_bars(_ctx(up.iloc[:201])) == []
+
+
 def test_baseline_params_validation():
+    with pytest.raises(ValueError):
+        SMATrendParams(conviction=0)
     with pytest.raises(ValueError):
         RSIReversionParams(oversold=80, overbought=70)
     with pytest.raises(ValueError):

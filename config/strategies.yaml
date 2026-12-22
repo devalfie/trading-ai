@@ -41,3 +41,20 @@ strategies:
       period: 14
       oversold: 30
       overbought: 70
+
+  # Trend followers, in shadow only. They beat the composite on 1991-2022 prices, but only
+  # by about as much as simply holding the shares does, with deeper falls (docs/research-log.md,
+  # R9-03). They are logged here to collect evidence on live prices.
+  - id: tsmom_12_1
+    kind: tsmom
+    enabled: true
+    mode: shadow
+    capital_budget: 0.5
+
+  - id: sma_trend_200
+    kind: sma_trend
+    enabled: true
+    mode: shadow
+    capital_budget: 0.5
+    params:
+      period: 200
