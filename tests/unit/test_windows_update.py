@@ -133,3 +133,40 @@ def test_hand_edits_and_failed_backups_change_nothing(tmp_path: Path) -> None:
     with pytest.raises(up.UpdateError, match="disk full"):
         up.update(m.app)
     assert m.events == ["stop", "start"] and m.version() == "v1"
+
+
+def test_engine_comes_back_when_putting_the_old_version_back_fails(tmp_path: Path) -> None:
+    m = Machine(tmp_path)
+    release(m.origin, "v2", schema=9)
+
+    def offline() -> None:
+        raise up.UpdateError("pip: network is down")
+
+    m.app.install = offline
+    with pytest.raises(up.UpdateError, match="also failed"):
+        up.update(m.app)
+    assert m.events[-1] == "start" and m.version() == "v1"
+    assert "restore data/backups/before.sqlite.gz" in m.events   # before the install
+
+
+@pytest.mark.parametrize("error", [OSError("disk"), ValueError("bad backup output")])
+def test_engine_comes_back_after_an_unexpected_error(tmp_path: Path, error: Exception) -> None:
+    m = Machine(tmp_path)
+    release(m.origin, "v2")
+
+    def broken() -> None:
+        raise error
+
+    m.app.backup = broken
+    with pytest.raises(type(error)):
+        up.update(m.app)
+    assert m.events == ["stop", "start"] and m.version() == "v1"
+
+
+def test_settings_come_from_dotenv_and_the_environment_wins(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text('# c\nexport TRADING_API_PORT=9000 # mine\nTRADING_AI_BACKUP_DIR="E:\\b"\nA=1\n',
+                   encoding="utf-8-sig")
+    environ = {"A": "set"}
+    up.load_env(env, environ)
+    assert environ == {"A": "set", "TRADING_API_PORT": "9000", "TRADING_AI_BACKUP_DIR": "E:\\b"}

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -91,13 +91,33 @@ class Appliance:
         return (self.root / "data" / "appliance.stop").exists()
 
 
+def load_env(path: Path, environ: MutableMapping[str, str]) -> None:
+    """``.env`` into ``environ``; variables already set win. The same rules as
+    the engine's loader, repeated here because this file is standard library only."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        name, sep, value = line.strip().partition("=")
+        name, value = name.strip().removeprefix("export ").strip(), value.strip()
+        if not sep or not name or name.startswith("#"):
+            continue
+        if value[:1] in ("'", '"') and value.find(value[0], 1) != -1:
+            value = value[1:value.find(value[0], 1)]
+        else:
+            value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
+        environ.setdefault(name, value)
+
+
 def real_appliance(root: Path = ROOT) -> Appliance:
+    load_env(root / ".env", os.environ)     # the port, database and backup folder
+
     def install() -> None:
         _command([sys.executable, "-m", "pip", "install", "--quiet", "-e", ".[api,alpaca]",
                   "psutil>=5.9"], root)
 
     def backup() -> str | None:
-        if not (root / "data" / "trading.db").exists():
+        if not os.environ.get("TRADING_AI_DATABASE_URL") \
+                and not (root / "data" / "trading.db").exists():
             return None
         out = _command([sys.executable, "scripts/backup.py", "create"], root)
         for line in out.splitlines():
@@ -126,29 +146,33 @@ def update(app: Appliance) -> str:
         return "Already up to date."
     keep_stopped = app.stopped_by_owner()
     old_schema = app.schema()
-    app.stop()
-    try:
+    running = False
+    try:                        # whatever happens from here, the engine comes back
+        app.stop()
         backup = app.backup()
         app.record.parent.mkdir(parents=True, exist_ok=True)
         app.record.write_text(json.dumps(
             {"previous": old, "schema": old_schema, "backup": backup}), encoding="utf-8")
         app.git("merge", "--ff-only", "--quiet", "origin/main")
-    except UpdateError:
-        if not keep_stopped:
-            app.start()                  # nothing changed; carry on as before
-        raise
-    try:
-        app.install()
-        if not keep_stopped:
+        try:
+            app.install()
+            if not keep_stopped:
+                app.start()
+                running = True
+                if not app.healthy():
+                    raise UpdateError("the new version did not start properly")
+        except Exception as exc:
+            running = False
+            app.stop()
+            try:
+                _go_back(app, old, old_schema, backup, restore=app.schema() != old_schema)
+            except Exception as again:
+                raise UpdateError(f"{exc}. Putting the previous version back also failed: "
+                                  f"{again}. Run check.ps1") from None
+            raise UpdateError(f"{exc}. The previous version has been put back.") from None
+    finally:
+        if not running and not keep_stopped:
             app.start()
-            if not app.healthy():
-                raise UpdateError("the new version did not start properly")
-    except UpdateError as exc:
-        app.stop()
-        _go_back(app, old, old_schema, backup, restore=app.schema() != old_schema)
-        if not keep_stopped:
-            app.start()
-        raise UpdateError(f"{exc}. The previous version has been put back.") from None
     return (f"Updated {old[:7]} -> {new[:7]}." +
             (" It is still stopped, as you left it." if keep_stopped else ""))
 
@@ -156,12 +180,12 @@ def update(app: Appliance) -> str:
 def _go_back(app: Appliance, commit: str, schema: int, backup: str | None,
              restore: bool) -> None:
     app.git("reset", "--keep", "--quiet", commit)
-    app.install()
-    if restore:
+    if restore:       # before install(), which needs the network and may fail
         if backup is None:
             raise UpdateError(f"the database changed to a newer version than {schema} "
                               "and there is no backup to restore")
         app.restore(backup)
+    app.install()
 
 
 def rollback(app: Appliance, restore_database: bool = False) -> str:
@@ -178,8 +202,8 @@ def rollback(app: Appliance, restore_database: bool = False) -> str:
             "backup taken just before it, so records made since are lost. To accept that, "
             "run rollback.ps1 -RestoreDatabase")
     keep_stopped = app.stopped_by_owner()
-    app.stop()
     try:
+        app.stop()
         _go_back(app, previous, schema, backup, restore=changed)
     finally:
         if not keep_stopped:
@@ -201,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
             print(update(app))
         else:
             print(rollback(app, args.restore_database))
-    except UpdateError as exc:
+    except (UpdateError, OSError, ValueError) as exc:
         print(f"Not done: {exc}", file=sys.stderr)
         return 1
     return 0
