@@ -30,3 +30,19 @@ def test_records_the_engine_symbols_at_most_hourly(monkeypatch):
     assert sup.record_due(13_600.0)
     monkeypatch.setenv("TRADING_AI_DATA_PROVIDER", "synthetic")
     assert not sup.record_due(13_600.0)
+
+
+def test_market_scan_runs_once_per_session_and_retries_until_finished(monkeypatch):
+    codes = [1, 0]
+
+    def run(cmd, **_):
+        return subprocess.CompletedProcess(cmd, codes.pop(0), "", "")
+
+    monkeypatch.setattr(supervisor.subprocess, "run", run)
+    monkeypatch.delenv("TRADING_AI_DATA_PROVIDER", raising=False)
+    sup = supervisor.Supervisor()
+
+    assert sup.scan_market() is False
+    assert sup.scan_due(10_000.0)
+    assert sup.scan_market() is True
+    assert not sup.scan_due(20_000.0)   # this session is done

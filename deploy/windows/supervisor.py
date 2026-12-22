@@ -9,6 +9,7 @@ Task Scheduler starts this at boot (deploy/windows/install.ps1). It
   the live confirmation variable is blanked in the engine's environment;
 * takes a daily backup and proves it restores (scripts/backup.py, dr_drill.py);
 * records each day's intended orders before the outcome (forward_report.py);
+* scans the whole US market after each close (market_scan.py);
 * writes data/health.json and sends a phone alert (ntfy) when it gets worse;
 * stops cleanly when data/appliance.stop appears.
 
@@ -29,6 +30,7 @@ import threading
 import time
 import urllib.request
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,7 @@ from trading_ai.runtime import health
 from trading_ai.runtime.lease import EXIT_LEASE_HELD
 from trading_ai.settings import apply_file_secrets, install_redaction, load_env_file
 from trading_ai.storage.store import resolve_database_url
+from trading_ai.universe.scan import last_completed_session
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRY = Path(__file__).with_name("engine_entry.py")
@@ -214,6 +217,9 @@ class Supervisor:
         self._last_backup_try = float("-inf")
         self._record_thread: threading.Thread | None = None
         self._last_record_try = float("-inf")
+        self._scan_thread: threading.Thread | None = None
+        self._last_scan_try = float("-inf")
+        self._scanned_session = ""
         self._reported: dict[str, str] = {}
 
     # ── engine process ──────────────────────────────────────
@@ -317,6 +323,38 @@ class Supervisor:
             logger.warning(f"Forward record not written, will retry: {output}")
         return result.returncode == 0
 
+    # ── market scan ─────────────────────────────────────────
+
+    def scan_due(self, now: float) -> bool:
+        """Once per closed session; hourly again until the script finishes it."""
+        if self._scan_thread is not None and self._scan_thread.is_alive():
+            return False
+        if os.environ.get("TRADING_AI_DATA_PROVIDER", "").lower() == "synthetic":
+            return False
+        if now - self._last_scan_try < 3600:
+            return False
+        return last_completed_session(datetime.now(UTC)) != self._scanned_session
+
+    def scan_market(self) -> bool:
+        session = last_completed_session(datetime.now(UTC))
+        # A first scan takes hours; each attempt stops itself and the next resumes.
+        cmd = [sys.executable, str(ROOT / "scripts" / "market_scan.py"),
+               "run", "--max-minutes", "50"]
+        try:
+            result = subprocess.run(cmd, env={**os.environ, "PYTHONUTF8": "1"},
+                                    capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=5400)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning(f"Market scan failed, will retry: {exc}")
+            return False
+        if result.returncode != 0:
+            output = (result.stdout + result.stderr).strip()[-500:]
+            logger.warning(f"Market scan not finished, will retry: {output}")
+            return False
+        self._scanned_session = session
+        logger.info(f"Market scan finished for {session}")
+        return True
+
     def check_health(self) -> None:
         report = health.collect()
         health.write_report(report, Path("data/health.json"))
@@ -344,6 +382,11 @@ class Supervisor:
                 self._record_thread = threading.Thread(
                     target=self.record_forward, name="forward-record", daemon=True)
                 self._record_thread.start()
+            if self.scan_due(now):
+                self._last_scan_try = now
+                self._scan_thread = threading.Thread(
+                    target=self.scan_market, name="market-scan", daemon=True)
+                self._scan_thread.start()
         except Exception as exc:  # noqa: BLE001 - never let housekeeping stop the watchdog
             logger.error(f"Housekeeping failed: {exc}")
 
