@@ -91,14 +91,37 @@ def test_real_broker_is_adjusted_only_once_it_shows_the_new_count(tmp_path: Any)
         def get_account(self) -> Any:
             return b.get_account()
 
-    adjuster = SplitAdjuster(Real(), exits, rec, feed())
+    alerts: list[bool] = []
+    adjuster = SplitAdjuster(Real(), exits, rec, feed(),
+                             alert=lambda _m, _s, urgent: alerts.append(urgent))
     adjuster(NOW)
     assert rec.expected_positions() == pytest.approx({"AAPL": 10})
     assert exits.levels("AAPL").stop_loss == 360.0  # type: ignore[union-attr]
+    b.set_price("AAPL", 100.0)         # already trading split, count not updated
+    sold: list[str] = []
+    assert exits.check(b.get_positions(), b.get_latest_price,
+                       lambda s, _r: sold.append(s)) == [] and sold == []
+    assert alerts == [True]
     b.apply_split("AAPL", 4.0)
     adjuster(NOW + timedelta(minutes=11))
     assert rec.expected_positions() == pytest.approx({"AAPL": 40})
     assert exits.levels("AAPL").stop_loss == 90.0  # type: ignore[union-attr]
+    assert not exits.on_hold("AAPL") and alerts == [True, False]
+
+
+def test_split_listed_later_on_the_day_is_still_picked_up(tmp_path: Any) -> None:
+    b, rec, exits, _ = held(tmp_path)
+    listed: list[bool] = []
+
+    def late(sym: str) -> pd.Series:
+        return feed()(sym) if listed else pd.Series(dtype=float)
+
+    after_midnight = datetime(NOW.year, NOW.month, NOW.day, 5, 30, tzinfo=UTC)   # 00:30 New York
+    adjuster = SplitAdjuster(b, exits, rec, late)
+    adjuster(after_midnight)
+    listed.append(True)
+    adjuster(after_midnight + timedelta(minutes=6))
+    assert b.get_position("AAPL").quantity == pytest.approx(40)  # type: ignore[union-attr]
 
 
 def test_tax_reports_and_strategy_ledger_see_no_gain_from_a_split() -> None:

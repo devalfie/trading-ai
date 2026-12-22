@@ -354,13 +354,18 @@ class DecisionEngine:
         Breaker, pre-trade gate, trading-enabled switch and submission stay in
         :meth:`on_bar` (execution), so callers can't bypass them by accident.
         """
-        if not self._can_signal(symbol):
+        # The cooldown and daily limit are entry limits: with a position open,
+        # still look, because a close signal must get through.
+        may_enter = self._can_signal(symbol)
+        if not may_enter and self._broker.get_position(symbol) is None:
             return Decision(symbol, skipped="cooldown")
         generator = self._generators.get(symbol)
         if generator is None:
             return Decision(symbol, skipped="no generator")
 
         signal = generator.generate(df_primary=df)
+        if not may_enter and (signal is None or signal.direction != SignalDirection.CLOSE):
+            return Decision(symbol, skipped="cooldown")
         if signal is None:
             return Decision(symbol, skipped="no signal")
         if on_signal is not None:
@@ -569,7 +574,7 @@ class DecisionEngine:
             return 0
         levels = {s: lv["effective_stop"] for s, lv in self._exits.all_levels().items()
                   if lv["side"] == OrderSide.BUY.value and not lv["broker_managed"]
-                  and lv["effective_stop"] is not None}
+                  and lv["effective_stop"] is not None and not self._exits.on_hold(s)}
         with self._close_lock:
             try:
                 return int(sync(levels))

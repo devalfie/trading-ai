@@ -95,3 +95,15 @@ def test_risk_check_is_told_the_real_stops() -> None:
     eng._risk.evaluate = spy
     eng.decide("AAPL", BAR)
     assert seen["stops"] == {"MSFT": 70.0}
+
+
+def test_close_signal_gets_through_the_cooldown() -> None:
+    eng, broker = _engine()
+    eng.on_bar("AAPL", BAR)
+    generator = eng._generators["AAPL"]
+    opening = generator.generate(df_primary=BAR)
+    eng._config.min_bars_between_signals = 10
+    assert not eng._can_signal("AAPL")
+    generator.generate = lambda df_primary: replace(opening, direction=SignalDirection.CLOSE)
+    eng.on_bar("AAPL", BAR)
+    assert broker.get_positions() == []

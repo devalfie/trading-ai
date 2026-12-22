@@ -9,6 +9,8 @@ ledger, before any new price is acted on.
 
 On a real broker (Alpaca) the broker changes the share count itself; only our
 stops and ledger are adjusted, and only once the broker shows the new count.
+Until a known split is applied, the symbol's stops are on hold (they are in
+the old prices) and an urgent alert says so.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -26,6 +28,11 @@ from loguru import logger
 NEW_YORK = ZoneInfo("America/New_York")
 LOOKBACK = timedelta(days=30)      # covers downtime without reaching into old history
 RETRY = timedelta(minutes=10)      # after the split feed could not be read
+# Yahoo can list a split late on the ex-date, so a "no split" answer is not
+# kept for long, above all before the market has been open for a while.
+RECHECK_EARLY = timedelta(minutes=5)
+RECHECK = timedelta(hours=1)
+SETTLED = time(10, 0)              # New York
 
 
 @dataclass(frozen=True)
@@ -43,26 +50,38 @@ class SplitAdjuster:
     exits    : the engine's ExitManager (saved stops and targets)
     recorder : TradeRecorder, or None for a throwaway paper run
     feed     : ``feed(symbol)`` → split ratios (4.0 = 4-for-1) indexed by ex-date
-    alert    : called with a message and symbol after each adjustment
+    alert    : ``alert(message, symbol, urgent)``; urgent while stops are on hold
     """
 
     def __init__(self, broker: Any, exits: Any, recorder: Any,
                  feed: Callable[[str], pd.Series],
-                 alert: Callable[[str, str], None] | None = None) -> None:
+                 alert: Callable[[str, str, bool], None] | None = None) -> None:
         self.broker = broker
         self.exits = exits
         self.recorder = recorder
         self.feed = feed
         self.alert = alert
-        self._checked: dict[str, date] = {}
+        self._checked: dict[str, datetime] = {}
+        self._warned: set[str] = set()
+        self._on_hold: set[str] = set()
         self._failed: dict[str, datetime] = {}
         self._done: set[tuple[str, date]] = set()    # used when nothing is recorded
 
     def __call__(self, now: datetime) -> None:
-        today = now.astimezone(NEW_YORK).date()
-        for held in self._holdings():
+        local = now.astimezone(NEW_YORK)
+        today = local.date()
+        keep = RECHECK_EARLY if local.time() < SETTLED else RECHECK
+        holdings = self._holdings()
+        # Sold in the meantime: a later purchase has levels in today's prices.
+        for gone in self._on_hold - {h.symbol for h in holdings}:
+            self._release(gone)
+        for held in holdings:
             sym = held.symbol
-            if "-" in sym or "/" in sym or self._checked.get(sym) == today:
+            if "-" in sym or "/" in sym:
+                continue
+            last = self._checked.get(sym)
+            # A check from an earlier day never counts: today may be the ex-date.
+            if last is not None and last.astimezone(NEW_YORK).date() == today and now - last < keep:
                 continue
             if sym in self._failed and now - self._failed[sym] < RETRY:
                 continue
@@ -74,20 +93,39 @@ class SplitAdjuster:
                     if (today - LOOKBACK <= ex <= today and math.isfinite(ratio)
                             and ratio > 0 and ratio != 1
                             and (held.opened is None or held.opened < ex)):
+                        self._on_hold.add(sym)
+                        self.exits.hold(sym)    # before anything can fail
                         applied = self._apply(held, ex, float(ratio))
                         if applied is None:
                             waiting = True
+                            self._warn(sym, ratio, ex)
                             break
+                        self._release(sym)
                         if applied:
                             held = Holding(sym, held.quantity * ratio, held.opened)
                 if not waiting:
-                    self._checked[sym] = today
+                    self._checked[sym] = now
                     self._failed.pop(sym, None)
                 else:
                     self._failed[sym] = now
             except Exception as exc:  # noqa: BLE001 - never stop the trading cycle
                 logger.warning(f"Splits: could not check {sym}: {exc}")
                 self._failed[sym] = now
+
+    def _release(self, sym: str) -> None:
+        self._on_hold.discard(sym)
+        self._warned.discard(sym)
+        self.exits.release(sym)
+
+    def _warn(self, sym: str, ratio: float, ex: date) -> None:
+        if sym in self._warned:
+            return
+        self._warned.add(sym)
+        message = (f"{sym} has a {ratio:g}-for-1 split on {ex} that the broker does not show "
+                   "yet. Its stop-loss is on hold until it does: check the position")
+        logger.warning(message)
+        if self.alert is not None:
+            self.alert(message, sym, True)
 
     def _holdings(self) -> list[Holding]:
         try:
@@ -125,7 +163,7 @@ class SplitAdjuster:
         message = f"{sym} split {ratio:g}-for-1 on {ex}: share count and stop-loss adjusted"
         logger.warning(message)
         if self.alert is not None:
-            self.alert(message, sym)
+            self.alert(message, sym, False)
         return True
 
 
