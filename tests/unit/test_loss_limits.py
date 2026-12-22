@@ -262,7 +262,7 @@ def test_after_resume_a_further_10pct_drawdown_stops_again() -> None:
     rig = Rig()
     _drawdown_stop(rig)
     rig.engine.resume()
-    rig.at(2024, 2, 12, 15, pct=-0.21)               # 11.2% below the equity at Resume
+    rig.at(2024, 2, 12, 15, pct=-0.1995)             # 10% below Resume, just above the floor
     rig.at(2024, 2, 19, 15)                          # past the daily and weekly limits
     assert "Drawdown limit" in (rig.skipped() or "") and rig.engine.risk_halted
 
@@ -286,3 +286,60 @@ def test_resume_below_the_drawdown_limit_keeps_the_peak() -> None:
     assert rig.engine.resume() is None
     assert rig.engine.activity.recent(1)[0].message == "Trading resumed"
     assert rig.engine.portfolio_snapshot().current_drawdown == pytest.approx(0.06, abs=1e-3)
+
+
+# ── the 20% floor under Resume ──────────────────────────────
+
+def _past_floor(rig: Rig) -> None:
+    """Stop at 10%, Resume, then keep losing to 21% below the high."""
+    _drawdown_stop(rig)
+    rig.engine.resume()
+    rig.at(2024, 2, 12, 20, pct=-0.155)
+    rig.at(2024, 2, 19, 20, pct=-0.21)
+    rig.at(2024, 2, 26, 15)
+
+
+def test_resume_never_restarts_trading_past_20pct_below_the_high() -> None:
+    rig = Rig()
+    _past_floor(rig)
+    for _ in range(3):
+        note = rig.engine.resume()
+        assert note and "floor" in note
+        assert rig.engine.risk_halted
+        assert rig.engine.activity.recent(1)[0].level == "critical"
+        assert "Emergency stop" in (rig.skipped() or "")
+
+
+def test_the_floor_blocks_entries_without_a_resume() -> None:
+    rig = Rig()
+    rig.at(2024, 1, 9, 20, pct=-0.09)
+    rig.at(2024, 1, 16, 20, pct=-0.21)
+    rig.at(2024, 1, 23, 15)
+    assert "floor" in (rig.skipped() or "")
+
+
+def test_a_restart_resets_neither_the_high_nor_the_resume() -> None:
+    rig = Rig()
+    _drawdown_stop(rig)
+    rig.engine.resume()
+    rig.start_engine()
+    assert rig.skipped() is None                     # the re-based peak survived
+    rig.at(2024, 2, 12, 20, pct=-0.21)
+    rig.at(2024, 2, 19, 15)
+    rig.start_engine()
+    rig.engine.resume()
+    assert "Emergency stop" in (rig.skipped() or "")   # and so did the high
+
+
+def test_withdrawals_do_not_count_towards_the_floor() -> None:
+    rig = Rig()
+    rig.broker.adjust_cash(-40_000)
+    rig.engine.record_cash_flow(-40_000)
+    assert rig.engine.portfolio_snapshot().drawdown_from_high == pytest.approx(0.0, abs=0.01)
+
+
+def test_the_high_comes_from_the_account_not_the_configured_capital() -> None:
+    broker = SimBroker(10_000)                       # engine still assumes $100,000
+    broker.connect()
+    eng = DecisionEngine(broker, {}, initial_capital=100_000)
+    assert eng.portfolio_snapshot().drawdown_from_high == 0.0

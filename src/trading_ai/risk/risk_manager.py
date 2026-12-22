@@ -230,6 +230,15 @@ class RiskManager:
             )
 
         # ── 5. Drawdown limit ────────────────────────────────
+        checks_run.append("drawdown_floor")
+        if portfolio.drawdown_from_high >= policy.MAX_DRAWDOWN_FROM_HIGH:
+            reason = (f"Account is {portfolio.drawdown_from_high:.2%} below its high; "
+                      f"the {policy.MAX_DRAWDOWN_FROM_HIGH:.0%} floor blocks new trades")
+            self._fire_breach("drawdown_floor", portfolio.drawdown_from_high,
+                              policy.MAX_DRAWDOWN_FROM_HIGH)
+            self.emergency_stop(reason)
+            return self._reject(reason, checks_run)
+
         checks_run.append("drawdown_limit")
         max_dd_limit = self.max_drawdown_pct
         if portfolio.current_drawdown >= max_dd_limit:

@@ -56,6 +56,9 @@ MAX_DAILY_LOSS: Final = 0.02         # RiskManager: no new entries
 MAX_WEEKLY_LOSS: Final = 0.05
 MAX_BREAKER_DAILY_LOSS: Final = 0.03  # CircuitBreaker: pause
 MAX_DRAWDOWN: Final = 0.10
+# Resume re-bases the drawdown stop above, but never past this far below the
+# account's highest equity: there, new entries stay blocked.
+MAX_DRAWDOWN_FROM_HIGH: Final = 0.20
 
 # Symbols are listed here, not in config, because membership raises a ceiling.
 BROAD_ETFS: Final = frozenset({

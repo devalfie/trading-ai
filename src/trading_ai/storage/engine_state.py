@@ -47,6 +47,14 @@ loss_baselines = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
+drawdown_marks = Table(
+    "drawdown_marks", metadata,
+    Column("book", String(128), primary_key=True),
+    Column("peak", Money, nullable=False),     # the 10% stop's peak (Resume may re-base it)
+    Column("high", Money, nullable=False),     # highest equity ever: the 20% floor
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
 
 class EngineStateStore:
     def __init__(self, engine: Engine, book: str) -> None:
@@ -77,4 +85,16 @@ class EngineStateStore:
         with self.engine.begin() as conn:
             conn.execute(delete(loss_baselines).where(loss_baselines.c.book == self.book))
             conn.execute(insert(loss_baselines).values(
+                book=self.book, updated_at=datetime.now(UTC), **values))
+
+    def load_marks(self) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(select(drawdown_marks).where(
+                drawdown_marks.c.book == self.book)).mappings().first()
+        return dict(row) if row else None
+
+    def save_marks(self, values: dict[str, Any]) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(delete(drawdown_marks).where(drawdown_marks.c.book == self.book))
+            conn.execute(insert(drawdown_marks).values(
                 book=self.book, updated_at=datetime.now(UTC), **values))
