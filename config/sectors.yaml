@@ -1,9 +1,11 @@
 # Static sector map for portfolio-level risk (src/trading_ai/portfolio).
 # sector: [symbols]. A symbol may appear in one sector only. Symbols not
 # listed have no sector cap; the correlation-cluster cap still applies.
+# The hard 30% sector ceiling also reads sectors_sp500.yaml; this file wins where both
+# list a symbol.
 # Broad-market ETFs are grouped so SPY + QQQ + IWM can't stack up.
 broad_market_etf: [SPY, VOO, IVV, VTI, QQQ, IWM, DIA]
-technology: [AAPL, MSFT, NVDA, AMD, INTC, AVGO, ORCL, CRM, ADBE, CSCO, QCOM, TXN, XLK]
+technology: [AAPL, MSFT, NVDA, AMD, INTC, AVGO, ORCL, CRM, ADBE, CSCO, QCOM, TXN, XLK, TSM, ASML, SHOP, MSTR, SOXX, SMH]
 communication: [GOOGL, GOOG, META, NFLX, DIS, T, VZ, XLC]
 consumer_discretionary: [AMZN, TSLA, HD, NKE, MCD, SBUX, XLY]
 consumer_staples: [PG, KO, PEP, WMT, COST, XLP]
@@ -11,6 +13,6 @@ financials: [JPM, BAC, WFC, GS, MS, V, MA, BRK.B, XLF]
 health_care: [JNJ, UNH, PFE, MRK, ABBV, LLY, XLV]
 energy: [XOM, CVX, COP, XLE]
 industrials: [BA, CAT, GE, HON, UPS, XLI]
-bonds: [TLT, IEF, SHY, AGG, BND]
+bonds: [TLT, IEF, SHY, AGG, BND, LQD, HYG]
 commodities: [GLD, SLV, USO]
-crypto: [BTC/USD, ETH/USD, BTCUSD, ETHUSD]
+crypto: [BTC/USD, ETH/USD, BTCUSD, ETHUSD, IBIT]
