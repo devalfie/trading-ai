@@ -191,3 +191,4 @@ def test_challengers_include_shadow_strategies():
     names = [c.name for c in arms.engine_candidates()]
     assert names[:2] == ["champion", "tsmom_12_1"]
     assert "ma_cross_20_50" in names and "composite" not in names
+    assert len(names) == len(set(names))

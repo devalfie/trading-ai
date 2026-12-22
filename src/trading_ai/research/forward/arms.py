@@ -36,6 +36,8 @@ def engine_candidates() -> list[Candidate]:
     champion = BUILTINS["champion"]
     out = [champion, BUILTINS["tsmom_12_1"]]
     for spec in champion.resolved_strategies():
+        if str(spec["id"]) in {c.name for c in out}:
+            continue                     # tsmom_12_1 is also listed in the yaml
         if spec.get("enabled", True) and spec.get("mode", "shadow") == "shadow":
             solo = {**spec, "mode": "live", "capital_budget": 1.0}
             out.append(Candidate(str(spec["id"]), strategies=(solo,),
