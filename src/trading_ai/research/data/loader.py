@@ -63,7 +63,7 @@ def corpus_dir() -> Path:
 
 @lru_cache(maxsize=4)
 def _manifest(path: Path) -> dict[str, Any]:
-    doc: dict[str, Any] = json.loads(path.read_text())
+    doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return doc
 
 

@@ -938,6 +938,12 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                                 or (_lease is not None and not _lease.held))
         smart.start()
 
+    accruals: list = []
+    if isinstance(broker_instance, PaperBroker) and provider.name != "synthetic":
+        from trading_ai.portfolio.accruals import paper_accruals
+        accruals = paper_accruals(broker_instance, provider,
+                                  book=paper_book, persist=recorder is not None and bool(paper_book))
+
     def _on_cycle(report: CycleReport) -> None:
         if governance is not None:
             _apply_governance(governance, generators)
@@ -946,7 +952,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     service = TradingService(
         engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
         recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
-        on_cycle=_on_cycle, shadow=shadow,
+        on_cycle=_on_cycle, shadow=shadow, accruals=accruals,
     )
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")
