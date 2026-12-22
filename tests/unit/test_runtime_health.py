@@ -37,6 +37,18 @@ def test_disk(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, free: float, stat
     assert health.check_disk(tmp_path / "not" / "there.db", T).status == status
 
 
+def test_disk_asks_about_a_directory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class DirectoriesOnly(FakePsutil):
+        def disk_usage(self, path: str) -> SimpleNamespace:
+            assert Path(path).is_dir()
+            return super().disk_usage(path)
+
+    db = tmp_path / "trading.db"
+    db.write_bytes(b"x")
+    monkeypatch.setattr(health, "psutil", DirectoriesOnly())
+    assert health.check_disk(db, T).status == "ok"
+
+
 @pytest.mark.parametrize("available,status", [(40, "ok"), (8, "warn"), (2, "critical")])
 def test_memory(monkeypatch: pytest.MonkeyPatch, available: int, status: str) -> None:
     monkeypatch.setattr(health, "psutil", FakePsutil(available=available))

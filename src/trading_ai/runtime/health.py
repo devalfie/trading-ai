@@ -80,7 +80,7 @@ def check_disk(path: Path, t: Thresholds) -> Check:
     if psutil is None:
         return Check("disk", UNKNOWN, "psutil is not installed")
     probe = path.resolve()
-    while not probe.exists():
+    while not probe.is_dir():       # Windows refuses a file here
         probe = probe.parent
     free = psutil.disk_usage(str(probe)).free / GIB
     status = CRITICAL if free < t.disk_critical_gib else WARN if free < t.disk_warn_gib else OK

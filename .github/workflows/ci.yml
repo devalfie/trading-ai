@@ -77,6 +77,9 @@ jobs:
           $listen | Format-Table LocalAddress, LocalPort
           if ($listen | Where-Object { $_.LocalAddress -ne "127.0.0.1" }) { throw "Not loopback only" }
           .\deploy\windows\status.ps1 -Python $python
+          $disk = (& $python -m trading_ai.runtime.health --json | ConvertFrom-Json).checks |
+            Where-Object name -eq "disk"
+          if ($disk.status -eq "unknown") { throw "Disk check failed: $($disk.detail)" }
           foreach ($path in "data", "logs", ".env", "data\trading.db") {
             $who = (Get-Acl $path).Access.IdentityReference.Value
             if ($who -match "BUILTIN\\Users|Authenticated Users|Everyone") { throw "$path is open: $who" }
@@ -86,6 +89,8 @@ jobs:
             throw "The engine did not shut down cleanly"
           }
           .\deploy\windows\uninstall.ps1
+          # status.ps1 leaves the health exit code (1 = warning) behind; failures above throw.
+          exit 0
       - name: Show appliance logs
         if: failure()
         shell: powershell
