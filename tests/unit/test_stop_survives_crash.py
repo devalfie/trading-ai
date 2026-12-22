@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 
 from tests.unit.test_decide import BAR
 from tests.unit.test_limits import _engine
+from tests.unit.test_live_data_guards import Provider, service
 from trading_ai.core.models import OrderSide
 from trading_ai.engine.exits import ExitManager
 from trading_ai.storage.exits import ExitStore
@@ -61,4 +62,31 @@ def test_held_position_without_a_stop_is_reported_once_and_never_sold() -> None:
     eng.check_exits()
     alerts = [a for a in eng.activity.recent() if a.level == "critical"]
     assert [a.symbol for a in alerts] == ["MSFT"]
+    from trading_ai.notify.subscriber import NotifyingSubscriber
+    sent: list[Any] = []
+
+    class Catch:
+        def send(self, alert: Any) -> bool:
+            sent.append(alert)
+            return True
+
+    NotifyingSubscriber(Catch()).on_activity(alerts[0])
+    assert [a.priority for a in sent] == ["urgent"]
     assert broker.get_position("MSFT") is not None
+
+
+def test_stop_is_watched_before_the_first_bar_after_a_restart(tmp_path: Any) -> None:
+    first, broker = _engine()
+    broker.set_price("AAPL", 100.0)
+    from trading_ai.core.models import Order
+    broker.submit_order(Order(symbol="AAPL", side=OrderSide.BUY, quantity=1))
+    first.exits.attach_store(store(tmp_path))
+    first.exits.intend("AAPL", OrderSide.BUY, 100.0, 95.0, None)
+
+    svc = service(Provider(), fetch_deadline=None)
+    svc.engine._broker = broker                       # the restarted engine, same account
+    svc.engine.exits.attach_store(store(tmp_path))
+    svc.check_exits_between_bars()
+
+    levels = svc.engine.exits.levels("AAPL")
+    assert levels is not None and levels.stop_loss == 95.0

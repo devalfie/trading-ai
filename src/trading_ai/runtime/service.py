@@ -185,6 +185,7 @@ class TradingService:
         self._data_alerted = False
         self._quote_seen: dict[str, datetime] = {}     # last fresh price per held symbol
         self._quote_alerted: set[str] = set()
+        self._stops_restored = False
 
     # ── lifecycle ────────────────────────────────────────────
 
@@ -195,6 +196,17 @@ class TradingService:
         self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
         for sym, at in sorted(self.scheduler.plan().items()):
             logger.info(f"Schedule: {sym} next at {at:%a %Y-%m-%d %H:%M:%S} UTC")
+        self._restore_stops()
+
+    def _restore_stops(self) -> None:
+        """
+        At start-up, and while a saved stop still waits for its position (an
+        order that fills later), so it is watched before the next bar.
+        """
+        if self._stops_restored and not self.engine.exits.has_intents():
+            return
+        if self.lease is None or self.lease.held:
+            self._stops_restored = self.engine.restore_stops()
 
     def stop(self) -> None:
         """Ask ``run_forever`` to return after the current step (thread-safe)."""
@@ -311,6 +323,7 @@ class TradingService:
             if self.lease is not None and not self.lease.held:
                 return []
             self.engine.settle_unknown()   # a late-found fill needs its stop now
+            self._restore_stops()
             now = self._now()
             symbols = sorted(s for s, lv in self.engine.exits.all_levels().items()
                              if not lv["broker_managed"] and self.calendar.is_open(s, now))

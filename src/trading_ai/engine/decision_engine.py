@@ -615,13 +615,26 @@ class DecisionEngine:
                                   symbol=symbol)
             self._close_position(symbol, reason=reason)
 
-        def unprotected(symbol: str) -> None:
-            if not policy.is_cash_sweep(symbol):
-                self._activity.record(
-                    "error", f"{symbol} is held with no stop-loss. The engine will not sell "
-                             "it on its own: check it", level="critical", symbol=symbol)
+        return self._exits.check(positions, self._safe_price, close, self._report_unprotected)
 
-        return self._exits.check(positions, self._safe_price, close, unprotected)
+    def _report_unprotected(self, symbol: str) -> None:
+        if not policy.is_cash_sweep(symbol):
+            # "data_outage" with a symbol is the urgent "stop-loss not being
+            # checked" alert; a plain error would not be sent as urgent.
+            self._activity.record(
+                "data_outage", f"{symbol} is held with no stop-loss. The engine will not sell "
+                         "it on its own: check it", level="critical", symbol=symbol)
+
+    def restore_stops(self) -> bool:
+        """Attach stops to held positions now. False if the broker can't be read."""
+        with self._close_lock:
+            try:
+                positions = self._broker.get_positions()
+            except Exception as exc:
+                logger.warning(f"Could not restore stops yet, broker unavailable: {exc}")
+                return False
+            self._exits.restore(positions, self._report_unprotected)
+            return True
 
     def check_exits_between_bars(self, quotes: Mapping[str, Quote],
                                  now: datetime) -> list[str]:

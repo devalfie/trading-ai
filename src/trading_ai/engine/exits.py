@@ -192,15 +192,30 @@ class ExitManager:
             logger.error(f"Could not read intended stops: {exc}")
             return None
         for row in rows:
-            at = row["created_at"]
-            at = at if at.tzinfo else at.replace(tzinfo=UTC)      # SQLite drops the zone
             if (row["symbol"] == symbol and row["side"] == pos.side.value
-                    and datetime.now(UTC) - at <= INTENT_TTL):
+                    and self._fresh(row)):
                 logger.warning(f"Restoring the stop for {symbol}, saved before its order")
                 self.set_levels(symbol, pos.side, row["entry_price"], row["stop_loss"],
                                 row["take_profit"])
                 return self.levels(symbol)
         return None
+
+    def has_intents(self) -> bool:
+        """Whether a saved stop is still waiting for its position (database only)."""
+        if self._store is None:
+            return False
+        try:
+            rows = self._store.load_intents()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Could not read intended stops: {exc}")
+            return True
+        return any(self._fresh(row) for row in rows)
+
+    @staticmethod
+    def _fresh(row: dict[str, Any]) -> bool:
+        at = row["created_at"]
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)      # SQLite drops the zone
+        return bool(datetime.now(UTC) - at <= INTENT_TTL)
 
     def levels(self, symbol: str) -> ExitLevels | None:
         with self._lock:
@@ -210,6 +225,23 @@ class ExitManager:
         with self._lock:
             return {s: {**asdict(lv), "effective_stop": lv.effective_stop()}
                     for s, lv in self._levels.items()}
+
+    def restore(self, positions: list[Position],
+                unprotected: Callable[[str], None] | None = None) -> None:
+        """
+        Give each held position its stop without waiting for a bar, so the
+        between-bar check can watch it after a restart. Sells nothing.
+        """
+        held = {p.symbol: p for p in positions if p.quantity > 0}
+        self._bare_alerted &= held.keys()      # bought again later: report again
+        for sym, pos in held.items():
+            if self._levels_for(sym, pos) is None:
+                self._report_bare(sym, unprotected)
+
+    def _report_bare(self, sym: str, unprotected: Callable[[str], None] | None) -> None:
+        if unprotected is not None and sym not in self._bare_alerted:
+            self._bare_alerted.add(sym)
+            unprotected(sym)                   # reported, never sold on its own
 
     # ── per-cycle check ─────────────────────────────────────
 
@@ -224,12 +256,11 @@ class ExitManager:
                 del self._levels[sym]
                 self._unpersist(sym)
 
+        self._bare_alerted &= held.keys()
         for sym, pos in held.items():
             lv = self._levels_for(sym, pos)
             if lv is None:
-                if unprotected is not None and sym not in self._bare_alerted:
-                    self._bare_alerted.add(sym)
-                    unprotected(sym)             # reported, never sold on its own
+                self._report_bare(sym, unprotected)
                 continue
             price = price_of(sym) or pos.last_price
             if not price:
