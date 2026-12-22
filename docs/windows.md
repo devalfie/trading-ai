@@ -49,11 +49,20 @@ Optional, in `.env` in the repository folder. Restart with `stop.ps1` then
 | Variable | Default |
 |---|---|
 | `TRADING_AI_SYMBOLS` | `AAPL,MSFT` |
-| `TRADING_AI_TIMEFRAME` | `1h` |
+| `TRADING_AI_TIMEFRAME` | `1d` |
 | `TRADING_AI_BROKER` | `paper` (`alpaca` means an Alpaca **paper** account) |
 | `TRADING_AI_PAPER_BOOK` | `main` |
 | `TRADING_AI_TRADE` | `true` (`false` records signals only) |
 | `TRADING_NOTIFY_NTFY_TOPIC` | unset (set it to get phone alerts) |
+
+The default is daily bars because every backtest and the forward record use
+daily bars: the engine buys and sells on new signals once a day, shortly before
+the New York close, and still checks stop-losses about every minute. Shorter
+timeframes run, but nothing has tested how they perform.
+
+With `TRADING_NOTIFY_NTFY_TOPIC` set, the phone is alerted when no price data
+arrives at all, and when a held position has had no fresh price for 15 minutes
+in market hours (its stop-loss cannot be checked then).
 
 ## Phone and dashboard
 
