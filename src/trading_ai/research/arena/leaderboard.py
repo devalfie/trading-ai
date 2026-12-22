@@ -1,78 +1,117 @@
-"""The generated leaderboard (never hand-edit the output)."""
+"""The generated leaderboard (never hand-edit the output).
+
+A suite with several windows is summarised per candidate: mean Sharpe, mean
+DSR, mean CAGR, worst max drawdown, mean exposure, total trades, using each
+window's newest run.
+"""
 
 from __future__ import annotations
 
+from statistics import mean
 from typing import Any
 
 from trading_ai.research.arena.suites import ARENA_SUITES, SUITES
 
 REFERENCES = ("champion", "tsmom_12_1")
+Board = dict[str, dict[str, dict[str, dict[str, Any]]]]   # suite -> candidate -> window -> rec
 
 
-def latest(records: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
-    """{suite: {candidate: newest record}} (bench windows keyed 'bench/<window>')."""
-    out: dict[str, dict[str, dict[str, Any]]] = {}
+def latest(records: list[dict[str, Any]]) -> Board:
+    """{suite: {candidate: {window: newest record}}} (bench windows as suite 'bench/<w>')."""
+    out: Board = {}
     for r in sorted(records, key=lambda r: r.get("time", "")):
         key = r["suite"] if r["suite"] != "bench" else f"bench/{r.get('window')}"
-        out.setdefault(key, {})[r["candidate"]] = r
+        out.setdefault(key, {}).setdefault(r["candidate"], {})[r.get("window") or key] = r
     return out
 
 
-def pass_bar(name: str, board: dict[str, dict[str, dict[str, Any]]]) -> tuple[bool, list[str]]:
-    """Phase 4 bar: beat champion and tsmom_12_1 on Sharpe in every ready arena suite,
+def summary(windows: dict[str, dict[str, Any]], suite: str) -> dict[str, Any] | None:
+    """Aggregate a candidate's newest run per window; None until every window has run."""
+    expected = [w.name for w in SUITES[suite].windows] if suite in SUITES else list(windows)
+    if any(w not in windows for w in expected):
+        return None
+    sc = [windows[w]["score"] for w in expected]
+    dsr = [s["dsr"] for s in sc if s.get("dsr") is not None]
+    pfs = [s["profit_factor"] for s in sc if s.get("profit_factor") is not None]
+    newest = max((windows[w] for w in expected), key=lambda r: r.get("time", ""))
+    return {
+        "sharpe": mean(s["sharpe"] for s in sc),
+        "dsr": mean(dsr) if dsr else None,
+        "cagr": mean(s["cagr"] for s in sc),
+        "max_drawdown": min(s["max_drawdown"] for s in sc),
+        "exposure": mean(s.get("exposure", 0.0) for s in sc),
+        "turnover": mean(s.get("turnover", 0.0) for s in sc),
+        "profit_factor": mean(pfs) if pfs else None,
+        "trades": sum(s["trades"] for s in sc),
+        "vs_buy_hold_cagr": mean(s.get("vs_buy_hold_cagr", 0.0) for s in sc),
+        "per_window": {w: windows[w]["score"]["sharpe"] for w in expected},
+        "git_sha": newest.get("git_sha", ""), "dirty": newest.get("dirty", False),
+        "config_hash": newest.get("config_hash", ""), "env": newest.get("env", {}),
+        "n_trials": newest["score"].get("n_trials"),
+    }
+
+
+def pass_bar(name: str, board: Board) -> tuple[bool, list[str]]:
+    """Phase 4 bar: beat champion and tsmom_12_1 on Sharpe in every arena suite,
     DSR >= 0.95, max DD no worse than 1.5x the champion's, no limit loosened."""
     why: list[str] = []
-    ready = [s for s in ARENA_SUITES if SUITES[s].ready]
-    for s in ready:
+    for s in ARENA_SUITES:
         rows = board.get(s, {})
-        me = rows.get(name)
-        if not me:
-            why.append(f"{s}: not run")
+        me = summary(rows[name], s) if name in rows else None
+        if me is None:
+            why.append(f"{s}: not run on every window")
             continue
-        sc = me["score"]
         for ref in REFERENCES:
-            r = rows.get(ref)
-            if ref != name and r and sc["sharpe"] <= r["score"]["sharpe"]:
-                why.append(f"{s}: Sharpe {sc['sharpe']:.2f} ≤ {ref} {r['score']['sharpe']:.2f}")
-        if sc["dsr"] < 0.95:
-            why.append(f"{s}: DSR {sc['dsr']:.2f} < 0.95")
-        champ = rows.get("champion")
-        if champ and sc["max_drawdown"] < 1.5 * champ["score"]["max_drawdown"]:
-            why.append(f"{s}: max DD {sc['max_drawdown']:.1%} worse than 1.5× champion")
-        if any(k.startswith("TRADING_LIMIT_") for k in me.get("env", {})):
+            r = summary(rows[ref], s) if ref in rows and ref != name else None
+            if r and me["sharpe"] <= r["sharpe"]:
+                why.append(f"{s}: Sharpe {me['sharpe']:.2f} ≤ {ref} {r['sharpe']:.2f}")
+        if (me["dsr"] or 0.0) < 0.95:
+            why.append(f"{s}: DSR {me['dsr'] or 0.0:.2f} < 0.95")
+        champ = summary(rows["champion"], s) if "champion" in rows else None
+        if champ and me["max_drawdown"] < 1.5 * champ["max_drawdown"]:
+            why.append(f"{s}: max DD {me['max_drawdown']:.1%} worse than 1.5× champion")
+        if any(k.startswith("TRADING_LIMIT_") for k in me["env"]):
             why.append(f"{s}: changes TRADING_LIMIT_* (check no limit is loosened)")
-    missing = [s for s in ARENA_SUITES if not SUITES[s].ready]
-    if missing:
-        why.append(f"suites not available yet: {', '.join(missing)}")
     return (not why, why)
+
+
+def _f(x: float | None, fmt: str = ".2f") -> str:
+    return "n/a" if x is None else format(x, fmt)
 
 
 def render(records: list[dict[str, Any]]) -> str:
     board = latest(records)
     lines = ["# Arena leaderboard", "",
              "Generated by `scripts/arena.py leaderboard` from the trial ledger. Do not edit.",
-             f"Trials so far: {len(records)}.", ""]
+             f"Trials so far: {len(records)}. Multi-window suites show the mean Sharpe, mean "
+             "CAGR and worst drawdown over their windows.", ""]
     for key in sorted(board, key=lambda k: (k.startswith("bench"), k)):
         suite = SUITES.get(key.split("/")[0])
         lines += [f"## {key}" + (f": {suite.description}" if suite else ""), "",
-                  "| candidate | Sharpe [95% CI] | DSR | CAGR | max DD | exposure | turnover/yr "
-                  "| PF | trades | vs B&H CAGR | code | config | trials |",
-                  "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---:|"]
-        rows = sorted(board[key].values(), key=lambda r: -r["score"]["sharpe"])
-        for r in rows:
-            s = r["score"]
-            lo, hi = s.get("sharpe_ci") or [None, None]
-            ci = f" [{lo:.2f}, {hi:.2f}]" if lo is not None and hi is not None else ""
-            pf = s.get("profit_factor")
+                  "| candidate | Sharpe | DSR | CAGR | max DD | exposure | turnover/yr | PF "
+                  "| trades | vs B&H CAGR | per window | code | config |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|"]
+        rows = []
+        for cand, wins in board[key].items():
+            sm = summary(wins, key if key in SUITES else "")
+            if sm is not None:
+                rows.append((cand, sm))
+        for cand, sm in sorted(rows, key=lambda x: -x[1]["sharpe"]):
+            per = ", ".join(f"{w} {v:.2f}" for w, v in sm["per_window"].items()) \
+                if len(sm["per_window"]) > 1 else ""
             lines.append(
-                f"| {r['candidate']} | {s['sharpe']:.2f}{ci} | {s['dsr']:.2f} | {s['cagr']:+.2%} "
-                f"| {s['max_drawdown']:.1%} | {s['exposure']:.1%} | {s['turnover']:.1f}× "
-                f"| {'n/a' if pf is None else f'{pf:.2f}'} | {s['trades']} "
-                f"| {s['vs_buy_hold_cagr']:+.2%} | {r.get('git_sha', '')[:7]}"
-                f"{'*' if r.get('dirty') else ''} | {r.get('config_hash', '')} "
-                f"| {s.get('n_trials', '')} |")
+                f"| {cand} | {sm['sharpe']:.2f} | {_f(sm['dsr'])} | {sm['cagr']:+.2%} "
+                f"| {sm['max_drawdown']:.1%} | {sm['exposure']:.1%} | {sm['turnover']:.1f}× "
+                f"| {_f(sm['profit_factor'])} | {sm['trades']} | {sm['vs_buy_hold_cagr']:+.2%} "
+                f"| {per} | {sm['git_sha'][:7]}{'*' if sm['dirty'] else ''} "
+                f"| {sm['config_hash']} |")
+        incomplete = [c for c, w in board[key].items()
+                      if summary(w, key if key in SUITES else "") is None]
+        if incomplete:
+            lines.append(f"\nNot every window run yet: {', '.join(sorted(incomplete))}.")
         lines.append("")
-    names = sorted({c for rows in board.values() for c in rows} - set(REFERENCES))
+    names = sorted({c for k, rows in board.items() if k in ARENA_SUITES for c in rows}
+                   - set(REFERENCES))
     if names:
         lines += ["## Pass bar (candidates)", ""]
         for n in names:

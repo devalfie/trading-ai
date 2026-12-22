@@ -119,6 +119,28 @@ def run(args: argparse.Namespace) -> Report:
                       # stops trading after 200 orders and tests nothing after.
                       limits=TradingLimits(max_orders_per_minute=1_000_000,
                                            max_orders_per_day=1_000_000))
+    if args.smart_exec:
+        # TRADING_EXEC_MODE=smart: every order a 5-slice TWAP of marketable
+        # limits, a slice a minute; 3 worker ticks 30 s apart per cycle, so
+        # orders stay half filled across cycles, kills, pauses and restarts.
+        from datetime import UTC, datetime, timedelta
+
+        from trading_ai.execution import ExecutionConfig
+
+        class _ExecClock:
+            def __init__(self) -> None:
+                self.now = datetime(2026, 1, 5, 15, 0, tzinfo=UTC)
+
+            def __call__(self) -> datetime:
+                return self.now
+
+            def advance(self, **kw: float) -> None:
+                self.now += timedelta(**kw)
+
+        cfg.smart_exec = ExecutionConfig(mode="smart", twap_min_notional=1_000.0,
+                                         twap_slices=5, twap_interval_s=60.0,
+                                         limit_timeout_s=20.0, tick_interval_s=30.0)
+        cfg.exec_clock = _ExecClock()
 
     def make_stack() -> Stack:
         return Stack(db_url, cfg, generator_factory=lambda sym: RandomGenerator(
@@ -292,6 +314,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="drive cycles through the old main.run loop body instead of "
                         "runtime.TradingService.run_cycle (what main.run uses)")
     p.add_argument("--service", action="store_true", help=argparse.SUPPRESS)  # now the default
+    p.add_argument("--smart-exec", action="store_true",
+                   help="wrap the broker in smart execution (TWAP slices across cycles)")
     p.add_argument("--allow-short", action="store_true",
                    help="also emit short signals (paper shorts)")
     p.add_argument("--p-signal", type=float, default=0.15, help="signal chance per symbol/cycle")

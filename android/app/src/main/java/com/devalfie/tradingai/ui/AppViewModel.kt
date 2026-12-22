@@ -105,6 +105,8 @@ data class UiState(
     val autoUpdateCheck: Boolean = true,
     /** The trading-limits screen, when open. */
     val limits: com.devalfie.tradingai.controls.LimitsUi? = null,
+    /** The strategy promotion screen, when open. */
+    val promotion: com.devalfie.tradingai.promotion.PromotionUi? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -188,7 +190,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> Unit
         }
         _state.update {
-            it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null, why = null, limits = null)
+            it.copy(locked = true, snapshot = null, activity = emptyList(), transfer = null, notice = null, why = null, limits = null, promotion = null)
         }
     }
 
@@ -360,6 +362,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             refreshLimits()
         }
     }
+
+    // ── strategy promotion (stream G) ───────────────────────
+
+    private fun updatePromotion(f: (com.devalfie.tradingai.promotion.PromotionUi) -> com.devalfie.tradingai.promotion.PromotionUi) =
+        _state.update { s -> s.promotion?.let { s.copy(promotion = f(it)) } ?: s }
+
+    fun openPromotion() {
+        _state.update { it.copy(promotion = com.devalfie.tradingai.promotion.PromotionUi()) }
+        refreshPromotion()
+    }
+
+    fun closePromotion() = _state.update { it.copy(promotion = null) }
+
+    fun refreshPromotion() {
+        val api = repository()?.promotion ?: return updatePromotion { it.copy(loading = false, unavailable = true) }
+        updatePromotion { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            val result = runCatching { api.strategies() }
+            updatePromotion {
+                it.copy(
+                    loading = false,
+                    strategies = result.getOrNull() ?: it.strategies,
+                    unavailable = result.isSuccess && result.getOrNull() == null,
+                    error = result.exceptionOrNull()?.let { e -> e.message ?: "Couldn't load the strategies" },
+                )
+            }
+        }
+    }
+
+    fun openStrategy(id: String?) {
+        if (id == null) return updatePromotion { it.copy(detail = null) }
+        val api = repository()?.promotion ?: return
+        viewModelScope.launch {
+            val result = runCatching { api.gates(id) }
+            updatePromotion { it.copy(detail = result.getOrNull(), error = result.exceptionOrNull()?.message) }
+        }
+    }
+
+    private fun promotionAction(strategyId: String, done: String, action: suspend (com.devalfie.tradingai.promotion.PromotionApi) -> Unit) {
+        val api = repository()?.promotion ?: return
+        if (_state.value.promotion?.busy == true) return
+        updatePromotion { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            val result = runCatching { action(api) }
+            val list = runCatching { api.strategies() }.getOrNull()
+            val gates = runCatching { api.gates(strategyId) }.getOrNull()
+            updatePromotion {
+                it.copy(
+                    busy = false, strategies = list ?: it.strategies, detail = gates ?: it.detail,
+                    error = result.exceptionOrNull()?.let { e -> e.message ?: "The server didn't accept that" },
+                )
+            }
+            if (result.isSuccess) _state.update { it.copy(notice = done) }
+        }
+    }
+
+    fun requestPromotion(strategyId: String) =
+        promotionAction(strategyId, "Step-up requested. Approve it to take effect.") { it.requestPromotion(strategyId) }
+
+    /** Call only after biometrics (and, for live stages, the typed LIVE confirmation). */
+    fun approvePromotion(strategyId: String, request: com.devalfie.tradingai.promotion.PromotionRequestDto) =
+        promotionAction(strategyId, "Approved: now at ${com.devalfie.tradingai.promotion.stageLabel(request.toStage)}") {
+            it.approve(strategyId, request)
+        }
+
+    fun rejectPromotion(strategyId: String, request: com.devalfie.tradingai.promotion.PromotionRequestDto) =
+        promotionAction(strategyId, "Step-up rejected") { it.reject(strategyId, request, "rejected from phone") }
 
     // ── app updates ─────────────────────────────────────────
 

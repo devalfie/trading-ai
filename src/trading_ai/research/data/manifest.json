@@ -1,0 +1,129 @@
+{
+  "files": {
+    "etf_2005.csv.gz": {
+      "bytes": 1465436,
+      "sha256": "85c3df57590e79b691ab6b8a66bf1a50fe1fde509fa1638a75227defc304600a"
+    },
+    "etf_2019.csv.gz": {
+      "bytes": 507993,
+      "sha256": "406b14b551143e69b63902f8adac7a3ea6dc740cab675da62467c502e65bf54e"
+    },
+    "membership.csv": {
+      "bytes": 103346,
+      "sha256": "b70caf823c5f9cf532b58779b6f59bd98654b47ce07b06c76b71ca2650e13efb"
+    },
+    "stocks_2005.csv.gz": {
+      "bytes": 18534046,
+      "sha256": "9e8dc503381f1a9186d3e288eeecafc6b047e98a0d0b204b7395daebdd5e19ec"
+    },
+    "stocks_2012.csv.gz": {
+      "bytes": 13626605,
+      "sha256": "2ac2fca949339a956239af9af8dcc0d0d23b4bc71f8b0119b0e136b5e95f5bf0"
+    },
+    "stocks_2019.csv.gz": {
+      "bytes": 9695824,
+      "sha256": "920c26a8a607140c91cb11f2a4767eba33b1049f32937f33b701cc7fe143ab5d"
+    },
+    "vault_etf_2023.csv.gz": {
+      "bytes": 463229,
+      "sha256": "e22339428c8fb74edb75e94bf6e211d420ecf9d7049a0e91905cd04d81d5e066"
+    },
+    "vault_stocks_2023.csv.gz": {
+      "bytes": 9325906,
+      "sha256": "efc3953e9968ac63c7bde73fc9cc00e042c170588300d32f73c967244640b95b"
+    }
+  },
+  "groups": {
+    "etf_2005": {
+      "end": "2017-11-10",
+      "file": "etf_2005.csv.gz",
+      "source": "stooq2017",
+      "start": "2005-02-25",
+      "stocks": false,
+      "symbols": 28,
+      "vault": false
+    },
+    "etf_2019": {
+      "end": "2022-12-30",
+      "file": "etf_2019.csv.gz",
+      "source": "brownbear",
+      "start": "2019-01-02",
+      "stocks": false,
+      "symbols": 27,
+      "vault": false
+    },
+    "stocks_2005": {
+      "end": "2012-09-12",
+      "file": "stocks_2005.csv.gz",
+      "source": "qstk",
+      "start": "2005-01-03",
+      "stocks": true,
+      "symbols": 562,
+      "vault": false
+    },
+    "stocks_2012": {
+      "end": "2017-11-10",
+      "file": "stocks_2012.csv.gz",
+      "source": "stooq2017",
+      "start": "2012-01-03",
+      "stocks": true,
+      "symbols": 553,
+      "vault": false
+    },
+    "stocks_2019": {
+      "end": "2022-12-30",
+      "file": "stocks_2019.csv.gz",
+      "source": "brownbear",
+      "start": "2019-01-02",
+      "stocks": true,
+      "symbols": 506,
+      "vault": false
+    },
+    "vault_etf_2023": {
+      "end": "2026-08-28",
+      "file": "vault_etf_2023.csv.gz",
+      "source": "brownbear",
+      "start": "2023-01-03",
+      "stocks": false,
+      "symbols": 27,
+      "vault": true
+    },
+    "vault_stocks_2023": {
+      "end": "2026-08-28",
+      "file": "vault_stocks_2023.csv.gz",
+      "source": "brownbear",
+      "start": "2023-01-03",
+      "stocks": true,
+      "symbols": 539,
+      "vault": true
+    }
+  },
+  "sources": {
+    "brownbear": {
+      "commit": "4e9cde8102829208a00d576cbd50685083d4a590",
+      "licence": "MIT (code); prices originate from Yahoo Finance",
+      "repo": "fja05680/brownbear"
+    },
+    "herding": {
+      "commit": "e58de84b37a85d6c0fb95cad4f52146fc4f0cb97",
+      "licence": "MIT; prices originate from Yahoo Finance",
+      "repo": "HerdingAI/stock-price-returns"
+    },
+    "qstk": {
+      "commit": "0eb2c7a776c259a087fdcac1d3ff883eb0b5516c",
+      "licence": "New BSD (toolkit); prices originate from Yahoo Finance",
+      "repo": "QuantSoftware/QuantSoftwareToolkit"
+    },
+    "sp500": {
+      "commit": "5528e0de5a52944203e59afb639d1f52e846f94c",
+      "licence": "MIT",
+      "repo": "fja05680/sp500"
+    },
+    "stooq2017": {
+      "commit": "3397c3fddd868ddf3d6539c302771dba2ccc788d",
+      "licence": "None stated in this mirror of the Kaggle 'Huge Stock Market Dataset'",
+      "repo": "masaok/kaggle-boris-huge-stock-market-dataset"
+    }
+  },
+  "vault_start": "2023-01-01"
+}
