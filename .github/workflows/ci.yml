@@ -82,8 +82,13 @@ jobs:
           $listen | Format-Table LocalAddress, LocalPort
           if ($listen | Where-Object { $_.LocalAddress -ne "127.0.0.1" }) { throw "Not loopback only" }
           .\deploy\windows\status.ps1 -Python $python
-          .\deploy\windows\check.ps1
-          if ($LASTEXITCODE -ne 0) { throw "check.ps1 reported a problem" }
+          # This run uses invented prices, so the check must report that and nothing else.
+          $problems = @(.\deploy\windows\check.ps1 | Tee-Object -Variable shown |
+            Where-Object { $_ -match "^\s*PROBLEM" })
+          $shown
+          if ($problems.Count -ne 1 -or $problems[0] -notmatch "Price data") {
+            throw "Unexpected check.ps1 result"
+          }
           $disk = (& $python -m trading_ai.runtime.health --json | ConvertFrom-Json).checks |
             Where-Object name -eq "disk"
           if ($disk.status -eq "unknown") { throw "Disk check failed: $($disk.detail)" }
