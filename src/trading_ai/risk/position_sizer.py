@@ -23,6 +23,10 @@ from loguru import logger
 
 from trading_ai.core.models import RiskParameters
 
+# The loss at the stop is sized from at most this, so raising the per-trade
+# cap buys bigger positions in calm names without raising the money at risk.
+MAX_RISK_BASE = 0.05
+
 # ══════════════════════════════════════════════════════════════
 #  Sizing algorithms
 # ══════════════════════════════════════════════════════════════
@@ -192,7 +196,7 @@ class PositionSizer:
                         equity         = equity,
                         price          = price,
                         atr_value      = atr_val,
-                        risk_pct       = max_position_pct * 0.5 * confidence,
+                        risk_pct       = min(max_position_pct, MAX_RISK_BASE) * 0.5 * confidence,
                         atr_multiplier = self.params.default_atr_multiplier,
                         max_pct        = max_position_pct,
                     )
