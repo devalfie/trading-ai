@@ -575,6 +575,13 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         return
 
     broker: AbstractBroker = broker_instance
+    if broker_name != "paper":
+        try:
+            capital = _account_capital(broker)
+        except Exception as exc:
+            error(f"Could not read the account's equity: {exc}")
+            return
+        info(f"Account  : ${capital:,.2f} equity (limits are measured from this)")
 
     recorder = None
     standby_lease = None
@@ -1080,6 +1087,17 @@ def _apply_governance(governance: Any, routers: dict[str, Any]) -> None:
                 set_mode(sid, governance.mode_for(sid) or StrategyMode.SHADOW)
     except Exception as exc:  # gates must never stop the trading loop
         warn(f"Promotion gates check failed: {exc}")
+
+
+def _account_capital(broker: Any) -> float:
+    """
+    A real broker's equity, not ``--capital``, is what drawdown is measured
+    from: a $1,000 account against the $100,000 default reads as down 99%.
+    """
+    equity = float(broker.get_account().equity)
+    if not equity > 0:
+        raise ValueError(f"account equity is {equity}")
+    return equity
 
 
 def _portfolio_overlay() -> Any:
