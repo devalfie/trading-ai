@@ -232,6 +232,66 @@ only 1 short, so it adds almost no evidence.
 - A 5-day time stop looks excellent in tuning (Sharpe 0.86) and is noise: 4 and 6 days give
   0.48 and 0.41.
 
+## H7-01 — Buying the strongest S&P 500 stocks (cross-sectional momentum), 2026-12-21
+
+**Setup.** `strategies/xsmom.py`: on the first trading day of each month, rank the index members of
+that day by past return, buy the top N, keep each until it falls out of the top 2N. Through the live
+engine (`SimRunner`), default risk limits, 5% per trade, long only, next-open fills, 5+2 bps, fresh
+$100k per window. Stocks come from the price corpus with point-in-time membership.
+Tuning windows only: 2006-02 → 2008-12 and 2020-02 → 2022-12. 18 variants tried.
+Reproduce: `python research/experiments/xsmom/study.py tune` (also `signal`, `control NAME`).
+
+| variant (15 stocks, 12-1 month return, 200-day market filter unless stated) | pooled Sharpe | 2006-08 return / max DD | 2020-22 return / max DD |
+|---|---:|---|---|
+| 100-day filter | -0.10 | -19.1% / -19.2%, stopped 2006-05 | +6.4% / -31.0%, stopped 2020-06 |
+| calm half, top 5 | -0.27 | -1.7% / -5.7% | -5.7% / -7.8% |
+| calm half, top 5, daily filter | -0.29 | -5.0% / -6.5% | -2.4% / -6.4% |
+| top 5 | -0.53 | -12.4% / -12.4%, stopped 2006-07 | -10.0% / -13.6%, stopped 2021-07 |
+| top 5, daily filter | -0.55 | -13.1% / -13.1%, stopped 2006-09 | -8.9% / -13.6%, stopped 2021-07 |
+| calm half | -0.56 | -13.2% / -19.6%, stopped 2006-07 | -14.9% / -17.2%, stopped 2020-03 |
+| wide buffer | -0.64 | -15.9% / -18.8%, stopped 2006-05 | -15.4% / -17.4%, stopped 2020-03 |
+| stop 8 ATR | -0.69 | -26.9% / -27.2%, stopped 2006-06 | -12.5% / -17.4%, stopped 2020-02 |
+| 9-1 | -0.69 | -16.4% / -21.4%, stopped 2006-05 | -14.8% / -17.7%, stopped 2020-03 |
+| 6-1 | -0.70 | -16.9% / -21.3%, stopped 2006-05 | -11.2% / -14.9%, stopped 2020-02 |
+| risk-adjusted | -0.82 | -16.7% / -16.7%, stopped 2006-05 | -9.2% / -11.8%, stopped 2020-02 |
+| 12-0 | -0.82 | -22.4% / -23.9%, stopped 2006-06 | -10.4% / -14.6%, stopped 2020-02 |
+| top 10 | -0.87 | -14.8% / -14.9%, stopped 2006-05 | -11.2% / -11.9%, stopped 2020-03 |
+| no market filter | -0.87 | -19.1% / -19.2%, stopped 2006-05 | -15.8% / -17.8%, stopped 2020-03 |
+| base 12-1, top 15, market filter | -0.87 | -19.1% / -19.2%, stopped 2006-05 | -15.8% / -17.8%, stopped 2020-03 |
+| daily filter | -0.89 | -14.8% / -14.8%, stopped 2006-06 | -8.8% / -10.9%, stopped 2020-02 |
+| no buffer | -0.94 | -17.2% / -17.2%, stopped 2006-05 | -16.2% / -18.1%, stopped 2020-03 |
+| stop 2 ATR | -1.00 | -18.4% / -18.6%, stopped 2006-06 | -13.4% / -15.3%, stopped 2020-03 |
+
+"Stopped" means the 10% drawdown breaker paused trading in that month; the engine then stays paused
+until someone resumes it, so later months say little about the strategy. The drawdown can pass 10%
+because the breaker leaves open positions to their stops.
+
+SPY over the same windows: −29.7% (max DD −51.8%) and +23.8% (max DD −33.7%).
+
+**Is it the ranking or the limits?** The ranking. Two checks that the breaker cannot distort:
+- *Picks against the average member, next month, no costs, stops or limits (70 months).* Top 10% by
+  12-1 return: −0.43% a month (t −1.0). 6-1: −0.17% (t −0.4). Risk-adjusted: −0.60% (t −1.5). Calm
+  half only: −0.07% (t −0.2). None is positive.
+- *Random picks in the least bad steady setup (calm half, top 5; never stopped).* Pooled Sharpe −0.27
+  against a median of +0.24 for 20 random draws from the same stocks. Momentum lost to all 20. It also
+  traded more (105 round trips against roughly 80), which explains only a small part at 7 bps a side.
+
+**Verdict: rejected on tuning data.** No variant made money over the two windows together, so there
+was no candidate and **HOLDOUT, HOLDOUT2 and the 2023-26 vault were not opened** for this idea.
+`xsmom` is not in the strategy registry, so no config can run it.
+
+**Caveats.**
+- Both windows contain a crash and a sharp rebound (2008, 2020), the known worst case for momentum,
+  and are only six years. This does not show momentum never works; it shows no case for it here.
+- Members with no prices (about 7-21%, mostly bought or failed companies) are left out. That normally
+  flatters a long-only result, and the result is still negative.
+- No tuning data for 2009-2019: 2009-2017 is held out and 2018 is missing.
+- A stock that stops trading is sold at its last price.
+
+**Also found.** A strategy that emits `SignalDirection.CLOSE` through `DecisionEngine` opens a new
+short when it holds nothing, even with shorts off: `RiskManager.evaluate` treats anything that is not
+LONG as a sell order. No strategy emits CLOSE today. `xsmom` exits with a very low conviction SHORT.
+
 ## R9-01 — Why most of the cash sits idle, and what investing more does (real prices), 2026-12-21
 
 Live engine through the sim core on main 7c95f22, just before new shorts were turned off by
