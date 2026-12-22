@@ -121,3 +121,16 @@ def test_engine_sets_the_stop_when_an_unknown_entry_turns_out_filled(
     paper.settle_unknown = lambda: [(sent[0], True)]
     engine.check_exits()
     assert engine.exits.levels("AAPL") is not None
+
+
+def test_a_fill_found_while_blocking_is_still_handed_to_the_engine() -> None:
+    api = Outage()
+    broker = _broker(api)
+    with pytest.raises(OrderOutcomeUnknownError):
+        broker.submit_order(Order("AAPL", OrderSide.BUY, 1, client_id="tai-1"))
+    api.down, api.fail = False, False
+    _fill(api, "tai-1")
+    broker.submit_order(Order("AAPL", OrderSide.BUY, 1, client_id="tai-2"))   # settles first
+    ((order, filled),) = broker.settle_unknown()
+    assert filled and order.client_id == "tai-1"
+    assert broker.settle_unknown() == []
