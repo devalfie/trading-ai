@@ -181,3 +181,14 @@ def test_close_keeps_positions_unless_flatten() -> None:
     assert len(svc.engine.broker.get_positions()) == 1
     svc.close(flatten=True)
     assert svc.engine.broker.get_positions() == []
+
+
+def test_daily_history_covers_a_twelve_month_lookback() -> None:
+    from trading_ai.core.models import TimeFrame
+    from trading_ai.runtime.service import ServiceConfig
+    from trading_ai.strategies.tsmom import TSMOMStrategy
+
+    days = ServiceConfig(timeframe=TimeFrame.D1).bar_history().days
+    trading_bars = days * 252 // 365
+    assert trading_bars >= TSMOMStrategy().warmup_bars >= 252
+    assert trading_bars >= 400   # the window backtest_report/arena hand the engine
