@@ -196,6 +196,10 @@ class SmartExecutionBroker(AbstractBroker):
 
     # ── Orders ───────────────────────────────────────────────
 
+    def settle_unknown(self) -> list[tuple[Order, bool]]:
+        settle = getattr(self.inner, "settle_unknown", None)
+        return [] if settle is None else settle()
+
     def submit_order(self, order: Order) -> Order:
         if not self.config.enabled or order.order_type != OrderType.MARKET or order.quantity <= 0:
             return self.inner.submit_order(order)

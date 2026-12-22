@@ -309,6 +309,7 @@ class TradingService:
         try:
             if self.lease is not None and not self.lease.held:
                 return []
+            self.engine.settle_unknown()   # a late-found fill needs its stop now
             now = self._now()
             symbols = sorted(s for s, lv in self.engine.exits.all_levels().items()
                              if not lv["broker_managed"] and self.calendar.is_open(s, now))

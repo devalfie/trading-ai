@@ -12,6 +12,7 @@ import pytest
 
 pytest.importorskip("alpaca", reason="alpaca-py not installed (pip install '.[alpaca]')")
 
+from alpaca.common.exceptions import APIError  # noqa: E402
 from alpaca.trading import enums as aenums  # noqa: E402
 from alpaca.trading.requests import (  # noqa: E402
     GetOrdersRequest,
@@ -124,9 +125,15 @@ def test_ambiguous_error_adopts_existing_order() -> None:
     assert order.submitted_at is not None and len(api.sent) == 1
 
 
-def test_error_without_order_at_broker_is_rejected_not_retried() -> None:
-    api = FakeTradingClient(fail_after_accept=True)
-    with pytest.raises(OrderRejectedError):                 # no client id → nothing to adopt
+def test_refusal_is_rejected_not_retried() -> None:
+    class Refusing(FakeTradingClient):
+        def submit_order(self, order_data: Any) -> SimpleNamespace:
+            self.sent.append(order_data)
+            raise APIError('{"code": 40310000, "message": "insufficient buying power"}',
+                           SimpleNamespace(response=SimpleNamespace(status_code=403)))
+
+    api = Refusing()
+    with pytest.raises(OrderRejectedError):
         _broker(api).submit_order(Order("AAPL", OrderSide.BUY, 1))
     assert len(api.sent) == 1
 
