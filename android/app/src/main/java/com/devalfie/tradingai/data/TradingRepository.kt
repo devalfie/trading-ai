@@ -3,9 +3,12 @@ package com.devalfie.tradingai.data
 /** Read-only source of account data, used with the read token. */
 interface TradingRepository {
     /** Account, positions and trades are required; the optional parts come back null on 404. */
-    suspend fun snapshot(equityRange: String = "1m"): Snapshot
+    suspend fun snapshot(equityRange: String = "1m", book: String? = null): Snapshot
 
-    suspend fun equity(range: String): EquityCurve?
+    suspend fun equity(range: String, book: String? = null): EquityCurve?
+
+    /** Every account (book) on the server, or null when it has no database (404). */
+    suspend fun accounts(): com.devalfie.tradingai.accounts.AccountsDto? = null
 
     /** Newest first. With [afterId], only entries newer than that id. */
     suspend fun activity(afterId: Long? = null, limit: Int = 50): List<ActivityEntry>

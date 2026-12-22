@@ -51,7 +51,7 @@ class ApiClient(
     override val controls: EngineControls? = controlToken?.takeIf { it.isNotBlank() }?.let { Controls(it) }
     override val funding: FundingActions? = fundingToken?.takeIf { it.isNotBlank() }?.let { Funding(it) }
 
-    override suspend fun snapshot(equityRange: String): Snapshot = coroutineScope {
+    override suspend fun snapshot(equityRange: String, book: String?): Snapshot = coroutineScope {
         val warnings = java.util.Collections.synchronizedList(mutableListOf<String>())
 
         // A side section that fails for another reason than 404 shouldn't blank the dashboard:
@@ -68,26 +68,38 @@ class ApiClient(
                 null
             }
 
+        // ?book= (v1.4) on the per-account reads; status, risk and funding stay the engine's own.
+        val b = book?.let { "book=${encode(it)}" }
+        fun withBook(path: String) = if (b == null) path else path + (if ('?' in path) "&" else "?") + b
         val account = async { get("account", AccountSummary.serializer()) }
-        val positions = async { get("positions", ListSerializer(PositionDto.serializer())) }
-        val trades = async { get("trades?limit=50", TradesPage.serializer()) }
+        val accounts = async { part("Accounts") { accounts() } }
+        val positions = async { get(withBook("positions"), ListSerializer(PositionDto.serializer())) }
+        val trades = async { get(withBook("trades?limit=50"), TradesPage.serializer()) }
         val status = async { part("Status") { status() } }
         val risk = async { part("Risk") { get("risk", RiskStatus.serializer()) } }
-        val equity = async { part("Equity chart") { equity(equityRange) } }
-        val daily = async { part("Daily P&L") { get("pnl/daily?days=30", ListSerializer(DailyPnl.serializer())) } }
-        val perf = async { part("Performance") { get("performance?range=all", Performance.serializer()) } }
+        val equity = async { part("Equity chart") { equity(equityRange, book) } }
+        val daily = async { part("Daily P&L") { get(withBook("pnl/daily?days=30"), ListSerializer(DailyPnl.serializer())) } }
+        val perf = async { part("Performance") { get(withBook("performance?range=all"), Performance.serializer()) } }
+        val execution = async { part("Execution") { get("execution/summary?days=30", ExecutionSummary.serializer()) } }
         val fundingSummary = async { part("Funding") { get("funding", FundingSummary.serializer()) } }
         val transfers = async {
             part("Transfers") { get("funding/transfers?limit=50", ListSerializer(Transfer.serializer())) }
         }
+        val accountList = accounts.await()
+        val dailyRows = daily.await()
         Snapshot(
-            account = account.await(),
+            account = com.devalfie.tradingai.accounts.AccountRules.overlay(
+                account.await(), accountList, book, dailyRows, java.time.LocalDate.now(java.time.ZoneOffset.UTC).toString(),
+            ),
+            book = book,
+            accounts = accountList,
+            execution = execution.await(),
             positions = positions.await(),
             trades = trades.await().items,
             status = status.await(),
             risk = risk.await(),
             equity = equity.await(),
-            dailyPnl = daily.await(),
+            dailyPnl = dailyRows,
             performance = perf.await(),
             funding = fundingSummary.await(),
             transfers = transfers.await().orEmpty(),
@@ -96,8 +108,11 @@ class ApiClient(
         )
     }
 
-    override suspend fun equity(range: String): EquityCurve? =
-        optional { get("equity?range=$range&points=300", EquityCurve.serializer()) }
+    override suspend fun equity(range: String, book: String?): EquityCurve? =
+        optional { get("equity?range=$range&points=300" + (book?.let { "&book=${encode(it)}" } ?: ""), EquityCurve.serializer()) }
+
+    override suspend fun accounts(): com.devalfie.tradingai.accounts.AccountsDto? =
+        optional { get("accounts", com.devalfie.tradingai.accounts.AccountsDto.serializer()) }
 
     override suspend fun activity(afterId: Long?, limit: Int): List<ActivityEntry> {
         val query = "activity?limit=$limit" + (afterId?.let { "&after_id=$it" } ?: "")
