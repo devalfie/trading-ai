@@ -276,14 +276,14 @@ class XGBoostModel(AbstractMLModel):
             "scaler_scale":      scaler.scale_.tolist() if fe.standardise else None,
             "cv_report":         _jsonable(self.last_cv_report),
         }
-        (directory / "meta.json").write_text(json.dumps(meta, indent=2))
+        (directory / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         return directory
 
     @classmethod
     def load_portable(cls, directory: Path | str) -> XGBoostModel:
         """Load a model written by :meth:`save_portable`."""
         directory = Path(directory)
-        meta = json.loads((directory / "meta.json").read_text())
+        meta = json.loads((directory / "meta.json").read_text(encoding="utf-8"))
         if meta.get("format") != cls.PORTABLE_FORMAT:
             raise ValueError(f"Unsupported model format: {meta.get('format')!r}")
         model = cls(

@@ -39,6 +39,58 @@ jobs:
           files: ./coverage.xml
           fail_ci_if_error: false
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install dependencies
+        run: pip install -e ".[dev]" "psutil>=5.9"
+      # PYTHONUTF8 is deliberately not set: a missing encoding= should fail here.
+      - name: Run tests
+        env:
+          TRADING_AI_DATA_PROVIDER: synthetic
+        run: pytest tests/ --no-cov -q
+      # The runner is an administrator, so the real install script can be used.
+      - name: Install, run and stop the scheduled task
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          Set-Content -Path .env -Value "TRADING_AI_DATA_PROVIDER=synthetic" -Encoding ascii
+          $python = (Get-Command python).Source
+          .\deploy\windows\install.ps1 -Python $python -NoPower
+          $up = $false
+          foreach ($i in 1..90) {
+            try {
+              Invoke-WebRequest http://127.0.0.1:8765/healthz -UseBasicParsing -TimeoutSec 2 | Out-Null
+              $up = $true; break
+            } catch { Start-Sleep -Seconds 2 }
+          }
+          if (-not $up) { throw "The engine never answered /healthz" }
+          $listen = Get-NetTCPConnection -State Listen -LocalPort 8765, 8050 -ErrorAction SilentlyContinue
+          $listen | Format-Table LocalAddress, LocalPort
+          if ($listen | Where-Object { $_.LocalAddress -ne "127.0.0.1" }) { throw "Not loopback only" }
+          .\deploy\windows\status.ps1 -Python $python
+          .\deploy\windows\stop.ps1
+          if (-not (Select-String -Path logs\appliance.log -Pattern "Engine stopped \(exit 0\)" -Quiet)) {
+            throw "The engine did not shut down cleanly"
+          }
+          .\deploy\windows\uninstall.ps1
+      - name: Show appliance logs
+        if: failure()
+        shell: powershell
+        run: |
+          Get-ChildItem logs -ErrorAction SilentlyContinue | ForEach-Object {
+            "===== $($_.Name)"; Get-Content $_.FullName -Tail 80
+          }
+          Get-ScheduledTaskInfo -TaskName TradingAI -ErrorAction SilentlyContinue
+
   docker:
     runs-on: ubuntu-latest
     needs: test
@@ -49,5 +101,5 @@ jobs:
         run: docker build -t trading-ai:latest .
       - name: Test Docker image
         run: |
-          docker run --rm trading-ai:latest \
-            python -c "from trading_ai.core.models import Bar; print('Docker OK')"
+          docker run --rm --entrypoint python trading-ai:latest \
+            -c "from trading_ai.core.models import Bar; print('Docker OK')"

@@ -216,7 +216,7 @@ def main(csv: Path, family: str, workers: int, json_out: Path | None, holdout: b
     click.echo("\n" + markdown(results))
     if json_out:
         json_out.write_text(json.dumps([asdict(r) for r in results], indent=2,
-                                       default=lambda o: None if o != o else str(o)))
+                                       default=lambda o: None if o != o else str(o)), encoding="utf-8")
 
 
 if __name__ == "__main__":

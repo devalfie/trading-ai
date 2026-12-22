@@ -350,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
     _print(rep)
     if args.json:
         Path(args.json).write_text(json.dumps({**asdict(rep), "ok": rep.ok}, indent=2,
-                                              default=str))
+                                              default=str), encoding="utf-8")
     return 0 if rep.ok else 1
 
 
