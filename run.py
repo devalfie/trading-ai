@@ -28,16 +28,16 @@ def check_python_version() -> None:
     """Verify Python 3.11-3.13 (3.14 has numba compatibility issues)."""
     major, minor = sys.version_info[:2]
     version_str = f"{major}.{minor}"
-    
+
     if (major, minor) < (3, 11):
         print(f"\n[ERROR] Python 3.11+ required. You have {version_str}")
         print("   Download from: https://www.python.org/downloads/")
         sys.exit(1)
-    
+
     if (major, minor) >= (3, 14):
         print(f"\n[WARNING] Python {version_str} DETECTED - INCOMPATIBILITY WARNING")
         print("")
-        print("   Some dependencies (e.g. xgboost, lightgbm wheels) may not support Python 3.14+ yet")
+        print("   Some dependencies (e.g. xgboost wheels) may not support Python 3.14+ yet")
         print("   ")
         print("   SOLUTIONS:")
         print("   1. Switch to Python 3.13 (RECOMMENDED)")
@@ -46,7 +46,7 @@ def check_python_version() -> None:
         print("   2. Continue anyway (may have issues)")
         print("      Some ML features may fail to install or import")
         print("")
-        
+
         if sys.version_info.major == 3 and sys.version_info.minor >= 14:
             import time
             response = input("Continue with Python 3.14+? (y/N): ").strip().lower()
@@ -78,18 +78,18 @@ def setup_path() -> Path:
 def install_package(root: Path) -> bool:
     """Install trading-ai in editable mode."""
     print("[SETUP] Installing trading-ai package...")
-    
+
     cmd = [sys.executable, "-m", "pip", "install", "-e", ".", "--break-system-packages", "-q"]
     result = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
-    
+
     if result.returncode != 0:
-        print(f"\n[ERROR] Installation failed!")
+        print("\n[ERROR] Installation failed!")
         print("   Error:", result.stderr[:500])
         print("\n   Try manually:")
         print(f"   cd {root}")
         print(f"   {sys.executable} -m pip install -e . --break-system-packages")
         return False
-    
+
     print("[OK] Package installed successfully!\n")
     return True
 
@@ -104,14 +104,14 @@ def check_critical_deps() -> list[str]:
         "pandas", "numpy", "yfinance", "xgboost",
         "sklearn", "scipy", "plotly", "dash", "loguru", "rich", "click",
     ]
-    
+
     missing = []
     for mod in critical:
         try:
             __import__(mod)
         except ImportError:
             missing.append(mod)
-    
+
     return missing
 
 
@@ -125,9 +125,9 @@ def run_interactive_intro() -> None:
         from rich.console import Console
         from rich.panel import Panel
         from rich.prompt import Confirm
-        
+
         console = Console(highlight=False)
-        
+
         console.print("\n")
         console.print(Panel(
             "[bold cyan]Welcome to Trading AI![/bold cyan]\n\n"
@@ -136,18 +136,18 @@ def run_interactive_intro() -> None:
             border_style="cyan",
             padding=(1, 2),
         ))
-        
+
         console.print("\nWhat would you like to do?\n")
-        
+
         if Confirm.ask("  1. Run the interactive setup wizard (recommended for first time)?", default=True):
             from trading_ai.cli.setup_wizard import run_setup_wizard
             run_setup_wizard(env_path=Path(".env"))
             console.print("\n[OK] Setup complete!\n")
-        
+
         if Confirm.ask("  2. Run the live demo (20 seconds, downloads real AAPL data)?", default=True):
             from trading_ai.cli.demo import run_demo
             run_demo(symbol="AAPL", since="2021-01-01")
-        
+
         # Show next steps
         console.print(Panel(
             "\n".join([
@@ -166,7 +166,7 @@ def run_interactive_intro() -> None:
             padding=(0, 2),
         ))
         console.print()
-        
+
     except ImportError:
         # Fallback for systems without rich
         print("\n" + "=" * 60)
@@ -176,16 +176,16 @@ def run_interactive_intro() -> None:
         print("  1. Run setup wizard (recommended)")
         print("  2. Run demo")
         print("  3. Exit")
-        
+
         choice = input("\nEnter choice (1-3): ").strip()
-        
+
         if choice == "1":
             from trading_ai.cli.setup_wizard import run_setup_wizard
             run_setup_wizard(env_path=Path(".env"))
         elif choice == "2":
             from trading_ai.cli.demo import run_demo
             run_demo()
-        
+
         print("\nNext: trading-ai --help")
 
 
@@ -198,24 +198,24 @@ def main() -> None:
     print("\n")
     print("[AI] Trading AI — One-Click Launcher")
     print("=" * 60)
-    
+
     # Step 0: Check Python
     check_python_version()
-    
+
     # Step 1: Setup paths
     root = setup_path()
-    
+
     # Step 2: Install package
     if not install_package(root):
         sys.exit(1)
-    
+
     # Step 3: Check critical deps
     missing = check_critical_deps()
     if missing:
         print(f"[WARNING] Missing packages: {', '.join(missing)}")
         print("   Some features may not work.")
         print("   Try: pip install -e .[all]\n")
-    
+
     # Step 4: Interactive intro
     try:
         run_interactive_intro()

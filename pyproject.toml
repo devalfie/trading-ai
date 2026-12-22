@@ -26,7 +26,6 @@ dependencies = [
     "yfinance>=0.2.31",
     "scikit-learn>=1.3.2",
     "xgboost>=2.0.0",
-    "lightgbm>=4.1.0",
     "scipy>=1.11.0",
     "numba>=0.59.0",            # JIT for triple-barrier labeling (was only pulled in via pandas-ta)
     "pydantic>=2.4.0",
