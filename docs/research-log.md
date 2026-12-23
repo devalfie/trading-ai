@@ -559,3 +559,9 @@ Tables in research/real_records/README.md. IBS dip buying decided at 15:45 did f
 later on 2019-22; its holdout run (best case, filled at the signal close) beat cash but not buy and
 hold, so it failed. Auto-resume after a breaker trip helped one replay, hurt the other and deepened
 both worst drops (2 trips in 18 replays). **Verdict: change nothing.**
+
+## A-04 — Trying to break the dip-buying rule, 2026-12-23
+
+IBS unchanged on 12 fixed cells (US 1993-2004, FTSE, DAX, Nikkei, to 2022), in pounds against Bank
+Rate with a random-timing test. 3 of 12 worked; 8 were needed. **Verdict: dropped.** Table and the
+UK question in research/real_records/README.md.

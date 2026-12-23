@@ -135,3 +135,42 @@ breaker tripped in 2 of the 18 replays, both on 20 stocks in 2020-22.
   against about 143), which I have not explained.
 - Returns are in dollars. The pound moved enough over 2020-22 to add about 2.6 points a year to a
   dollar account for a UK holder, more than the engine's own return.
+
+## Trying to break the dip result (`scripts/dip_break_study.py`)
+
+The same IBS rule, nothing tuned, on years and markets it had not been run on. The cells and the pass
+rule were fixed before the first run: a cell works if, at 7 bps a side and filled at the signal close
+(the best case), it beats UK Bank Rate in pounds and fewer than 5% of random timings with the same
+holding spells do as well. Survives if 8 of 12 work.
+
+| Cell | Rule, £ a year | Bank Rate | Buy and hold | Rule's worst drop | Luck p | Works |
+|---|---|---|---|---|---|---|
+| SPY 1993-2000 | +10.5% | 6.3% | +16.0% | -18% | 0.04 | yes |
+| SPY 2001-04 | -4.0% | 4.4% | -7.0% | -31% | 0.09 | no |
+| QQQ 1999-2004 | +10.4% | 4.8% | -7.7% | -53% | 0.02 | yes |
+| FTSE index 1993-2007 | -0.2% | 5.5% | +5.6% | -45% | 0.58 | no |
+| FTSE index 2008-22 | -2.2% | 0.8% | +1.0% | -50% | 0.27 | no |
+| ISF.L (London FTSE fund) 2009-22 | -5.6% | 0.5% | +4.1% | -63% | 0.92 | no |
+| DAX 1999-2007 | -5.8% | 4.9% | +6.5% | -67% | 0.86 | no |
+| DAX 2008-22 | -4.8% | 0.8% | +4.6% | -57% | 0.87 | no |
+| EXS1.DE (DAX fund) 2009-22 | -5.4% | 0.5% | +7.7% | -63% | 0.94 | no |
+| Nikkei 1993-2007 | +2.1% | 5.5% | -0.7% | -41% | 0.01 | no |
+| Nikkei 2008-22 | +3.9% | 0.8% | +5.7% | -33% | 0.08 | no |
+| 1321.T (Nikkei fund) 2009-22 | +5.8% | 0.5% | +8.0% | -36% | 0.01 | yes |
+
+- **Dropped: 3 of 12 work** (1 of 12 with next-day fills). At 2 bps a side London and Germany still
+  lose to cash or barely move.
+- What holds up is narrow: US shares before 2001 and the Nasdaq around the 2000 crash.
+- Data: Yahoo daily prices. Yahoo's adjusted series for 1321.T goes negative, so it uses raw prices
+  without dividends (the first run showed no number for that cell). FTSE and Nikkei are price indices.
+  Some DAX bars have high equal to low.
+
+**Could it be run from the UK?** Not in a form worth running.
+- A London-listed fund can be bought by anyone, but the rule loses on the one tested (ISF.L). A London
+  fund tracking US shares closes at 11:30 New York time, so it cannot trade the US close the rule uses.
+- SPY and QQQ need a broker that sells US ETFs to UK retail customers and allows API orders. Our
+  earlier notes say Alpaca does (no ISA; not confirmed on a real UK account). Trading 212's API terms
+  ban automated trading. Interactive Brokers has an API and an ISA, but UK retail customers generally
+  cannot buy US-listed ETFs there.
+- Outside an ISA the frequent trades are taxable, and a US ETF without HMRC reporting status has its
+  gains taxed as income. Check each fund first. None of this is tax advice.

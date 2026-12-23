@@ -62,6 +62,7 @@ def in_pounds(r: pd.Series, fx: pd.Series) -> pd.Series:
 def uk_cash(index: pd.DatetimeIndex) -> pd.Series:
     steps = pd.Series(BANK_RATE)
     steps.index = pd.to_datetime(steps.index, utc=True)
+    steps = steps.sort_index()
     return steps.reindex(index, method="ffill") / 100 / 252
 
 
