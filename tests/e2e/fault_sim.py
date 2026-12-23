@@ -469,6 +469,9 @@ class Run:
             self.persist("ledger", sym,
                          abs(have - want) > 1e-6 * max(1.0, have) and not engine.is_paused, 4,
                          f"{sym}: records say {want:g}, broker has {have:g}, not paused")
+        floor = "below its high" in engine._risk._stop_reason
+        self.persist("halt", "", engine.risk_halted and not engine.is_paused and not floor, 1,
+                     f"new trades silently stopped: {engine._risk._stop_reason}")
         acct = remote.paper.get_account()
         if acct.cash < -1:
             remote.flag(f"cash is negative: {acct.cash:,.2f}")
