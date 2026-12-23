@@ -19,6 +19,11 @@ object Insights {
     fun banner(status: StatusDto?, risk: RiskStatus?): Banner? {
         val breaker = risk?.circuitBreaker
         return when {
+            // Worst first: nothing the user presses lifts the floor.
+            status?.floorBlocked == true -> Banner(
+                "Loss floor reached: the account is too far below its high. New trades stay blocked, and Resume does not lift this.",
+                true,
+            )
             breaker?.tripped == true ->
                 Banner("Circuit breaker tripped: ${breaker.reason ?: "loss limit reached"}. Trading is halted until you resume.", true)
             status?.riskHalted == true -> Banner("Trading halted by risk limits. Resume to continue.", true)

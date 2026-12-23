@@ -10,6 +10,14 @@ import java.time.Instant
 class InsightsTest {
     private fun act(id: Long) = ActivityEntry(id, "2026-12-20T09:00:00Z", "order", "info", "entry $id")
 
+    @Test
+    fun lossFloorOutranksEveryOtherBanner() {
+        val status = StatusDto(paused = true, riskHalted = true, floorBlocked = true)
+        val banner = Insights.banner(status, null)!!
+        assertTrue(banner.critical)
+        assertTrue(banner.text.startsWith("Loss floor reached"))
+    }
+
     @Test fun mergeActivityDedupesSortsAndCaps() {
         val existing = listOf(act(3), act(2), act(1))
         val merged = Insights.mergeActivity(existing, listOf(act(5), act(4), act(3)))
