@@ -33,6 +33,7 @@ from trading_ai.settings import BY_NAME, apply_file_secrets, load_env_file
 
 ROOT = Path(__file__).resolve().parents[2]
 PAPER_URL = "https://paper-api.alpaca.markets"
+DASHBOARD_URL = "http://127.0.0.1:8050"
 TASK_NAME = "TradingAI"
 
 WORKS, BROKEN, OFF = "WORKS", "PROBLEM", "NOT YET"
@@ -114,6 +115,21 @@ def ask_alpaca(env_file: Path, ask: Ask, ask_secret: Ask,
         return True
 
 
+# ── Dashboard ───────────────────────────────────────────────
+
+
+def ensure_dashboard_password(env_file: Path, current: str) -> str:
+    """Save a password the owner can read. Without one the unattended dashboard
+    is locked with a throwaway token that nobody ever sees."""
+    password = current or secrets.token_urlsafe(12)
+    if not current:
+        set_env(env_file, {"TRADING_DASHBOARD_PASSWORD": password})
+    print(f"\nDashboard: open {DASHBOARD_URL} in a browser on this laptop.")
+    print(f"   Password: {password}")
+    print("   It is saved in .env as TRADING_DASHBOARD_PASSWORD.")
+    return password
+
+
 # ── Phone alerts ────────────────────────────────────────────
 
 
@@ -184,6 +200,7 @@ def configure(env_file: Path, ask: Ask = input, ask_secret: Ask = getpass.getpas
         ask_alpaca(env_file, ask, ask_secret)
     ask_alerts(env_file, current.get("TRADING_NOTIFY_NTFY_TOPIC", ""), ask)
     ask_extras(env_file, current, ask)
+    ensure_dashboard_password(env_file, current.get("TRADING_DASHBOARD_PASSWORD", ""))
     print("\nSaved on this laptop only, in .env.")
 
 
@@ -229,6 +246,19 @@ def check_engine(port: int) -> Finding:
         return Finding(BROKEN, "Trading engine",
                        "not answering. Wait 5 minutes after a start; then see "
                        "logs\\engine-console.log")
+
+
+def check_dashboard(env: Mapping[str, str]) -> Finding:
+    name = "Dashboard"
+    if not env.get("TRADING_DASHBOARD_PASSWORD"):
+        return Finding(OFF, name, "no password you can use yet; run setup.ps1 to set one")
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"{DASHBOARD_URL}/login", timeout=10):
+            pass
+    except OSError:
+        return Finding(BROKEN, name, "not answering; see logs\\engine-console.log")
+    return Finding(WORKS, name, f"{DASHBOARD_URL} (password in .env)")
 
 
 def check_broker(env: Mapping[str, str],
@@ -331,6 +361,7 @@ def run_checks(env: Mapping[str, str], port: int) -> list[Finding]:
     steps: list[tuple[str, Callable[[], Finding | None]]] = [
         ("Starts by itself", check_task),
         ("Trading engine", lambda: check_engine(port)),
+        ("Dashboard", lambda: check_dashboard(env)),
         ("Account", lambda: check_broker(env)),
         ("Price data", lambda: check_prices(env)),
         ("Phone alerts", lambda: check_alerts(env)),

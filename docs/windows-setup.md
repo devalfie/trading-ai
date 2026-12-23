@@ -1,6 +1,7 @@
 # Set up, update and check the Windows laptop
 
-How the appliance behaves once it runs is in [windows.md](windows.md).
+First time? Start with [getting-started.md](getting-started.md). How the appliance behaves once
+it runs is in [windows.md](windows.md).
 
 ## Install
 
@@ -11,12 +12,15 @@ irm https://raw.githubusercontent.com/devalfie/trading-ai/main/deploy/windows/bo
 ```
 
 It installs Git and Python if they are missing, downloads the project to
-`C:\trading-ai`, sets it up and asks two things:
+`C:\trading-ai`, sets it up and asks for:
 
 1. **Alpaca paper keys** (optional). They must start with `PK`; keys for real
    money are refused. Without them a practice account is kept on the laptop.
 2. **Phone alerts.** It shows a topic name to subscribe to in the free
    [ntfy](https://ntfy.sh) app, then sends a test alert.
+
+It also offers two optional extras, and shows the **dashboard password** (open
+<http://127.0.0.1:8050> on the laptop).
 
 What you type is stored only in `C:\trading-ai\.env`, which only your account and
 administrators can read. At the end it lists what works and what does not.

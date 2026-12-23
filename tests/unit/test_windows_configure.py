@@ -136,3 +136,15 @@ def test_refused_keys_show_as_a_problem() -> None:
     env = {"TRADING_AI_BROKER": "alpaca", "ALPACA_API_KEY": "PK", "ALPACA_SECRET_KEY": "x"}
     assert cfg.check_broker(env, account).state == cfg.BROKEN
     assert cfg.check_broker({}, account).state == cfg.WORKS
+
+
+def test_dashboard_gets_a_password_the_owner_can_read(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    env = tmp_path / ".env"
+    password = cfg.ensure_dashboard_password(env, "")
+    assert len(password) >= 12
+    assert f"TRADING_DASHBOARD_PASSWORD={password}" in env.read_text(encoding="utf-8")
+    assert password in capsys.readouterr().out
+    # A second run keeps it.
+    assert cfg.ensure_dashboard_password(env, password) == password
+    assert env.read_text(encoding="utf-8").count("TRADING_DASHBOARD_PASSWORD") == 1

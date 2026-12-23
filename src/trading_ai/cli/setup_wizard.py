@@ -125,7 +125,7 @@ def run_setup_wizard(env_path: Path) -> None:
     """Run the full interactive setup wizard."""
     console.clear()
     print_banner("First-Run Setup Wizard")
-    rule("Step 1 of 5 — Dependency Check")
+    rule("Step 1 of 4 — Dependency Check")
 
     # 1. Dependency check
     section("Checking core dependencies …")
@@ -156,7 +156,7 @@ def run_setup_wizard(env_path: Path) -> None:
         tip("Install all optional packages with: [accent]pip install 'trading-ai[all]' --break-system-packages[/accent]")
 
     console.print()
-    rule("Step 2 of 5 — Broker Selection")
+    rule("Step 2 of 4 — Broker Selection")
 
     # 2. Broker selection
     section("Choose your broker:")
@@ -175,7 +175,7 @@ def run_setup_wizard(env_path: Path) -> None:
     env_vars: dict[str, str] = {}
 
     console.print()
-    rule("Step 3 of 5 — API Keys")
+    rule("Step 3 of 4 — API Keys")
 
     # 3. API keys
     if broker["vars"]:
@@ -215,27 +215,7 @@ def run_setup_wizard(env_path: Path) -> None:
         env_vars["NEWS_API_KEY"] = news_key
 
     console.print()
-    rule("Step 4 of 5 — Risk Parameters")
-
-    # 4. Risk params
-    section("Risk configuration (press Enter for safe defaults):")
-    console.print()
-
-    risk_params = {
-        "INITIAL_CAPITAL":          ("Starting capital ($)", "100000"),
-        "MAX_DAILY_LOSS_PCT":       ("Max daily loss % (e.g. 0.02 = 2%)", "0.02"),
-        "MAX_WEEKLY_LOSS_PCT":      ("Max weekly loss % (e.g. 0.05 = 5%)", "0.05"),
-        "MAX_POSITION_SIZE_PCT":    ("Max position size % (e.g. 0.05 = 5%)", "0.05"),
-        "MAX_PORTFOLIO_EXPOSURE_PCT": ("Max total exposure % (e.g. 0.80 = 80%)", "0.80"),
-    }
-
-    for var, (label, default) in risk_params.items():
-        existing = os.environ.get(var, default)
-        val = Prompt.ask(f"  {label}", default=existing)
-        env_vars[var] = val
-
-    console.print()
-    rule("Step 5 of 5 — Saving Configuration")
+    rule("Step 4 of 4 — Saving Configuration")
 
     # 5. Save .env
     env_path = Path(env_path)
@@ -255,8 +235,6 @@ def run_setup_wizard(env_path: Path) -> None:
     console.print(Panel(
         "\n".join([
             f"  [accent]Broker    :[/accent] {broker['name']}",
-            f"  [accent]Capital   :[/accent] ${env_vars.get('INITIAL_CAPITAL', '100000')}",
-            f"  [accent]Daily Loss:[/accent] {float(env_vars.get('MAX_DAILY_LOSS_PCT', 0.02))*100:.0f}% limit",
             f"  [accent]Config    :[/accent] {env_path}",
         ]),
         title="[bold accent]✓ Setup Complete[/bold accent]",
@@ -301,17 +279,6 @@ def _build_env(broker: dict, env_vars: dict[str, str]) -> str:
         "",
         "# ── News / Sentiment ────────────────────────",
         f"NEWS_API_KEY={env_vars.get('NEWS_API_KEY', '')}",
-        "",
-        "# ── Portfolio ───────────────────────────────",
-        f"INITIAL_CAPITAL={env_vars.get('INITIAL_CAPITAL', '100000')}",
-        "BASE_CURRENCY=USD",
-        "",
-        "# ── Risk Limits ─────────────────────────────",
-        f"MAX_DAILY_LOSS_PCT={env_vars.get('MAX_DAILY_LOSS_PCT', '0.02')}",
-        f"MAX_WEEKLY_LOSS_PCT={env_vars.get('MAX_WEEKLY_LOSS_PCT', '0.05')}",
-        f"MAX_POSITION_SIZE_PCT={env_vars.get('MAX_POSITION_SIZE_PCT', '0.05')}",
-        f"MAX_PORTFOLIO_EXPOSURE_PCT={env_vars.get('MAX_PORTFOLIO_EXPOSURE_PCT', '0.80')}",
-        "MAX_LEVERAGE=2.0",
         "",
         "# ── Dashboard ───────────────────────────────",
         "DASHBOARD_HOST=127.0.0.1",
