@@ -155,7 +155,7 @@ def stats(equity: pd.Series) -> tuple[float, float, float]:
 def table(windows: dict[str, Window], variants: list[Variant]) -> pd.DataFrame:
     rows = {}
     for label, curve in [("SPY", None), *[(v.name, v) for v in variants]]:
-        row = {}
+        row: dict[str, float] = {}
         for key, w in windows.items():
             cagr, sharpe, dd = stats(spy_hold(w) if curve is None else w.run(curve))
             row |= {f"{key} cagr": cagr, f"{key} sharpe": sharpe, f"{key} maxdd": dd}
