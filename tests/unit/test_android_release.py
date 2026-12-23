@@ -58,11 +58,19 @@ def test_a_download_with_the_wrong_checksum_is_refused(tmp_path: Path) -> None:
         release.checked_download(source.as_uri(), "0" * 40, tmp_path / "out.zip")
 
 
-@pytest.mark.skipif(shutil.which("javac") is None, reason="needs a Java kit")
+def test_only_a_java_kit_gradle_can_use_is_picked(monkeypatch: pytest.MonkeyPatch) -> None:
+    versions = {Path("old"): 11, Path("good"): 21, Path("new"): 25}
+    monkeypatch.setattr(release, "java_homes", lambda: list(versions))
+    monkeypatch.setattr(release, "java_version", versions.get)
+    assert release.find_java() == Path("good")
+
+
+@pytest.mark.skipif(shutil.which("keytool") is None, reason="needs keytool")
 def test_a_new_key_is_created_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TAI_SIGNING_DIR", str(tmp_path))
     monkeypatch.delenv("TAI_SIGNING_PROPERTIES", raising=False)
-    java = release.find_java()
+    # Any kit's keytool will do; only the Gradle build needs a particular version.
+    java = Path(str(shutil.which("keytool"))).resolve().parents[1]
     release.create_key(java)
     assert len(release.certificate(java)) == 64
     with pytest.raises(release.ReleaseError, match="never overwritten"):
