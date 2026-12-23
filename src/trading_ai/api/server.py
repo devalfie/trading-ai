@@ -14,6 +14,7 @@ from trading_ai.api.config import ApiSettings
 from trading_ai.api.history import HistorySource
 from trading_ai.api.security import install_security
 from trading_ai.api.trades import TradeSource
+from trading_ai.data.fx import pound_rate_from_env
 from trading_ai.engine.decision_engine import DecisionEngine
 from trading_ai.funding.service import FundingService
 from trading_ai.storage.audit import AuditLog
@@ -41,7 +42,8 @@ def start_api_thread(
     app = create_app(engine, settings, trade_source, history, funding, audit,
                      devices=devices, notifier=notifier, explanations=explanations,
                      reports=reports, push=push, controls=controls,
-                     accounts=accounts, governance=governance, tca=tca)
+                     accounts=accounts, governance=governance, tca=tca,
+                     pounds=pound_rate_from_env())
     # GET /metrics (loopback, or Bearer TRADING_METRICS_TOKEN), engine counters,
     # and an X-Request-ID on every response for log correlation.
     from trading_ai.observability import install_metrics, install_request_ids

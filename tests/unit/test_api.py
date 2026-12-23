@@ -219,3 +219,25 @@ def test_fifo_partial_close_and_flip() -> None:
 def test_fifo_symbols_independent() -> None:
     fills = [_fill(OrderSide.BUY, 1, 10, 0, "A"), _fill(OrderSide.SELL, 1, 20, 1, "B")]
     assert trades_from_fills(fills) == []
+
+
+def test_account_adds_pounds_only_for_a_dollar_account_with_a_rate(
+        engine: DecisionEngine) -> None:
+    from datetime import date
+
+    from trading_ai.data.fx import Rate
+
+    rate = Rate(1.25, date(2026, 12, 23))
+
+    class Pounds:
+        def current(self) -> Rate:
+            return rate
+
+    plain = _client(engine).get("/api/v1/account", headers=_h(READ)).json()
+    assert plain["gbp"] is None
+    app = create_app(engine, ApiSettings(token=READ), pounds=Pounds())  # type: ignore[arg-type]
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    body = client.get("/api/v1/account", headers=_h(READ)).json()
+    assert body["equity"] == plain["equity"]
+    assert body["gbp"]["equity"] == round(plain["equity"] / 1.25, 2)
+    assert body["gbp"]["rate_date"] == "2026-12-23"

@@ -65,9 +65,9 @@ Never open a port on your router or firewall for this, and do not use `tailscale
 
 ## What to expect
 
-* The practice account holds **$100,000 of pretend dollars**. The app does not show pounds. Divide
-  by today's dollars-per-pound rate for a rough figure. Real money held in dollars would also go up
-  and down with the exchange rate.
+* The practice account holds **$100,000 of pretend dollars**. The dashboard adds a rough figure in
+  pounds under the main numbers, with the date of the exchange rate. It disappears if no recent
+  rate can be downloaded. Real money held in dollars would also go up and down with that rate.
 * It watches Apple and Microsoft, once a day near the New York close (about 9pm UK time).
 * **Days or weeks without a trade are normal.** It only buys when its confidence passes a set level.
 * The built-in practice account pretends to keep spare cash in a US Treasury bill fund. Setting

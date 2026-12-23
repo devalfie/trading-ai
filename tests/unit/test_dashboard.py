@@ -482,3 +482,21 @@ def test_formatters() -> None:
     assert dash_app._limit_value("max_gross_exposure", 1.0) == "100.00%"
     assert dash_app._limit_value("max_order_value", 25_000.0) == "25,000.00"
     assert dash_app._limit_value("allowed_symbols", None) == "off"
+
+
+def test_overview_shows_pounds_with_the_rate_date_or_nothing() -> None:
+    from datetime import date
+
+    from trading_ai.data.fx import Rate
+
+    data = {"summary": {"total_pnl": -125.0, "total_return": None, "max_drawdown": 0, "sharpe": None,
+                        "win_rate": None, "trades": 0, "profit_factor": None, "net_deposits": 0,
+                        "interest": 0, "sleeve_trades": 0},
+            "latest": {"equity": 1250.0, "cash": 1250.0, "currency": "USD"},
+            "curve": [], "range": "1m"}
+    shown = str(dash_app.render_overview(data, Rate(1.25, date(2026, 12, 23))))
+    assert "about £1,000.00" in shown and "about -£100.00" in shown
+    assert "23 Dec 2026" in shown
+    assert "£" not in str(dash_app.render_overview(data))
+    data["latest"]["currency"] = "GBP"
+    assert "£" not in str(dash_app.render_overview(data, Rate(1.25, date(2026, 12, 23))))
