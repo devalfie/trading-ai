@@ -537,6 +537,9 @@ class TradingService:
                                  self.scheduler.config.daily_before_close)
                 if df.empty:
                     return SymbolResult(sym, "no data", detail="no finished bar yet")
+            limit = self.config.bar_limit()
+            if limit is not None:   # after dropping unfinished and extended-hours bars
+                df = df.iloc[-limit:]
             signal = self.engine.on_bar(sym, df)
             if self.shadow is not None:
                 self.shadow.observe(sym, df, signal)   # never raises, never trades
@@ -580,9 +583,6 @@ class TradingService:
         if df is None or df.empty:
             logger.warning(f"{sym}: no data")
             return None, SymbolResult(sym, "no data")
-        limit = self.config.bar_limit()
-        if limit is not None:
-            df = df.iloc[-limit:]
         stale = self._stale(df, now)
         if stale is not None:
             msg = f"{sym}: newest bar is {stale} old; skipped (stale data)"
