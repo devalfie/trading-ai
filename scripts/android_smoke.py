@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Install the app on a running emulator and use it against a real local server.
+
+    python scripts/android_smoke.py path/to/app.apk
+
+Checks first launch and unlock, pairing from a ``tradingai://pair`` link, the
+main tabs and Pause. It starts a paper engine with made-up prices, puts a
+throwaway certificate authority into the emulator's system store (the app
+accepts HTTPS only) and drives the screen through ``adb``. Needs an emulator
+with ``adb root`` (a "default" system image, Android 13 or older), ``openssl``
+and ``trading-ai`` installed. Never point it at a real phone: it sets a PIN.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PACKAGE = "com.devalfie.tradingai"
+HOST_FROM_EMULATOR = "10.0.2.2"  # the emulator's name for this machine's loopback
+TLS_PORT, API_PORT = 8443, 8765
+PIN = "1234"
+
+
+def adb(*args: str, check: bool = True) -> str:
+    done = subprocess.run(["adb", *args], capture_output=True, text=True, errors="replace",
+                          timeout=180)
+    if check and done.returncode:
+        raise RuntimeError(f"adb {' '.join(args)}: {done.stdout}{done.stderr}")
+    return done.stdout
+
+
+# ── screen ───────────────────────────────────────────────────
+
+def screen() -> list[tuple[str, int, int]]:
+    """Every piece of text on screen with its centre."""
+    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
+    xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return []
+    found = []
+    for node in root.iter("node"):
+        text = node.get("text") or node.get("content-desc") or ""
+        bounds = re.findall(r"\d+", node.get("bounds", ""))
+        if text and len(bounds) == 4:
+            x1, y1, x2, y2 = map(int, bounds)
+            found.append((text, (x1 + x2) // 2, (y1 + y2) // 2))
+    return found
+
+
+def wait_for(pattern: str, timeout: float = 60) -> list[tuple[str, int, int]]:
+    end = time.monotonic() + timeout
+    seen: list[tuple[str, int, int]] = []
+    while time.monotonic() < end:
+        seen = screen()
+        matches = [n for n in seen if re.search(pattern, n[0])]
+        if matches:
+            return matches
+        # A slow emulator may offer to close a slow system app; let it wait instead.
+        for text, x, y in seen:
+            if text == "Wait":
+                adb("shell", "input", "tap", str(x), str(y))
+        time.sleep(1)
+    raise RuntimeError(f"never saw {pattern!r}; on screen: {[n[0] for n in seen]}")
+
+
+def tap(pattern: str, *, last: bool = False) -> None:
+    _, x, y = wait_for(pattern)[-1 if last else 0]
+    adb("shell", "input", "tap", str(x), str(y))
+
+
+def step(message: str) -> None:
+    print(f"OK  {message}", flush=True)
+
+
+# ── server side ──────────────────────────────────────────────
+
+def make_certificates(folder: Path) -> tuple[Path, Path, Path]:
+    """A one-day CA and a certificate for the host's address signed by it."""
+    def openssl(*args: str) -> str:
+        return subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True,
+                              text=True).stdout
+
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", "ca.key",
+            "-out", "ca.pem", "-subj", "/CN=Smoke test CA",
+            "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr",
+            "-subj", "/CN=smoke")
+    (folder / "leaf.ext").write_text(
+        f"subjectAltName=IP:{HOST_FROM_EMULATOR}\nextendedKeyUsage=serverAuth\n"
+        "basicConstraints=CA:FALSE\n", encoding="utf-8")
+    openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-CAcreateserial", "-days", "1", "-extfile", "leaf.ext", "-out", "leaf.pem")
+    # Android names system certificates by this hash of the subject.
+    name = openssl("x509", "-inform", "PEM", "-subject_hash_old", "-noout", "-in", "ca.pem")
+    system = folder / f"{name.strip()}.0"
+    system.write_bytes((folder / "ca.pem").read_bytes())
+    return system, folder / "leaf.pem", folder / "leaf.key"
+
+
+def trust_on_emulator(certificate: Path) -> None:
+    adb("root")
+    adb("wait-for-device")
+    store, scratch = "/system/etc/security/cacerts", "/data/local/tmp/cacerts"
+    adb("push", str(certificate), "/data/local/tmp/smoke-ca")
+    adb("shell", f"mkdir -p {scratch} && cp {store}/* {scratch}/ && "
+                 f"mount -t tmpfs tmpfs {store} && cp {scratch}/* {store}/ && "
+                 f"cp /data/local/tmp/smoke-ca {store}/{certificate.name} && "
+                 f"chmod 644 {store}/* && chcon u:object_r:system_file:s0 {store} {store}/*")
+
+
+def serve_tls(cert: Path, key: Path) -> None:
+    """Stand in for ``tailscale serve``: HTTPS on loopback, passed to the API."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+
+    async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        upstream_reader, upstream_writer = await asyncio.open_connection("127.0.0.1", API_PORT)
+        await asyncio.gather(pipe(reader, upstream_writer), pipe(upstream_reader, writer))
+
+    async def run() -> None:
+        server = await asyncio.start_server(handle, "127.0.0.1", TLS_PORT, ssl=context)
+        async with server:
+            await server.serve_forever()
+
+    threading.Thread(target=lambda: asyncio.run(run()), daemon=True).start()
+
+
+def api_status(token: str) -> dict[str, object]:
+    request = urllib.request.Request(f"http://127.0.0.1:{API_PORT}/api/v1/status",
+                                     headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310 (loopback)
+        status: dict[str, object] = json.load(response)
+    return status
+
+
+def start_engine(folder: Path) -> tuple[subprocess.Popen[bytes], dict[str, str], str]:
+    token = secrets.token_hex(32)
+    env = {**os.environ, "TRADING_AI_DATA_PROVIDER": "synthetic", "TRADING_API_TOKEN": token,
+           "TRADING_API_CONTROL_TOKEN": secrets.token_hex(32)}
+    log = (folder / "engine.log").open("wb")
+    engine = subprocess.Popen(["trading-ai", "run", "--with-api"], cwd=folder, env=env,
+                              stdout=log, stderr=subprocess.STDOUT)
+    for _ in range(90):
+        try:
+            api_status(token)
+            return engine, env, token
+        except OSError:
+            if engine.poll() is not None:
+                break
+            time.sleep(1)
+    engine.kill()
+    raise RuntimeError("the server did not start:\n"
+                       + (folder / "engine.log").read_text(errors="replace")[-3000:])
+
+
+def pairing_link(folder: Path, env: dict[str, str]) -> str:
+    out = subprocess.run(
+        ["trading-ai", "pair", "--name", "smoke", "--scopes", "read,control",
+         "--url", f"https://{HOST_FROM_EMULATOR}:{TLS_PORT}"],
+        cwd=folder, env={**env, "NO_COLOR": "1", "COLUMNS": "200"},
+        capture_output=True, text=True, check=True).stdout
+    found = re.search(r"Code\s*:\s*([0-9A-Z]{5}-?[0-9A-Z]{5})", out)
+    if not found:
+        raise RuntimeError(f"no pairing code in:\n{out}")
+    return f"tradingai://pair?u=https://{HOST_FROM_EMULATOR}:{TLS_PORT}&c={found[1]}"
+
+
+# ── the checks ───────────────────────────────────────────────
+
+def unlock() -> None:
+    wait_for(r"Unlock Trading AI|PIN|Confirm")
+    time.sleep(2)  # the PIN box takes a moment to accept typing
+    adb("shell", "input", "text", PIN)
+    adb("shell", "input", "keyevent", "66")
+
+
+def check_app(apk: str, link: str, token: str) -> None:
+    adb("shell", "locksettings", "set-pin", PIN)
+    adb("install", "-r", apk)
+    step("installed")
+    adb("shell", "input", "keyevent", "224")
+    adb("shell", "wm", "dismiss-keyguard")
+    adb("shell", "input", "text", PIN)
+    adb("shell", "input", "keyevent", "66")
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    unlock()
+    wait_for(r"Connect to your server")
+    step("first launch: unlocked with the PIN and showed the setup screen")
+
+    adb("shell", f"am start -a android.intent.action.VIEW -d '{link}' {PACKAGE}")
+    wait_for(r"Pair with this server\?")
+    tap(r"^Pair$")
+    wait_for(r"^Equity$")
+    step("paired from the link and loaded the account over HTTPS")
+
+    for tab, expected in (("Positions", r"No open positions|Entry"),
+                          ("History", r"No closed trades|Trades|In / out"),
+                          ("Activity", r"Live: new entries"),
+                          ("Overview", r"^Equity$")):
+        tap(f"^{tab}$")
+        wait_for(expected)
+        errors = [t for t, _, _ in screen() if "didn't load" in t or "Try again" in t]
+        if errors:
+            raise RuntimeError(f"{tab} shows an error: {[t for t, _, _ in screen()]}")
+        step(f"{tab} tab")
+
+    for _ in range(8):
+        if any(t == "Pause" for t, _, _ in screen()):
+            break
+        adb("shell", "input", "swipe", "500", "1500", "500", "900")
+    tap(r"^Pause$")
+    wait_for(r"Pause trading\?")
+    tap(r"^Pause$", last=True)
+    for _ in range(30):
+        if api_status(token)["paused"]:
+            step("Pause reached the engine")
+            return
+        time.sleep(1)
+    raise RuntimeError("Pause was tapped but the engine is not paused")
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    if adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
+        sys.exit("refusing to run: the connected device is not an emulator")
+    with tempfile.TemporaryDirectory() as scratch:
+        folder = Path(scratch)
+        ca, cert, key = make_certificates(folder)
+        trust_on_emulator(ca)
+        serve_tls(cert, key)
+        engine, env, token = start_engine(folder)
+        try:
+            adb("logcat", "-c", check=False)
+            check_app(sys.argv[1], pairing_link(folder, env), token)
+        except Exception:
+            crashes = adb("logcat", "-d", "AndroidRuntime:E", "*:S", check=False)
+            print(f"--- crashes ---\n{crashes[-4000:]}", file=sys.stderr)
+            print("--- server ---\n"
+                  + (folder / "engine.log").read_text(errors="replace")[-2000:], file=sys.stderr)
+            raise
+        finally:
+            engine.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

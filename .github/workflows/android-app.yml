@@ -1,0 +1,77 @@
+name: Android app
+
+# Slow, so only when the app or its release script changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "scripts/android_release.py"
+      - "scripts/android_smoke.py"
+      - "RELEASE-APP.bat"
+      - ".github/workflows/android-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # As on a fresh PC: no SDK configured, and a throwaway key that is never uploaded.
+      - name: Build a signed release with RELEASE-APP.bat
+        shell: pwsh
+        env:
+          ANDROID_HOME: ""
+          ANDROID_SDK_ROOT: ""
+          TAI_SIGNING_DIR: ${{ runner.temp }}\signing
+        run: |
+          ("y`n" * 40) | cmd /c RELEASE-APP.bat
+          if ($LASTEXITCODE -ne 0) { throw "RELEASE-APP.bat exited with $LASTEXITCODE" }
+          if (-not (Test-Path android\dist\trading-ai-viewer-*.apk)) { throw "no APK was built" }
+
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install the server
+        run: pip install -e ".[dev]"
+      # The minified, signed build: what actually gets installed on a phone.
+      - name: Build the release APK with a throwaway key
+        env:
+          TAI_SIGNING_DIR: ${{ runner.temp }}/signing
+        run: yes | python scripts/android_release.py --skip-tests
+      - name: Start an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-33;default;x86_64"
+          yes | "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n smoke -k "$image" -d pixel_5
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -no-snapshot > emulator.log 2>&1 &
+          export PATH="$PATH:$ANDROID_HOME/platform-tools"
+          timeout 600 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 5; done'
+      - name: Use the app against a local server
+        run: python scripts/android_smoke.py android/dist/trading-ai-viewer-*.apk
+      - name: Emulator log, if something failed
+        if: failure()
+        run: tail -n 100 emulator.log
