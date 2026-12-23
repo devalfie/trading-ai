@@ -99,3 +99,13 @@ def test_regime_weights_tilt_the_composite():
     trend = tilted.metadata["scores"]["trend"]
     # A huge trend multiplier pulls the composite towards the trend score.
     assert abs(tilted.metadata["composite"] - trend) < abs(base.metadata["composite"] - trend)
+
+
+def test_price_action_has_no_vote_by_default():
+    df = make_trending_ohlcv(300)
+    df.iloc[-1, df.columns.get_loc("close")] = df["high"].max() * 1.05   # a clear breakout
+    off = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.0)).generate(df)
+    on = SignalGenerator("T", config=GeneratorConfig(
+        min_composite_score=0.0, weights={"trend": 0.2, "price_action": 0.07})).generate(df)
+    assert "price_action" in on.metadata["scores"]
+    assert "price_action" not in off.metadata["scores"]
