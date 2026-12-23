@@ -306,6 +306,7 @@ class DecisionEngine:
         self._lock      = threading.Lock()
         # One close at a time: the run loop's exit checks vs the API's kill switch.
         self._close_lock = threading.RLock()
+        self._close_failed: set[str] = set()      # already reported to the phone
         # Entries whose submit outcome is unknown: client id -> (order, signal).
         self._awaiting: dict[str, tuple[Order, Signal]] = {}
         self._running   = False
@@ -688,11 +689,27 @@ class DecisionEngine:
         """Halt all trading and close all positions."""
         self._risk.emergency_stop(reason)
         logger.critical(f"Emergency stop — closing all positions: {reason}")
+        failure = ""
         try:
             for order in self._broker.close_all_positions():
                 self._bus.publish(OrderEvent(order=order, action="created"))
         except Exception as exc:
+            failure = str(exc)
             logger.error(f"Failed to close positions during emergency stop: {exc}")
+        self._report_still_open(failure)
+
+    def _report_still_open(self, failure: str) -> None:
+        """A kill that leaves something open must reach the phone, not only the log."""
+        try:
+            left = [p.symbol for p in self._broker.get_positions()
+                    if not self._close_in_flight(p.symbol)]
+        except Exception as exc:
+            left, failure = ["any position (the broker can't be read)"], failure or str(exc)
+        if left:
+            self._activity.record(
+                "kill", f"Kill switch could not close {', '.join(left)}"
+                        f"{f' ({failure[:200]})' if failure else ''}. "
+                        "Close it at the broker", level="critical")
 
     # ── Pause / resume ────────────────────────────────────────
 
@@ -927,6 +944,13 @@ class DecisionEngine:
                     logger.info(f"Closed {symbol} position: {reason}")
             except Exception as exc:
                 logger.error(f"Failed to close {symbol}: {exc}")
+                if symbol not in self._close_failed:     # exits retry every minute
+                    self._close_failed.add(symbol)
+                    self._activity.record(
+                        "error", f"Could not close {symbol}, it is still held: "
+                                 f"{str(exc)[:200]}", level="critical", symbol=symbol)
+            else:
+                self._close_failed.discard(symbol)
 
     def _close_in_flight(self, symbol: str) -> bool:
         """An unfilled market order against the position (bracket legs aren't market)."""
