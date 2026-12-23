@@ -67,6 +67,7 @@ class Watchdog:
         self.failures = 0
         self.crashes = 0
         self._was_healthy = False
+        self._refusals = 0
 
     def started(self) -> None:
         self.failures = 0
@@ -87,7 +88,10 @@ class Watchdog:
         if uptime >= self.stable_after:
             self.crashes = 0
         if exit_code == EXIT_LEASE_HELD:     # another engine, or a lease not yet expired
-            return 60.0
+            # A dead engine's lease runs out within 30 s; after that it is a real rival.
+            self._refusals += 1
+            return 15.0 if self._refusals <= 2 else 60.0
+        self._refusals = 0
         self.crashes += 1
         return float(min(self.max_delay, self.min_delay * 2 ** min(self.crashes - 1, 10)))
 

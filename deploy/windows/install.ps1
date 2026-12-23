@@ -57,10 +57,10 @@ if (Test-Path $envFile) { Protect-Path $envFile "" }
 
 $supervisor = Join-Path $PSScriptRoot "supervisor.py"
 $action = New-ScheduledTaskAction -Execute $Python -Argument "`"$supervisor`"" -WorkingDirectory $Root
-# At boot, and every 5 minutes as a watchdog for the supervisor itself
+# At boot, and every minute as a watchdog for the supervisor itself
 # (ignored while it is already running).
 $boot = New-ScheduledTaskTrigger -AtStartup
-$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
 # S4U: runs whether or not anyone is logged on, and no password is stored.
 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType S4U -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `

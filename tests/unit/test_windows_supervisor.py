@@ -86,7 +86,10 @@ def test_restart_delay_grows_and_resets() -> None:
     dog = sup.Watchdog(min_delay=5, max_delay=60, stable_after=600)
     assert [dog.restart_delay(1, 10) for _ in range(5)] == [5, 10, 20, 40, 60]
     assert dog.restart_delay(1, 3600) == 5
-    assert dog.restart_delay(sup.EXIT_LEASE_HELD, 1) == 60
+    # a dead engine's lease is soon free; an engine that keeps holding it is left alone
+    assert [dog.restart_delay(sup.EXIT_LEASE_HELD, 1) for _ in range(3)] == [15, 15, 60]
+    dog.restart_delay(1, 10)
+    assert dog.restart_delay(sup.EXIT_LEASE_HELD, 1) == 15
 
 
 def test_pid_file_recognises_only_the_same_process(tmp_path: Path) -> None:

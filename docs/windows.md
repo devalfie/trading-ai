@@ -90,6 +90,8 @@ logs in.
 ## What it watches
 
 * **Crash:** restart after 5 s, doubling up to 5 minutes. An alert after three in a row.
+* **Supervisor dies:** Task Scheduler starts it again within about a minute, and you get an
+  alert. The same alert follows a power cut or a Windows restart.
 * **Hang:** `/healthz` fails when the trading loop has not ticked for 15 minutes;
   after four failed checks the engine is killed and restarted.
 * **Health**, every 5 minutes, written to `data\health.json`: free disk, free
