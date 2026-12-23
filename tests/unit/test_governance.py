@@ -26,6 +26,7 @@ from trading_ai.governance import (
     seed_stage,
 )
 from trading_ai.governance.ledger import Fill
+from trading_ai.governance.proof import Check, Verdict
 from trading_ai.governance.record import FillsRecordSource, StrategyRecord
 from trading_ai.governance.router import governance_router
 from trading_ai.governance.service import breach_reason
@@ -34,6 +35,7 @@ from trading_ai.strategies.base import StrategyMode
 from trading_ai.strategies.registry import StrategySpec
 
 T0 = datetime(2026, 11, 2, 15, 0, tzinfo=UTC)   # a Monday
+PROVEN = Verdict((Check("cash", True, "Beat cash."),))
 
 
 class Clock:
@@ -173,7 +175,8 @@ def env():  # type: ignore[no-untyped-def]
     store.create_tables()
     clock, audit, records, alerts = Clock(), Audit(), FakeRecords(), []
     svc = GovernanceService(store, load_policy(), records, SPECS, audit=audit,
-                            notify=lambda t, m: alerts.append(t), clock=clock)
+                            notify=lambda t, m: alerts.append(t), clock=clock,
+                            proof=lambda: PROVEN)    # the proof has its own tests
     svc.sync()
     return svc, clock, audit, records, alerts
 

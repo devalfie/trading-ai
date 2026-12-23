@@ -27,6 +27,7 @@ from loguru import logger
 from trading_ai.governance.gates import GateResult, all_passed, evaluate
 from trading_ai.governance.lifecycle import Stage, capped_budget, mode_for, parse_stage, seed_stage
 from trading_ai.governance.policy import PromotionPolicy
+from trading_ai.governance.proof import Verdict, assess
 from trading_ai.governance.record import StrategyRecord
 from trading_ai.governance.store import GovernanceStore, PromotionRequest, StrategyState
 from trading_ai.strategies.base import StrategyMode
@@ -59,11 +60,13 @@ class GovernanceService:
     def __init__(self, store: GovernanceStore, policy: PromotionPolicy, records: RecordSource,
                  specs: Mapping[str, Any] | None = None, audit: Any = None,
                  notify: Callable[[str, str], None] | None = None,
-                 clock: Callable[[], datetime] = _now) -> None:
+                 clock: Callable[[], datetime] = _now,
+                 proof: Callable[[], Verdict] | None = None) -> None:
         self.store, self.policy, self.records = store, policy, records
         self.specs = dict(specs or {})     # strategy_id -> StrategySpec (id, mode, enabled, capital_budget)
         self._audit, self._notify, self.clock = audit, notify, clock
         self._lock = threading.RLock()
+        self._proof = proof or (lambda: assess(store.engine))
 
     # ── setup ───────────────────────────────────────────────
     def sync(self) -> list[str]:
@@ -102,10 +105,26 @@ class GovernanceService:
         if target is None:
             return None, []
         rules = self.policy.gates_for(target)
-        if not rules:
-            return target, []
-        record = self.records.record(st.strategy_id, st.entered_at, self.clock())
-        return target, evaluate(record, rules)
+        gates = []
+        if rules:
+            record = self.records.record(st.strategy_id, st.entered_at, self.clock())
+            gates = evaluate(record, rules)
+        if target.is_live:           # not configurable: see governance/proof.py
+            gates.append(self._proof_gate(bool(rules)))
+        return target, gates
+
+    def _proof_gate(self, has_rules: bool) -> GateResult:
+        verdict = self._proof()
+        reasons = verdict.reasons
+        if not has_rules:    # an emptied rule list must not make the step easier
+            reasons = ["No rules are set for this step in promotion.yaml.", *reasons]
+        passed = verdict.passed and has_rules
+        total = len(verdict.checks)
+        return GateResult(
+            name="real_money_proof", label="Proven to beat cash and a share fund in pounds",
+            value=float(sum(c.passed for c in verdict.checks)), required=float(total),
+            comparison="gte", unit="count", passed=passed,
+            note=None if passed else " ".join(reasons))
 
     def _open_request(self, strategy_id: str) -> PromotionRequest | None:
         self.expire_requests()
