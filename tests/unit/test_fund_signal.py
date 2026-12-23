@@ -46,7 +46,7 @@ def test_sends_once_a_month_and_keeps_a_record(tmp_path: Path) -> None:
     assert signal.run(NOW)
     assert not _signal(tmp_path, _closes(), phone).run(NOW)     # also after a restart
     [alert] = phone.alerts
-    assert "Hold (20% each): IGUS, IGWD. Cash: IGLT, GBSP, IUKP." in alert.message
+    assert "Hold (10% of the account each): IGUS, IGWD. Cash: IGLT, GBSP, IUKP." in alert.message
     assert "not advice" in alert.message and "luck" in alert.message
     lines = [json.loads(x) for x in (tmp_path / "signals.jsonl").read_text("utf-8").splitlines()]
     assert lines[0]["hold"] == list(RISING) and lines[0]["as_of"] == "2026-12-31"
@@ -66,7 +66,7 @@ def test_says_what_changed(tmp_path: Path) -> None:
     lambda c: c.update({"IGLT.L": c["IGLT.L"][:"2026-12-18"]}),           # stopped updating
     lambda c: c.update({"IGLT.L": c["IGLT.L"].drop(c["IGLT.L"]["2026-06"].index)}),
     lambda c: c.update({"IUKP.L": c["IUKP.L"].where(
-        c["IUKP.L"].index != pd.Timestamp("2026-11-10"), 11_000.0)}),     # pence glitch
+        c["IUKP.L"].index < pd.Timestamp("2026-11-10"), 11_000.0)}),      # changed units
 ])
 def test_bad_prices_send_no_signal_and_say_so_once(tmp_path: Path, spoil) -> None:  # type: ignore[no-untyped-def]
     closes = _closes()

@@ -2,9 +2,8 @@
 A monthly reminder, sent to the phone, of which of five London-listed funds a
 trend rule would hold. It never trades: this module has no broker.
 
-The rule is Faber's 10-month one, exactly as tested in the research: at each
-month's last close, hold a fund (a fifth each) if it closed above the average of
-its last ten month-end closes, else leave that fifth in cash.
+The rule is not written here: it is ``research.uk_trend.target_weights``, the
+same code the research tested (Faber's 10-month average on month-end closes).
 
 Off unless ``TRADING_FUND_SIGNAL_ENABLED``. Every signal is appended to a JSON
 lines file, so it can be checked against what happened later.
@@ -25,14 +24,16 @@ import pandas as pd
 from loguru import logger
 
 from trading_ai.notify.base import Alert, Notifier
+from trading_ai.research import uk_trend
 
-FUNDS = ("IGUS.L", "IGWD.L", "IGLT.L", "GBSP.L", "IUKP.L")
-MONTHS = 10
+FUNDS = tuple(uk_trend.FUNDS)
+MONTHS = uk_trend.MONTHS
 LONDON = ZoneInfo("Europe/London")
 RETRY = timedelta(hours=6)
-MAX_DAY_MOVE = 0.25          # larger is taken as a bad print (pence for pounds, say)
 COMPLAIN_FROM_DAY = 5        # before this a missing new month may just be a holiday
-CAVEAT = "A tested rule, not advice. Its past results may be luck."
+CAVEAT = ("A tested rule, not advice. It may soften falls, but has not been shown to earn "
+          "more than just holding these funds, and results may be luck. Cash paid about 4% "
+          "in December 2026.")
 
 Fetch = Callable[[str, datetime, datetime], "pd.Series[float]"]
 
@@ -44,40 +45,33 @@ class StalePricesError(Exception):
 def hold_at_last_month_end(closes: Mapping[str, pd.Series], month: str) -> dict[str, Any]:
     """
     The rule applied to daily closes (indexed by London date) at the last
-    month-end before ``month`` ("2027-01").
+    month-end before ``month`` ("2027-01"). Stricter than the research about
+    what it accepts: last month must be complete, with no month left out.
     """
     first = pd.Timestamp(f"{month}-01")
-    used: dict[str, pd.Series] = {}
     wanted = pd.period_range(end=pd.Period(month, "M") - 1, periods=MONTHS, freq="M")
-    for fund in FUNDS:
-        series = closes.get(fund)
-        series = None if series is None else series.dropna()
-        if series is None or series.empty:
-            raise StalePricesError(f"no prices for {fund}")
-        if not (series.index >= first).any():
-            raise StalePricesError(f"{fund} has nothing from this month yet")
-        past = series[series.index < first]
-        if not set(wanted) <= set(past.index.to_period("M")):
-            raise StalePricesError(f"{fund} is missing some of the last {MONTHS} months")
-        past = past[past.index >= wanted[0].start_time]
-        if (past.pct_change().abs() > MAX_DAY_MOVE).any():
-            raise StalePricesError(f"{fund} has a price jump too large to believe")
-        used[fund] = past
-
-    last_days = {s.index[-1] for s in used.values()}
-    if len(last_days) != 1 or first - max(last_days) > timedelta(days=5):
+    try:
+        weights = uk_trend.target_weights(closes, first)
+        monthly = {}
+        for fund in FUNDS:
+            prices = uk_trend.clean(closes[fund])
+            if not (prices.index >= first).any():
+                raise StalePricesError(f"{fund} has nothing from this month yet")
+            last_months = uk_trend.month_end_closes(prices, first).tail(MONTHS)
+            if list(last_months.index) != list(wanted):
+                raise StalePricesError(f"{fund} is missing some of the last {MONTHS} months")
+            monthly[fund] = (last_months, prices[prices.index < first].index[-1])
+    except ValueError as exc:
+        raise StalePricesError(str(exc)) from exc
+    last_days = {day for _, day in monthly.values()}
+    if len(last_days) != 1:
         raise StalePricesError("last month's final prices are not all in")
-
-    table = pd.DataFrame(used).sort_index().ffill()
-    months = table.index.to_period("M")
-    ends = [i for i in range(len(table)) if i == len(table) - 1 or months[i] != months[i + 1]]
-    window = table.iloc[ends[-MONTHS:]]
-    last, average = window.iloc[-1], window.mean()
     return {
-        "as_of": table.index[-1].date().isoformat(),
-        "hold": [f for f in FUNDS if last[f] > average[f]],
-        "closes": {f: float(last[f]) for f in FUNDS},
-        "averages": {f: float(average[f]) for f in FUNDS},
+        "as_of": max(last_days).date().isoformat(),
+        "weight": uk_trend.WEIGHT,
+        "hold": [f for f in FUNDS if weights[f] > 0],
+        "closes": {f: float(monthly[f][0].iloc[-1]) for f in FUNDS},
+        "averages": {f: float(monthly[f][0].mean()) for f in FUNDS},
     }
 
 
@@ -101,7 +95,8 @@ def compose(record: dict[str, Any], previous: dict[str, Any] | None) -> Alert:
     month = datetime.strptime(record["month"], "%Y-%m").strftime("%B %Y")
     return Alert(
         title=f"Monthly fund signal: {month}",
-        message=(f"Hold (20% each): {_short(hold)}. Cash: {_short(cash)}. {changed} "
+        message=(f"Hold ({record['weight']:.0%} of the account each): {_short(hold)}. "
+                 f"Cash: {_short(cash)}. {changed} "
                  f"Prices to {record['as_of']}. {CAVEAT}"),
         kind="fund_signal")
 
