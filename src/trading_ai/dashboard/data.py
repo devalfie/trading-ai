@@ -142,7 +142,8 @@ class DashboardData:
         if not self._has_table("income"):
             return []
         rows = self.store.income_rows(self.default_book(), since, source="interest")
-        return [Flow(_utc(r["timestamp"]), float(r["amount"])) for r in rows]
+        return [Flow(at, float(r["amount"])) for r in rows
+                if (at := _utc(r["timestamp"])) is not None]
 
     # ── overview ────────────────────────────────────────────
 
