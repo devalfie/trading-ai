@@ -114,19 +114,16 @@ def clamp_params(params: RiskParameters) -> RiskParameters:
 def _sector_map() -> dict[str, str]:
     # The shipped file only: an override file must not be able to remove the cap.
     # Imported late because trading_ai.portfolio imports trading_ai.risk.
-    from trading_ai.portfolio.constraints import DEFAULT_SECTORS_FILE, SectorMap
+    from trading_ai.portfolio.constraints import SectorMap
 
-    # The S&P 500 labels, then the hand-kept file, which wins where both list a symbol.
-    index = DEFAULT_SECTORS_FILE.with_name("sectors_sp500.yaml")
-    labels = dict(SectorMap.load(index).sectors) if index.exists() else {}
-    return {**labels, **SectorMap.load().sectors}
+    return dict(SectorMap.load().sectors)
 
 
 def sector_of(symbol: str) -> str | None:
     """
     The bucket ``symbol`` counts against for the sector ceiling, or None if it
     has none (broad ETFs and T-bill ETFs are limited per symbol instead).
-    Stocks missing from both sector files share one "unknown" bucket, so a
+    Stocks missing from config/sectors.yaml share one "unknown" bucket, so a
     market-wide scan cannot fill the book with one unmapped industry.
     """
     symbol = symbol.upper()
