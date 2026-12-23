@@ -75,3 +75,18 @@ def test_a_new_key_is_created_once(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert len(release.certificate(java)) == 64
     with pytest.raises(release.ReleaseError, match="never overwritten"):
         release.create_key(java)
+
+
+@pytest.mark.parametrize("answer", ["", "n", EOFError])
+def test_nothing_is_installed_without_agreeing_to_the_licence(
+        answer: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def ask(prompt: str) -> str:
+        if answer is EOFError:
+            raise EOFError
+        return str(answer)
+
+    monkeypatch.setattr("builtins.input", ask)
+    monkeypatch.setattr(release, "sdk_dir", lambda: tmp_path)
+    monkeypatch.setattr(release, "sdkmanager", lambda *a: pytest.fail("downloaded anyway"))
+    with pytest.raises(release.ReleaseError, match="not accepted"):
+        release.ensure_sdk(tmp_path)

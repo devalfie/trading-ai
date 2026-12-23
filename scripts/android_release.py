@@ -6,10 +6,9 @@
     python scripts/android_release.py --init       # only create the signing key
     python scripts/android_release.py --print-cert # the key's SHA-256
 
-The first run fetches what is missing: a Java kit (through winget, on Windows),
-the Android command line tools (checked against a pinned checksum) and, after
-you accept Google's licences yourself, the Android platform. It then creates the
-signing key if there is none. The key lives outside this public repository, in
+The first run fetches what is missing: a Java kit (through winget, on Windows)
+and, once you agree to Google's Android SDK licence, the Android tools (checked
+against a pinned checksum). It then creates the signing key if there is none. The key lives outside this public repository, in
 ``TAI_SIGNING_DIR`` (default ``~/.trading-ai``). Back that folder up: without the
 key an installed app can never be updated.
 """
@@ -38,7 +37,9 @@ REPO = "devalfie/trading-ai"
 PACKAGE = "com.devalfie.tradingai"
 ALIAS = "trading-ai"
 MIN_JAVA, MAX_JAVA = 17, 24  # what the pinned Gradle can run on
-SDK_PACKAGES = ("platforms;android-36", "build-tools;36.0.0")
+# Slashes, not ";": cmd.exe splits sdkmanager.bat's arguments at a semicolon.
+SDK_PACKAGES = ("platforms/android-36", "build-tools/35.0.0", "platform-tools")
+LICENCE_URL = "https://developer.android.com/studio/terms"
 TOOLS_URL = "https://dl.google.com/android/repository/commandlinetools-{}-17093898_latest.zip"
 # SHA-1 is what Google publishes for these files (repository2-1.xml).
 TOOLS = {
@@ -216,17 +217,29 @@ def sdkmanager(sdk: Path, java: Path) -> Path:
     return tool
 
 
+def agree_to_licence() -> None:
+    print(f"\nBuilding needs Google's Android tools. Installing them accepts the Android SDK\n"
+          f"licence: {LICENCE_URL}")
+    try:
+        answer = input("Do you accept it? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        raise ReleaseError("the Android SDK licence was not accepted; nothing was installed")
+
+
 def ensure_sdk(java: Path) -> Path:
     sdk = sdk_dir()
-    wanted = [sdk / p.replace(";", "/") for p in SDK_PACKAGES]
+    wanted = [sdk / p for p in SDK_PACKAGES]
     if all(p.is_dir() for p in wanted):
         return sdk
+    agree_to_licence()
     tool = sdkmanager(sdk, java)
-    env = {**os.environ, "JAVA_HOME": str(java)}
-    print("\nGoogle's Android licences follow. Read them and type y to accept.\n")
-    for args in (["--licenses"], list(SDK_PACKAGES)):
-        if subprocess.run([str(tool), f"--sdk_root={sdk}", *args], env=env).returncode:
-            raise ReleaseError("the Android SDK could not be installed (licences not accepted?)")
+    done = subprocess.run([str(tool), f"--sdk_root={sdk}", *SDK_PACKAGES],
+                          env={**os.environ, "JAVA_HOME": str(java)})
+    # The tool has reported success for packages it did not find, so look.
+    if done.returncode or not all(p.is_dir() for p in wanted):
+        raise ReleaseError(f"the Android tools did not install into {sdk}; see the messages above")
     return sdk
 
 
