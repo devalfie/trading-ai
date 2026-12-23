@@ -409,6 +409,11 @@ class DecisionEngine:
             return decision
 
         portfolio = self._portfolio.snapshot(self._broker)
+        if portfolio.equity <= 0:
+            # A failed read shows as no money: the risk manager would call that
+            # a 100% drawdown and halt until someone pressed Resume.
+            decision.skipped = "account unavailable"
+            return decision
         risk_result = self._risk.evaluate(
             signal      = signal,
             portfolio   = portfolio,
