@@ -148,3 +148,30 @@ def test_dashboard_gets_a_password_the_owner_can_read(
     # A second run keeps it.
     assert cfg.ensure_dashboard_password(env, password) == password
     assert env.read_text(encoding="utf-8").count("TRADING_DASHBOARD_PASSWORD") == 1
+
+
+def test_the_phone_address_is_saved_once(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    assert cfg.ensure_public_url(env, "", lambda: None) is None and not env.exists()
+    url = "https://laptop.tail1234.ts.net"
+    assert cfg.ensure_public_url(env, "", lambda: url) == url
+    assert env.read_text(encoding="utf-8") == f"TRADING_API_PUBLIC_URL={url}\n"
+    assert cfg.ensure_public_url(env, "https://mine.ts.net", lambda: url) == "https://mine.ts.net"
+
+
+def test_paired_phones_are_counted(tmp_path: Path) -> None:
+    from trading_ai.api.devices import DeviceRegistry
+    from trading_ai.storage import TradingStore
+
+    db = f"sqlite:///{(tmp_path / 't.db').as_posix()}"
+    env = {"TRADING_AI_DATABASE_URL": db}
+    assert cfg.paired_phones(env) == 0                 # no database yet
+    store = TradingStore(db)
+    registry = DeviceRegistry(store.engine)
+    code = registry.create_pairing_code("Phone", frozenset({"read"}))
+    assert cfg.paired_phones(env) == 0                 # a code is not a phone
+    device, _token = registry.redeem(code.code)
+    assert cfg.paired_phones(env) == 1
+    registry.revoke(device.device_id)
+    assert cfg.paired_phones(env) == 0
+    store.engine.dispose()

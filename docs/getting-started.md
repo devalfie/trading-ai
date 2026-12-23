@@ -39,6 +39,30 @@ cd C:\trading-ai
 powershell -ExecutionPolicy Bypass -File deploy\windows\check.ps1
 ```
 
+## Your phone (optional)
+
+The Android app shows the practice account on your phone. It is not in an app store, so it has to
+be built and installed first: see [android.md](android.md).
+
+1. Install [Tailscale](https://tailscale.com/download) on the laptop and the phone, and sign in to
+   the same account on both. It is a private link between your own devices.
+2. On the laptop, run `setup.ps1` again (see "Everyday" below). It saves the laptop's address and
+   asks whether your Tailscale devices may reach the app service. Answer `Y`. If Tailscale asks you
+   to turn on HTTPS certificates, follow the link it prints and run `setup.ps1` once more.
+3. In an administrator PowerShell:
+
+   ```powershell
+   cd C:\trading-ai
+   .venv\Scripts\trading-ai pair --name "My phone"
+   ```
+
+4. In the app: **Settings → Pair with QR code**, and scan it. The code works once, for 5 minutes.
+
+A paired phone can only look. `check.ps1` shows how many phones are paired. Lost a phone? Run
+`.venv\Scripts\trading-ai devices list`, then `devices revoke` with its id.
+
+Never open a port on your router or firewall for this, and do not use `tailscale funnel`.
+
 ## What to expect
 
 * The practice account holds **$100,000 of pretend dollars**. The app does not show pounds. Divide
