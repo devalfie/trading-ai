@@ -48,9 +48,9 @@ def test_signal_refuses_a_jump_in_the_last_price():
 
 
 def test_signal_accepts_a_long_weekend_but_not_a_mid_month_close():
-    closes = {f: rising().loc[:"2022-05-27"] for f in uk.FUNDS}
+    closes = {f: rising().loc[:"2022-05-30"] for f in uk.FUNDS}
     assert uk.target_weights(closes, pd.Timestamp("2022-06-15"))["IGUS.L"] == uk.WEIGHT
-    closes = {f: rising().loc[:"2022-05-26"] for f in uk.FUNDS}
+    closes = {f: rising().loc[:"2022-05-27"] for f in uk.FUNDS}
     with pytest.raises(ValueError, match="stop before"):
         uk.target_weights(closes, pd.Timestamp("2022-06-15"))
 
