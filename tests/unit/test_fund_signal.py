@@ -10,7 +10,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from trading_ai.notify.background import BackgroundNotifier
 from trading_ai.notify.base import MemoryNotifier
+from trading_ai.notify.webpush import CombinedNotifier
 from trading_ai.portfolio.fund_signal import (
     FUNDS,
     FundSignal,
@@ -94,6 +96,20 @@ def test_a_failed_send_is_retried_with_the_same_signal(tmp_path: Path) -> None:
     phone = MemoryNotifier()
     assert _signal(tmp_path, {}, phone).run(NOW)     # no new download needed
     assert "IGUS, IGWD" in phone.alerts[0].message
+
+
+def test_a_queued_alert_that_never_arrives_is_not_marked_sent(tmp_path: Path) -> None:
+    class Down(MemoryNotifier):
+        def send(self, alert: object) -> bool:
+            return False
+
+    queued = BackgroundNotifier(Down())
+    for wrapped in (queued, CombinedNotifier(queued, BackgroundNotifier(Down())), None):
+        assert not _signal(tmp_path, _closes(), wrapped).run(NOW)  # type: ignore[arg-type]
+    assert "sent" not in (tmp_path / "signals.jsonl").read_text("utf-8")
+    phone = MemoryNotifier()
+    assert _signal(tmp_path, _closes(), BackgroundNotifier(phone)).run(NOW)  # type: ignore[arg-type]
+    assert len(phone.alerts) == 1
 
 
 def test_the_tick_does_not_wait_and_does_not_repeat_at_once(tmp_path: Path) -> None:

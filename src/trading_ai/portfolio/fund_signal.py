@@ -23,7 +23,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 from loguru import logger
 
+from trading_ai.notify.background import BackgroundNotifier
 from trading_ai.notify.base import Alert, Notifier
+from trading_ai.notify.webpush import CombinedNotifier
 from trading_ai.research import uk_trend
 
 FUNDS = tuple(uk_trend.FUNDS)
@@ -112,18 +114,30 @@ def yahoo_closes(symbol: str, start: datetime, end: datetime) -> pd.Series:
     return close[~close.index.duplicated(keep="last")]
 
 
+def _direct(notifier: Notifier | None) -> Notifier | None:
+    """
+    The senders behind any background queue. A queue answers True on accepting an
+    alert; this runs on its own thread and needs to know it reached the phone.
+    """
+    if isinstance(notifier, BackgroundNotifier):
+        return _direct(notifier.inner)
+    if isinstance(notifier, CombinedNotifier):
+        return CombinedNotifier(*(x for n in notifier.notifiers if (x := _direct(n))))
+    return notifier
+
+
 class FundSignal:
     """
     Parameters
     ----------
-    notifier : where the phone message goes (None = only recorded)
+    notifier : where the phone message goes (None = recorded, and sent once there is one)
     record   : the JSON lines file of past signals
     fetch    : daily closes for one fund, indexed by London date
     """
 
     def __init__(self, notifier: Notifier | None, record: Path,
                  fetch: Fetch = yahoo_closes) -> None:
-        self.notifier = notifier
+        self.notifier = _direct(notifier)
         self.record = record
         self.fetch = fetch
         self._next_try: datetime | None = None
@@ -167,8 +181,8 @@ class FundSignal:
         previous = next((x for x in reversed(signals) if x["month"] < month), None)
         alert = compose(record, previous)
         logger.info(f"{alert.title}. {alert.message}")
-        if self.notifier is not None and not self.notifier.send(alert):
-            return False        # try again later, from the saved signal
+        if self.notifier is None or not self.notifier.send(alert):
+            return False        # not on the phone yet: try again, from the saved signal
         self._append({"month": month, "sent": True})
         return True
 
