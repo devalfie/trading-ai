@@ -142,3 +142,53 @@ def test_tax_reports_and_strategy_ledger_see_no_gain_from_a_split() -> None:
     position = book.positions[("s", "AAPL")]
     assert (position.qty, position.avg) == (Decimal(40), Decimal(100))
     assert sum(book.unrealised().values()) == 0
+
+
+def test_broker_restating_before_the_feed_lists_the_split_holds_the_stop(tmp_path: Any) -> None:
+    b, rec, exits, _ = held(tmp_path)
+    listed: list[bool] = []
+    alerts: list[bool] = []
+
+    class Real:
+        def get_position(self, sym: str) -> Any:
+            return b.get_position(sym)
+
+        def get_positions(self) -> Any:
+            return b.get_positions()
+
+        def get_account(self) -> Any:
+            return b.get_account()
+
+    def late(sym: str) -> pd.Series:
+        return feed()(sym) if listed else pd.Series(dtype=float)
+
+    adjuster = SplitAdjuster(Real(), exits, rec, late,
+                             alert=lambda _m, _s, urgent: alerts.append(urgent))
+    adjuster(NOW)
+    assert not exits.on_hold("AAPL")
+    b.apply_split("AAPL", 4.0)                 # the broker knows first
+    b.set_price("AAPL", 100.0)
+    adjuster(NOW + timedelta(minutes=1))
+    adjuster(NOW + timedelta(minutes=2))
+    assert exits.check(b.get_positions(), b.get_latest_price, lambda *_: None) == []
+    assert exits.on_hold("AAPL") and alerts == [True]
+
+    listed.append(True)                        # the feed catches up
+    adjuster(NOW + timedelta(minutes=3))
+    assert not exits.on_hold("AAPL")
+    assert exits.levels("AAPL").stop_loss == 90.0  # type: ignore[union-attr]
+
+
+def test_buying_more_is_not_mistaken_for_a_split(tmp_path: Any) -> None:
+    b, rec, exits, _ = held(tmp_path)
+
+    class Real:
+        def get_position(self, sym: str) -> Any:
+            return b.get_position(sym)
+
+        def get_positions(self) -> Any:
+            return b.get_positions()
+
+    b.submit_order(Order(symbol="AAPL", side=OrderSide.BUY, quantity=10))  # not yet recorded
+    SplitAdjuster(Real(), exits, rec, lambda _s: pd.Series(dtype=float))(NOW)
+    assert not exits.on_hold("AAPL")
