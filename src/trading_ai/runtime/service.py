@@ -36,8 +36,8 @@ from typing import Any
 import pandas as pd
 from loguru import logger
 
-from trading_ai.core.models import Signal, TimeFrame
-from trading_ai.engine.exits import MAX_QUOTE_AGE, Quote
+from trading_ai.core.models import OrderSide, Signal, TimeFrame
+from trading_ai.engine.exits import CONFIRM_WINDOW, MAX_QUOTE_AGE, Quote
 from trading_ai.runtime.bars import closed_bars
 from trading_ai.runtime.calendar import MarketCalendar
 from trading_ai.runtime.scheduler import BarScheduler, ScheduleConfig
@@ -190,6 +190,7 @@ class TradingService:
         self._quote_seen: dict[str, datetime] = {}     # last fresh price per held symbol
         self._quote_alerted: set[str] = set()
         self._stops_restored = False
+        self._last_mark: dict[str, Quote] = {}     # paper marks between bars
 
     # ── lifecycle ────────────────────────────────────────────
 
@@ -321,7 +322,8 @@ class TradingService:
     def check_exits_between_bars(self) -> list[str]:
         """
         Sell-only pass over held positions that have saved stop/target levels and
-        an open market. Makes no broker or data calls when there are none. Does
+        an open market, then the circuit breaker: on daily bars it would
+        otherwise look at the account once a day. Makes no broker or data calls when there are none. Does
         nothing without the engine lease. Never raises.
         """
         try:
@@ -331,10 +333,13 @@ class TradingService:
             self._restore_stops()
             now = self._now()
             self._adjust(now)
-            symbols = sorted(s for s, lv in self.engine.exits.all_levels().items()
-                             if not lv["broker_managed"] and self.calendar.is_open(s, now))
+            held = {s: lv for s, lv in self.engine.exits.all_levels().items()
+                    if self.calendar.is_open(s, now)}
+            symbols = sorted(s for s, lv in held.items() if not lv["broker_managed"])
             if not symbols:
                 self._watch_quotes([], {}, now)    # market shut: yesterday's clock stops
+                if held:                           # the broker holds these stops
+                    self._check_breaker_now({})
                 return []
             try:
                 quotes = self._quotes(symbols)
@@ -347,10 +352,41 @@ class TradingService:
             placed = self.engine.sync_broker_stops()
             if closed or placed:
                 self._sync()
+            self._check_breaker_now(quotes)
             return closed
         except Exception as exc:
             logger.warning(f"Between-bar exit check failed: {exc}")
             return []
+
+    def _check_breaker_now(self, quotes: dict[str, Quote]) -> None:
+        """Run the account circuit breaker on current values. It only pauses."""
+        try:
+            self._mark_paper(quotes)
+            self.engine.check_risk()
+        except Exception as exc:
+            logger.warning(f"Between-bar circuit breaker check failed: {exc}")
+
+    def _mark_paper(self, quotes: dict[str, Quote]) -> None:
+        """
+        The built-in paper account only knows the prices it is told. Like the
+        exits, take two successive fresh quotes: the one that hurts less is
+        used, so a single bad print can't pause trading.
+        """
+        mark = getattr(self.engine.broker, "set_price", None)
+        if mark is None or not quotes:
+            return
+        now = self._now()
+        for pos in self.engine.broker.get_positions():
+            quote = quotes.get(pos.symbol)
+            if (quote is None or not quote.price > 0
+                    or not -MAX_QUOTE_AGE <= now - quote.at <= MAX_QUOTE_AGE):
+                continue
+            last = self._last_mark.get(pos.symbol)
+            self._last_mark[pos.symbol] = quote
+            if last is None or not timedelta(0) < quote.at - last.at <= CONFIRM_WINDOW:
+                continue
+            kinder = max if pos.side == OrderSide.BUY else min
+            mark(pos.symbol, kinder(quote.price, last.price))
 
     # ── blindness: no data must never be silent ──────────────
 
