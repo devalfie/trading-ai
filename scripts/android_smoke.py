@@ -83,6 +83,20 @@ def tap(pattern: str, *, last: bool = False) -> None:
     adb("shell", "input", "tap", str(x), str(y))
 
 
+def open_tab(tab: str, expected: str) -> None:
+    """Tap a tab. A tap that does nothing is reported, then tried again."""
+    for attempt in range(1, 4):
+        tap(f"^{tab}$")
+        try:
+            wait_for(expected, timeout=20)
+            return
+        except RuntimeError:
+            x, y = next((x, y) for text, x, y in screen() if text == tab)
+            print(f"NOT OK  tap {attempt} on {tab} at {x},{y} of "
+                  f"{adb('shell', 'wm', 'size').strip()} did nothing", flush=True)
+    raise RuntimeError(f"the {tab} tab never opened")
+
+
 def step(message: str) -> None:
     print(f"OK  {message}", flush=True)
 
@@ -230,8 +244,7 @@ def check_app(apk: str, link: str, token: str) -> None:
                           ("History", r"No closed trades|Trades|In / out"),
                           ("Activity", r"Live: new entries"),
                           ("Overview", r"^Equity$")):
-        tap(f"^{tab}$")
-        wait_for(expected)
+        open_tab(tab, expected)
         errors = [t for t, _, _ in screen() if "didn't load" in t or "Try again" in t]
         if errors:
             raise RuntimeError(f"{tab} shows an error: {[t for t, _, _ in screen()]}")
