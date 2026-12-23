@@ -47,3 +47,13 @@ def test_failed_exit_is_reported_once_until_it_works() -> None:
     broker.close_position = close                    # type: ignore[method-assign]
     eng._close_position("AAPL", "stop-loss")
     assert broker.get_position("AAPL") is None and len(critical(eng, "error")) == 1
+
+
+def test_a_sell_that_fills_during_the_check_is_not_reported() -> None:
+    eng, broker = _engine()
+    eng.on_bar("AAPL", BAR)
+    listed = broker.get_positions()
+    eng.emergency_stop("test")
+    broker.get_positions = lambda: listed            # read just before the fill
+    eng._report_still_open("")
+    assert not any("could not close" in m for m in critical(eng, "kill"))
