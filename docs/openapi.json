@@ -1419,6 +1419,9 @@
           "avg_entry_price": {
             "title": "Avg Entry Price"
           },
+          "broker_stop": {
+            "title": "Broker Stop"
+          },
           "last_price": {
             "title": "Last Price"
           },
@@ -1743,6 +1746,15 @@
           },
           "controls_enabled": {
             "title": "Controls Enabled"
+          },
+          "drawdown_floor": {
+            "title": "Drawdown Floor"
+          },
+          "drawdown_from_high": {
+            "title": "Drawdown From High"
+          },
+          "floor_blocked": {
+            "title": "Floor Blocked"
           },
           "mode": {
             "title": "Mode"
