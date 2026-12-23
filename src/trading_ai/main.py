@@ -563,24 +563,21 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         try:
             broker_instance: AbstractBroker = AlpacaBroker(base_url=alpaca_base_url)
         except Exception as exc:
-            error(f"Alpaca broker setup failed: {exc}")
-            return
+            _start_failed(f"Alpaca broker setup failed: {exc}")
     else:
         broker_instance = PaperBroker(initial_capital=capital)
 
     try:
         broker_instance.connect()
     except Exception as exc:
-        error(f"Broker connection failed: {exc}")
-        return
+        _start_failed(f"Broker connection failed: {exc}")
 
     broker: AbstractBroker = broker_instance
     if broker_name != "paper":
         try:
             capital = _account_capital(broker)
         except Exception as exc:
-            error(f"Could not read the account's equity: {exc}")
-            return
+            _start_failed(f"Could not read the account's equity: {exc}")
         info(f"Account  : ${capital:,.2f} equity (limits are measured from this)")
 
     recorder = None
@@ -1099,6 +1096,18 @@ def _apply_governance(governance: Any, routers: dict[str, Any]) -> None:
                 set_mode(sid, governance.mode_for(sid) or StrategyMode.SHADOW)
     except Exception as exc:  # gates must never stop the trading loop
         warn(f"Promotion gates check failed: {exc}")
+
+
+def _start_failed(message: str) -> None:
+    """
+    Give up on starting: say why on screen and in the log file (the appliance
+    keeps only the log), and exit non-zero so whatever started us knows.
+    """
+    from loguru import logger
+
+    error(message)
+    logger.error(message)
+    sys.exit(1)
 
 
 def _account_capital(broker: Any) -> float:
