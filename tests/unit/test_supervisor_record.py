@@ -46,3 +46,16 @@ def test_market_scan_runs_once_per_session_and_retries_until_finished(monkeypatc
     assert sup.scan_due(10_000.0)
     assert sup.scan_market() is True
     assert not sup.scan_due(20_000.0)   # this session is done
+
+
+def test_a_written_record_leaves_a_report_to_read(monkeypatch):
+    commands = []
+
+    def run(cmd, **_):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "Recorded", "")
+
+    monkeypatch.setattr(supervisor.subprocess, "run", run)
+    assert supervisor.Supervisor().record_forward() is True
+    assert commands[1][-3:-1] == ["report", "--out"]
+    assert commands[1][-1].endswith("forward_report.md")

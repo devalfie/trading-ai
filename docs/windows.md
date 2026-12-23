@@ -99,6 +99,9 @@ logs in.
   trade from it yet.
 * **Forward record**, hourly attempts, one entry per trading day: the orders each strategy
   intends, written before the outcome. `python scripts\forward_report.py report` shows it.
+  After each new day the appliance also saves it to `data\forward_report.md`, with a
+  comparison in pounds (cash at Bank Rate, and a fund plus cash). Set
+  `TRADING_UK_BANK_RATE` when the Bank of England changes the rate.
 * **Backup**, daily, into `data\backups`, each followed by a restore into a
   scratch copy. A backup on the same disk does not survive losing the laptop, so
   set `TRADING_AI_BACKUP_COPY_DIR` in `.env` to a folder somewhere else (a USB

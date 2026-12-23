@@ -138,6 +138,7 @@ masked as `***` in every log line.
 | `TRADING_SLEEVE_PCT` | `0.20` |  | Share of the account in the fund mix. |
 | `TRADING_SLEEVE_FUNDS` | `SPY:0.6,AGG:0.4` |  | The funds in the mix and their weights. |
 | `TRADING_FUND_SIGNAL_ENABLED` | `false` |  | Phone message each month saying which funds a trend rule would hold. Never trades. |
+| `TRADING_UK_BANK_RATE` | `4.0` |  | Bank Rate in per cent, for the forward record's pound yardsticks. |
 | `TRADING_SWEEP_ENABLED` | `true` |  | Built-in paper account only: idle cash earns a T-bill ETF's total return. |
 | `TRADING_SWEEP_SYMBOL` | `SGOV` |  | Fund the sweep follows. |
 
