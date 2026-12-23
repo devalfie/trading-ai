@@ -71,6 +71,22 @@ def sim_service(engine: Any, provider: Any, clock: Callable[[], datetime],
                           monotonic=lambda: 0.0, sleep=lambda _s: None)
 
 
+def _days_spanned(tape: dict[str, pd.DataFrame], bars: int | None) -> int:
+    """Calendar days needed to hold ``bars`` consecutive bars anywhere on the tape.
+
+    Stocks trade a few hours a day, five days a week, so the number of bars in a
+    stretch of time can't be worked out from the bar size alone.
+    """
+    longest = timedelta()
+    for df in tape.values():
+        if df.empty:
+            continue
+        n = min(bars or len(df), len(df))
+        spans = df.index[n - 1:] - df.index[:len(df) - n + 1]
+        longest = max(longest, spans.max().to_pytimedelta())
+    return longest.days + 7     # room for a holiday before the newest bar
+
+
 class SimRunner:
     """
     Replay history through ``TradingService.run_cycle`` — the live loop — with a
@@ -87,7 +103,7 @@ class SimRunner:
     warmup_bars    : bars of history before the first cycle.
     max_history    : newest bars handed to the engine each cycle.
     history_days   : the service's fetch window (default: long enough for
-                     ``max_history`` daily bars).
+                     ``max_history`` bars; intraday, measured on the tape).
     """
 
     def __init__(
@@ -112,6 +128,7 @@ class SimRunner:
         self._warmup = warmup_bars
         self._max_history = max_history
         bars = max_history or 100_000
+        self._explicit_history = history_days is not None
         self._history_days = history_days or max(
             1, int(timedelta(seconds=bars * timeframe.seconds * 1.6).days) + 7)
 
@@ -122,6 +139,9 @@ class SimRunner:
         tape = provider.tape   # normalised (UTC, sorted), untrimmed
         index = sorted(set().union(*(df.index for df in tape.values())))
         clock = SimClock(index[0])
+        history_days = self._history_days
+        if not self._explicit_history and self._tf.seconds < TimeFrame.D1.seconds:
+            history_days = max(history_days, _days_spanned(tape, self._max_history))
         result = SimResult()
 
         def record(order: Order) -> None:
@@ -131,7 +151,7 @@ class SimRunner:
                            clock=clock.now, on_submit=record)
         broker.connect()
         engine = self._factory(broker, clock.now)
-        service = sim_service(engine, provider, clock.now, self._tf, self._history_days)
+        service = sim_service(engine, provider, clock.now, self._tf, history_days)
 
         last = len(index) - (1 if self._timing == "next_open" else 0)
         curve: list[tuple[datetime, float]] = []
