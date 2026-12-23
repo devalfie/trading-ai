@@ -10,7 +10,9 @@ ledger, before any new price is acted on.
 On a real broker (Alpaca) the broker changes the share count itself; only our
 stops and ledger are adjusted, and only once the broker shows the new count.
 Until a known split is applied, the symbol's stops are on hold (they are in
-the old prices) and an urgent alert says so.
+the old prices) and an urgent alert says so. The same happens when the broker
+restates a position like a split (share count up, average price down by the
+same factor) before the free feed lists one.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ class Holding:
     symbol: str
     quantity: float
     opened: date | None
+    price: float | None = None     # average entry price in our records
 
 
 class SplitAdjuster:
@@ -64,6 +67,7 @@ class SplitAdjuster:
         self._checked: dict[str, datetime] = {}
         self._warned: set[str] = set()
         self._on_hold: set[str] = set()
+        self._unlisted: set[str] = set()      # restated by the broker, not by the feed
         self._failed: dict[str, datetime] = {}
         self._done: set[tuple[str, date]] = set()    # used when nothing is recorded
 
@@ -111,11 +115,40 @@ class SplitAdjuster:
             except Exception as exc:  # noqa: BLE001 - never stop the trading cycle
                 logger.warning(f"Splits: could not check {sym}: {exc}")
                 self._failed[sym] = now
+        self._watch_broker()
 
     def _release(self, sym: str) -> None:
         self._on_hold.discard(sym)
         self._warned.discard(sym)
-        self.exits.release(sym)
+        if sym not in self._unlisted:
+            self.exits.release(sym)
+
+    def _watch_broker(self) -> None:
+        """A real broker may restate the shares before the feed lists the split."""
+        if self.recorder is None or getattr(self.broker, "apply_split", None) is not None:
+            return
+        try:
+            positions = {p.symbol: p for p in self.broker.get_positions()}
+        except Exception as exc:  # noqa: BLE001 - keep whatever is on hold
+            logger.warning(f"Splits: could not list positions: {exc}")
+            return
+        looks_split = {h.symbol for h in self._holdings()
+                       if _looks_split(h, positions.get(h.symbol))}
+        for sym in self._unlisted - looks_split:
+            self._unlisted.discard(sym)
+            if sym not in self._on_hold:
+                self.exits.release(sym)
+        for sym in looks_split:
+            self._checked.pop(sym, None)      # ask the feed again next time
+            self.exits.hold(sym)
+            if sym in self._unlisted:
+                continue
+            self._unlisted.add(sym)
+            message = (f"{sym} looks split at the broker but the split feed does not list it "
+                       "yet. Its stop-loss is on hold: check the position")
+            logger.warning(message)
+            if self.alert is not None and sym not in self._warned:
+                self.alert(message, sym, True)
 
     def _warn(self, sym: str, ratio: float, ex: date) -> None:
         if sym in self._warned:
@@ -130,7 +163,7 @@ class SplitAdjuster:
     def _holdings(self) -> list[Holding]:
         try:
             if self.recorder is not None:
-                return [Holding(s, lot.quantity, lot.opened_at.date())
+                return [Holding(s, lot.quantity, lot.opened_at.date(), lot.avg_price)
                         for s, lot in self.recorder.open_lots().items()]
             return [Holding(p.symbol, p.quantity, p.opened_at.date() if p.opened_at else None)
                     for p in self.broker.get_positions()]
@@ -165,6 +198,16 @@ class SplitAdjuster:
         if self.alert is not None:
             self.alert(message, sym, False)
         return True
+
+
+def _looks_split(held: Holding, position: Any) -> bool:
+    """Share count changed by a factor and average price by its inverse."""
+    if position is None or not held.price or held.quantity <= 0:
+        return False
+    factor = position.quantity / held.quantity
+    if not math.isfinite(factor) or factor <= 0 or abs(factor - 1) < 0.2:
+        return False
+    return math.isclose(position.avg_entry_price * factor, held.price, rel_tol=0.01)
 
 
 def yfinance_splits(symbol: str) -> pd.Series:
