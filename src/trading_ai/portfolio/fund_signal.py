@@ -141,6 +141,7 @@ class FundSignal:
         self.record = record
         self.fetch = fetch
         self._next_try: datetime | None = None
+        self._sent = ""          # month already on the phone, even if noting it failed
         self._worker: threading.Thread | None = None
 
     def tick(self, now: datetime) -> None:
@@ -165,7 +166,7 @@ class FundSignal:
         local = now.astimezone(LONDON)
         month = local.strftime("%Y-%m")
         lines = self._lines()
-        if any(x.get("sent") and x.get("month") == month for x in lines):
+        if self._sent == month or any(x.get("sent") and x["month"] == month for x in lines):
             return False
         signals = [x for x in lines if "hold" in x]
         record = next((x for x in signals if x["month"] == month), None)
@@ -183,6 +184,7 @@ class FundSignal:
         logger.info(f"{alert.title}. {alert.message}")
         if self.notifier is None or not self.notifier.send(alert):
             return False        # not on the phone yet: try again, from the saved signal
+        self._sent = month
         self._append({"month": month, "sent": True})
         return True
 
@@ -205,17 +207,26 @@ class FundSignal:
         if not self.record.exists():
             return []
         out = []
-        for line in self.record.read_text(encoding="utf-8").splitlines():
+        for line in self.record.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
-                out.append(json.loads(line))
+                entry = json.loads(line)
             except ValueError:
+                entry = None
+            if isinstance(entry, dict) and isinstance(entry.get("month"), str):
+                out.append(entry)
+            else:
                 logger.warning("Monthly fund signal: skipping an unreadable record line")
         return out
 
     def _append(self, entry: dict[str, Any]) -> None:
         self.record.parent.mkdir(parents=True, exist_ok=True)
-        with self.record.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+        with self.record.open("a+b") as fh:
+            end = fh.seek(0, os.SEEK_END)
+            if end:
+                fh.seek(end - 1)
+                if fh.read(1) != b"\n":     # a write cut short: keep ours on its own line
+                    fh.write(b"\n")
+            fh.write((json.dumps(entry) + "\n").encode())
 
 
 def enabled(env: Mapping[str, str] | None = None) -> bool:

@@ -192,3 +192,18 @@ def test_cli_check_fails_on_broken_db(live: str) -> None:
     r = CliRunner().invoke(db, ["check", "--db", live])
     assert r.exit_code == 1
     assert os.environ.get("TRADING_NOTIFY_NTFY_TOPIC") is None
+
+
+def test_lost_interest_records_fail_the_drill(live: str, tmp_path: Path) -> None:
+    store = TradingStore(live)
+    store.record_income(run_id="r", book="paper:main", source="interest", amount=12.0)
+    store.dispose()
+    bdir = tmp_path / "backups"
+    _backup(live, bdir)
+    store = TradingStore(live)
+    with store.engine.begin() as conn:      # live lost rows after the backup
+        conn.execute(delete(s.income))
+    store.dispose()
+    result = drill.run_drill(live, bdir)
+    bad = {st.name: st.detail for st in result.steps if not st.ok}
+    assert "income" in bad.get("not ahead of live", "")

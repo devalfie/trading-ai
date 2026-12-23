@@ -50,7 +50,8 @@ from typing import Any
 DEFAULT_MAX_AGE_HOURS = 26.0
 # Tables that only ever grow (retention keeps them forever): a backup holding
 # more rows than live means it came from another database, or live lost data.
-APPEND_ONLY = ("orders", "fills", "trades", "audit_log", "funding_ledger", "funding_transfers")
+APPEND_ONLY = ("orders", "fills", "trades", "audit_log", "funding_ledger", "funding_transfers",
+               "income")
 
 
 def load_backup_module() -> ModuleType:
