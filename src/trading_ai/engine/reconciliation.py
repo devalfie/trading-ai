@@ -145,6 +145,8 @@ class Reconciler:
 
     # ── every cycle ─────────────────────────────────────────
 
+    _unreadable = False
+
     def check(self) -> ReconciliationReport:
         report = ReconciliationReport(checked_at=datetime.now(UTC))
         try:
@@ -157,8 +159,15 @@ class Reconciler:
         except Exception as exc:  # noqa: BLE001
             # A broker outage is not a mismatch; don't strike.
             report.error = f"{type(exc).__name__}: {exc}"
+            if not self._unreadable:     # once per outage, not every check
+                self._unreadable = True
+                logger.warning(f"Reconciliation: positions can't be read ({report.error})")
             self.last_report = report
             return report
+
+        if self._unreadable:
+            self._unreadable = False
+            logger.info("Reconciliation: positions can be read again")
 
         if report.diffs:
             self._strikes += 1
