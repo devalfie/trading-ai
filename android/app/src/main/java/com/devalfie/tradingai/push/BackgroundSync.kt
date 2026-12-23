@@ -53,16 +53,25 @@ class BackgroundSync(context: Context, params: WorkerParameters) : CoroutineWork
             Result.success()
         } catch (e: ApiException) {
             if (e.status >= 500) checkOutage(ctx, prefs, ok = false)
-            if (e.status == 401) Result.success() else Result.retry() // a revoked token: stay quiet
+            if (e.status == 401) Result.success() else afterFailure(prefs) // a revoked token: stay quiet
         } catch (e: java.io.IOException) {
             WidgetUpdater.updateAll(ctx) // shows the cached data as stale
             checkOutage(ctx, prefs, ok = false)
-            Result.retry()
+            afterFailure(prefs)
         }
     }
 
+    /**
+     * With alerts on, keep the 15-minute schedule: a retry backs off for up to 5 hours, which
+     * would leave the outage alert up, and new alerts late, long after the engine is back.
+     */
+    private fun afterFailure(prefs: AlertPrefs): Result = if (prefs.enabled) Result.success() else Result.retry()
+
     private fun checkOutage(ctx: Context, prefs: AlertPrefs, ok: Boolean) {
-        if (!prefs.enabled) return
+        if (!prefs.enabled) {
+            prefs.outage = AlertRules.Outage() // an old start time would alert at once when re-enabled
+            return
+        }
         val (next, alert) = AlertRules.outage(prefs.outage, ok, System.currentTimeMillis())
         if (ok && prefs.outage.alerted) Alerts.cancel(ctx, AlertRules.OUTAGE_ALERT_ID)
         alert?.let { Alerts.post(ctx, it) }
