@@ -15,6 +15,7 @@ from pydantic import BaseModel, field_serializer
 
 from trading_ai.brokers.base import AccountInfo
 from trading_ai.core.models import PortfolioSnapshot, Position, Trade
+from trading_ai.data.fx import Rate
 
 
 def _iso_utc(dt: datetime | None) -> str | None:
@@ -29,6 +30,16 @@ class _UtcModel(BaseModel):
     @field_serializer("*", when_used="json")
     def _ser(self, v: object) -> object:
         return _iso_utc(v) if isinstance(v, datetime) else v
+
+
+class PoundsOut(BaseModel):
+    """Approximate pounds at one day's exchange rate. For display only."""
+
+    rate: float                 # dollars per pound
+    rate_date: str              # YYYY-MM-DD
+    equity: float
+    cash: float
+    total_pnl: float            # today's rate, so it ignores currency moves since the start
 
 
 class AccountOut(_UtcModel):
@@ -46,10 +57,19 @@ class AccountOut(_UtcModel):
     open_positions: int
     mode: Literal["paper", "live"]
     as_of: datetime
+    gbp: PoundsOut | None = None    # absent for non-dollar accounts or with no recent rate
 
     @classmethod
-    def build(cls, acct: AccountInfo, snap: PortfolioSnapshot, paper: bool) -> AccountOut:
+    def build(cls, acct: AccountInfo, snap: PortfolioSnapshot, paper: bool,
+              rate: Rate | None = None) -> AccountOut:
+        gbp = None
+        if rate is not None and acct.currency == "USD":
+            gbp = PoundsOut(rate=round(rate.dollars_per_pound, 4), rate_date=rate.day.isoformat(),
+                            equity=round(rate.pounds(acct.equity), 2),
+                            cash=round(rate.pounds(acct.cash), 2),
+                            total_pnl=round(rate.pounds(snap.total_pnl), 2))
         return cls(
+            gbp=gbp,
             account_id=acct.account_id,
             currency=acct.currency,
             cash=acct.cash,

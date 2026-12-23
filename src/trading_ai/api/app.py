@@ -69,6 +69,7 @@ from trading_ai.api.schemas import (
 )
 from trading_ai.api.trades import BrokerFillsTradeSource, TradeSource
 from trading_ai.core.models import Trade
+from trading_ai.data.fx import PoundRate
 from trading_ai.engine.decision_engine import DecisionEngine
 from trading_ai.funding.models import FundingError
 from trading_ai.risk import policy
@@ -123,6 +124,7 @@ def create_app(
     accounts: Any | None = None,
     governance: tuple[Any, Any, str] | None = None,
     tca: Any | None = None,
+    pounds: PoundRate | None = None,
 ) -> FastAPI:
     trades_src = trade_source or BrokerFillsTradeSource(engine.broker)
 
@@ -251,7 +253,8 @@ def create_app(
     def account() -> AccountOut:
         acct = _broker_call(engine.broker.get_account, "account")
         snap = _broker_call(engine.portfolio_snapshot, "portfolio")
-        return AccountOut.build(acct, snap, engine.paper_mode)
+        return AccountOut.build(acct, snap, engine.paper_mode,
+                                pounds.current() if pounds else None)
 
     @app.get("/api/v1/positions", dependencies=read, response_model=list[PositionOut])
     def positions(book: str | None = None) -> list[PositionOut]:

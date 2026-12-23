@@ -172,6 +172,13 @@ def test_paired_phones_are_counted(tmp_path: Path) -> None:
     assert cfg.paired_phones(env) == 0                 # a code is not a phone
     device, _token = registry.redeem(code.code)
     assert cfg.paired_phones(env) == 1
+    assert cfg.paired_phones(env, "control") == 0       # this one can only look
+    assert cfg.check_kill_switch(env).state == cfg.OFF
+    other = registry.create_pairing_code("Boss", frozenset({"read", "control"}))
+    boss, _token = registry.redeem(other.code)
+    assert cfg.check_kill_switch(env).state == cfg.WORKS
+    registry.revoke(boss.device_id)
+    assert cfg.check_kill_switch(env).state == cfg.OFF
     registry.revoke(device.device_id)
     assert cfg.paired_phones(env) == 0
     store.engine.dispose()

@@ -27,6 +27,7 @@
           "equity": {
             "title": "Equity"
           },
+          "gbp": {},
           "max_drawdown": {
             "title": "Max Drawdown"
           },
@@ -1484,6 +1485,40 @@
           "opened_at"
         ],
         "title": "PositionOut",
+        "type": "object"
+      },
+      "PoundsOut": {
+        "description": "Approximate pounds at one day's exchange rate. For display only.",
+        "properties": {
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "equity": {
+            "title": "Equity",
+            "type": "number"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "rate_date": {
+            "title": "Rate Date",
+            "type": "string"
+          },
+          "total_pnl": {
+            "title": "Total Pnl",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rate",
+          "rate_date",
+          "equity",
+          "cash",
+          "total_pnl"
+        ],
+        "title": "PoundsOut",
         "type": "object"
       },
       "PushIn": {

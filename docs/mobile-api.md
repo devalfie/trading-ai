@@ -16,6 +16,12 @@
 
 ## `GET /api/v1/account`
 
+`gbp` is an extra, approximate copy of the money figures in pounds: `{rate, rate_date, equity,
+cash, total_pnl}`, where `rate` is dollars per pound on `rate_date`. It is `null` for a non-dollar
+account or when there is no rate from the last four days, for example offline. `total_pnl` uses
+the same day's rate, so it ignores how the pound has moved since the trades. Show it as "about".
+
+
 Maps to `AccountInfo` + `PortfolioSnapshot`.
 
 ```json
