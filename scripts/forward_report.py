@@ -15,6 +15,7 @@ chain is broken.
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from trading_ai.research.forward import arms, recorder  # noqa: E402
 from trading_ai.research.forward import report as reporting  # noqa: E402
 from trading_ai.runtime.calendar import MarketCalendar  # noqa: E402
+from trading_ai.settings import bootstrap  # noqa: E402
 from trading_ai.storage.store import resolve_database_url  # noqa: E402
 
 
@@ -36,6 +38,7 @@ from trading_ai.storage.store import resolve_database_url  # noqa: E402
 @click.option("--db", default=None, help="Database URL [default: the trading database]")
 @click.pass_context
 def cli(ctx: click.Context, db: str | None) -> None:
+    bootstrap()      # .env and *_FILE secrets, as `trading-ai run` reads them
     logger.remove()
     logger.add(sys.stderr, level="ERROR")    # the replayed engine is chatty
     url = resolve_database_url(db)
@@ -51,14 +54,18 @@ def cli(ctx: click.Context, db: str | None) -> None:
               help="Where the market scan keeps its shortlist")
 @click.pass_obj
 def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
-    from trading_ai.data import YFinanceProvider
+    from trading_ai.data import default_provider
 
+    # Invented prices would poison a record that is only worth having if real.
+    if os.environ.get("TRADING_AI_DATA_PROVIDER", "").lower() == "synthetic":
+        click.echo("Not recorded: TRADING_AI_DATA_PROVIDER=synthetic gives invented prices")
+        sys.exit(1)
     names = [s.strip().upper() for s in symbols.split(",") if s.strip()]
     calendar, now = MarketCalendar(), datetime.now(UTC)
     try:
         shortlist = recorder.read_shortlist(scan_dir, calendar, now)
         result = recorder.record_day(
-            db_engine, YFinanceProvider(cache_ttl_seconds=0, disk_cache=False),  # type: ignore[arg-type]
+            db_engine, default_provider(cache_ttl_seconds=0, disk_cache=False),  # type: ignore[arg-type]
             names, arms.engine_candidates(), arms.benchmarks(), trend=arms.TrendRule(),
             shortlist=shortlist, pool=arms.POOL, calendar=calendar, now=now)
     except recorder.NotRecordedError as exc:
