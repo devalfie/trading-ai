@@ -377,3 +377,9 @@ def test_latest_quotes_batches_symbols_and_skips_untimed_trades() -> None:
     }
     quotes = _broker(FakeTradingClient(), data).get_latest_quotes(["AAPL", "MSFT"])
     assert quotes == {"AAPL": (123.45, T0)}
+
+
+def test_the_broker_asks_for_the_free_feed_when_none_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ALPACA_DATA_FEED", raising=False)
+    assert AlpacaBroker(api_key="k", secret_key="s")._data_feed == "iex"
+    assert AlpacaBroker(api_key="k", secret_key="s", data_feed="sip")._data_feed == "sip"

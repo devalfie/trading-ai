@@ -100,3 +100,13 @@ def test_stock_data_without_keys_is_a_config_error(monkeypatch):
 def test_env_selects_alpaca(monkeypatch):
     monkeypatch.setenv("TRADING_AI_DATA_PROVIDER", "alpaca")
     assert isinstance(default_provider(cache_ttl_seconds=5, disk_cache=True), AlpacaDataProvider)
+
+
+def test_the_free_feed_is_asked_for_when_none_is_set(monkeypatch):
+    """Alpaca serves the paid feed by default, which a free account is refused."""
+    monkeypatch.delenv("ALPACA_DATA_FEED", raising=False)
+    assert AlpacaDataProvider(api_key="k", secret_key="s")._feed == "iex"
+    monkeypatch.setenv("ALPACA_DATA_FEED", "")
+    assert AlpacaDataProvider(api_key="k", secret_key="s")._feed == "iex"
+    monkeypatch.setenv("ALPACA_DATA_FEED", "SIP")
+    assert AlpacaDataProvider(api_key="k", secret_key="s")._feed == "sip"

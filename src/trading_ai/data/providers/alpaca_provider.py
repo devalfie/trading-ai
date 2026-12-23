@@ -54,7 +54,8 @@ class AlpacaDataProvider(DataProvider):
         self._api_key = api_key or os.environ.get("ALPACA_API_KEY", "")
         self._secret_key = secret_key or os.environ.get("ALPACA_SECRET_KEY", "")
         feed = (data_feed or os.environ.get("ALPACA_DATA_FEED", "")).strip().lower()
-        self._feed = feed or None
+        # Unset means IEX: left to Alpaca it is SIP, which a free account is refused.
+        self._feed = feed or "iex"
         self._stock = stock_client
         self._crypto = crypto_client
 
