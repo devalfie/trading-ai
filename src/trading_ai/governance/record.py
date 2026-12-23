@@ -9,22 +9,23 @@ as flat days: they are real, and dropping them would inflate the Sharpe.
 Daily return = that day's change in the strategy's net P&L / its capital base
 (account capital x capital budget, supplied by the caller).
 
-The paper-vs-sim tracking error needs the same strategy's daily returns from
-the simulator (``sim.SimRunner`` replaying the same bars). That comes from a
-caller-supplied ``SimReturns`` source; without one the gate reports "no sim
-record" and fails, which is the safe answer.
+The paper-vs-sim tracking error compares the paper account with the tested
+engine replayed on the same prices (``governance/drift.py``). If that has no
+answer the gate fails, which is the safe answer. A caller may supply its own
+``SimReturns`` source instead.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy.engine import Engine
 
+from trading_ai.governance.drift import tracking
 from trading_ai.governance.ledger import ZERO, Book, Fill, latest_marks, load_fills
 
 # (strategy_id, first day, last day) -> {day: daily return}, or None when there is no sim record
@@ -42,6 +43,9 @@ class StrategyRecord:
     notional: float = 0.0
     net_pnl: float = 0.0
     sim: Mapping[date, float] | None = field(default=None)
+    # {day: (paper account, tested engine)} from governance/drift.py, or why not
+    matched: Mapping[date, tuple[float, float]] | None = field(default=None)
+    unmatched: str | None = None
 
     @property
     def returns(self) -> list[float]:
@@ -67,9 +71,12 @@ class StrategyRecord:
 
     def tracking_error(self) -> float | None:
         """Annualised std of (paper - sim) daily returns over days both have. None = no sim record."""
-        if self.sim is None:
+        if self.sim is not None:
+            diffs = [r - self.sim[d] for d, r in self.daily if d in self.sim]
+        elif self.matched is not None:
+            diffs = [paper - tested for paper, tested in self.matched.values()]
+        else:
             return None
-        diffs = [r - self.sim[d] for d, r in self.daily if d in self.sim]
         if len(diffs) < 2:
             return None
         mean = sum(diffs) / len(diffs)
@@ -139,5 +146,9 @@ class FillsRecordSource:
 
     def record(self, strategy_id: str, since: datetime, now: datetime) -> StrategyRecord:
         fills = load_fills(self.engine, self.book, until=now)
-        return build_record(fills, strategy_id, since, now, self.capital_for(strategy_id),
-                            marks_now=latest_marks(self.engine, self.book), sim=self.sim)
+        record = build_record(fills, strategy_id, since, now, self.capital_for(strategy_id),
+                              marks_now=latest_marks(self.engine, self.book), sim=self.sim)
+        if self.sim is not None:
+            return record
+        matched, why = tracking(self.engine, self.book, strategy_id, since, now)
+        return replace(record, matched=matched, unmatched=why)

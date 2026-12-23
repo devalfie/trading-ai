@@ -62,7 +62,7 @@ def metric(name: str, record: StrategyRecord) -> tuple[float | None, str | None]
         return record.max_drawdown(), None
     if name == "max_tracking_error":
         v = record.tracking_error()
-        return v, None if v is not None else "no sim record to compare with"
+        return v, None if v is not None else record.unmatched or "no sim record to compare with"
     if name == "max_cost_bps":
         v = record.cost_bps
         return v, None if v is not None else "no trades yet"
