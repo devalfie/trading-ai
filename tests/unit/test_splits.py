@@ -174,7 +174,7 @@ def test_broker_restating_before_the_feed_lists_the_split_holds_the_stop(tmp_pat
     assert exits.on_hold("AAPL") and alerts == [True]
 
     listed.append(True)                        # the feed catches up
-    adjuster(NOW + timedelta(minutes=3))
+    adjuster(NOW + timedelta(minutes=6))
     assert not exits.on_hold("AAPL")
     assert exits.levels("AAPL").stop_loss == 90.0  # type: ignore[union-attr]
 
@@ -192,3 +192,25 @@ def test_buying_more_is_not_mistaken_for_a_split(tmp_path: Any) -> None:
     b.submit_order(Order(symbol="AAPL", side=OrderSide.BUY, quantity=10))  # not yet recorded
     SplitAdjuster(Real(), exits, rec, lambda _s: pd.Series(dtype=float))(NOW)
     assert not exits.on_hold("AAPL")
+
+
+def test_an_unlisted_split_asks_the_feed_every_five_minutes_not_every_pass(tmp_path: Any) -> None:
+    b, rec, exits, _ = held(tmp_path)
+    asked: list[str] = []
+
+    class Real:
+        def get_position(self, sym: str) -> Any:
+            return b.get_position(sym)
+
+        def get_positions(self) -> Any:
+            return b.get_positions()
+
+    def never(sym: str) -> pd.Series:
+        asked.append(sym)
+        return pd.Series(dtype=float)
+
+    b.apply_split("AAPL", 4.0)
+    adjuster = SplitAdjuster(Real(), exits, rec, never)
+    for minute in range(11):
+        adjuster(NOW + timedelta(minutes=minute))
+    assert len(asked) == 3 and exits.on_hold("AAPL")
