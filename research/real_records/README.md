@@ -77,3 +77,100 @@ S&P 500 stocks 2006-08 and 2020-22. Mean yearly return:
   [write-up](https://www.quantseeker.com/p/turn-of-the-month-strategies-do-they) finds the classic
   form largely gone over the past decade and the wider one much weaker.
 - RSI-2 and IBS: practitioner backtests. I found no audited live record (not searched hard).
+
+## Dip buying filled at the close (`scripts/close_fill_study.py`)
+
+The IBS rule (buy when the close is in the bottom fifth of the day's range, sell in the top fifth) on
+one-minute SPY and QQQ bars, 2019-22, at 2 bps a side:
+
+| | SPY CAGR / worst drop | QQQ CAGR / worst drop |
+|---|---|---|
+| Filled at the signal close (ideal) | +28.2% / -10.8% | +33.7% / -11.7% |
+| Decided 15:45 New York, filled at the close | +20.2% / -11.6% | +26.0% / -12.6% |
+| A day later (what the live loop does) | +15.3% / -23.7% | +8.6% / -21.6% |
+| Buy and hold | +10.2% / -33.8% | +11.9% / -35.0% |
+
+RSI-2 (below 10, above the 200-day average) was run the same three ways and did not come close to
+holding:
+
+| | SPY CAGR / worst drop | QQQ CAGR / worst drop |
+|---|---|---|
+| Filled at the signal close | +5.2% / -8.2% | +4.3% / -8.2% |
+| Decided 15:45, filled at the close | +4.8% / -11.5% | +3.0% / -10.8% |
+| A day later | +3.6% / -7.0% | +2.9% / -8.2% |
+
+**Holdout, one run** (half SPY, half QQQ, daily bars, so filled at the signal close: the best case).
+In pounds against UK Bank Rate, which averaged 0.5%:
+
+| 7 bps a side | Dollars CAGR / Sharpe / drop | Pounds CAGR |
+|---|---|---|
+| 2009-13 rule | +11.9% / 0.86 / -13.1% | +10.4% |
+| 2009-13 buy and hold | +18.6% / 0.93 / -22.6% | +17.0% |
+| 2013-17 rule | +7.0% / 0.81 / -10.7% | +10.1% |
+| 2013-17 buy and hold | +17.5% / 1.30 / -14.3% | +20.9% |
+
+- Pass rule fixed beforehand: beat holding on Sharpe in both periods and beat Bank Rate. It beat Bank
+  Rate and **did not beat holding**. At 2 bps it won 2009-13 (1.06 against 0.93) and lost 2013-17
+  (1.09 against 1.30).
+- 2019-22 flatters it. It trades far more than holding, which matters for UK capital gains tax.
+- Not checked: whether a UK account can buy SPY or QQQ, or what currency conversion costs.
+
+## Waiting for Resume (`scripts/auto_resume_study.py`)
+
+The engine on nine tuning and crisis windows, each with next-open and next-close fills. The circuit
+breaker tripped in 2 of the 18 replays, both on 20 stocks in 2020-22.
+
+| Fills | Resume | Yearly return | Worst drop |
+|---|---|---|---|
+| Next open | never | +2.98% | -7.8% |
+| Next open | after 1 or 5 days | +1.49% | -10.4% |
+| Next open | after 20 days | +1.26% | -10.1% |
+| Next close | never | -2.28% | -8.9% |
+| Next close | after 1 or 5 days | +0.39% | -10.0% |
+| Next close | after 20 days | -0.18% | -9.8% |
+
+- **Auto-resume does not reliably pay.** It helped in one case, hurt in the other, and deepened the
+  worst drop in both. Keep waiting for Resume.
+- Two events are far too few to settle this. The 20-day runs placed many more orders (334-344
+  against about 143), which I have not explained.
+- Returns are in dollars. The pound moved enough over 2020-22 to add about 2.6 points a year to a
+  dollar account for a UK holder, more than the engine's own return.
+
+## Trying to break the dip result (`scripts/dip_break_study.py`)
+
+The same IBS rule, nothing tuned, on years and markets it had not been run on. The cells and the pass
+rule were fixed before the first run: a cell works if, at 7 bps a side and filled at the signal close
+(the best case), it beats UK Bank Rate in pounds and fewer than 5% of random timings with the same
+holding spells do as well. Survives if 8 of 12 work.
+
+| Cell | Rule, £ a year | Bank Rate | Buy and hold | Rule's worst drop | Luck p | Works |
+|---|---|---|---|---|---|---|
+| SPY 1993-2000 | +10.5% | 6.3% | +16.0% | -18% | 0.04 | yes |
+| SPY 2001-04 | -4.0% | 4.4% | -7.0% | -31% | 0.09 | no |
+| QQQ 1999-2004 | +10.4% | 4.8% | -7.7% | -53% | 0.02 | yes |
+| FTSE index 1993-2007 | -0.2% | 5.5% | +5.6% | -45% | 0.58 | no |
+| FTSE index 2008-22 | -2.2% | 0.8% | +1.0% | -50% | 0.27 | no |
+| ISF.L (London FTSE fund) 2009-22 | -5.6% | 0.5% | +4.1% | -63% | 0.92 | no |
+| DAX 1999-2007 | -5.8% | 4.9% | +6.5% | -67% | 0.86 | no |
+| DAX 2008-22 | -4.8% | 0.8% | +4.6% | -57% | 0.87 | no |
+| EXS1.DE (DAX fund) 2009-22 | -5.4% | 0.5% | +7.7% | -63% | 0.94 | no |
+| Nikkei 1993-2007 | +2.1% | 5.5% | -0.7% | -41% | 0.01 | no |
+| Nikkei 2008-22 | +3.9% | 0.8% | +5.7% | -33% | 0.08 | no |
+| 1321.T (Nikkei fund) 2009-22 | +5.8% | 0.5% | +8.0% | -36% | 0.01 | yes |
+
+- **Dropped: 3 of 12 work** (1 of 12 with next-day fills). At 2 bps a side every London and German
+  cell still loses to cash.
+- What holds up is narrow: US shares before 2001 and the Nasdaq around the 2000 crash.
+- Data: Yahoo daily prices. Yahoo's adjusted series for 1321.T goes negative, so it uses raw prices
+  without dividends (the first run showed no number for that cell). FTSE and Nikkei are price indices.
+  Some DAX bars have high equal to low.
+
+**Could it be run from the UK?** Not in a form worth running.
+- A London-listed fund can be bought by anyone, but the rule loses on the one tested (ISF.L). A London
+  fund tracking US shares closes at 11:30 New York time, so it cannot trade the US close the rule uses.
+- SPY and QQQ need a broker that sells US ETFs to UK retail customers and allows API orders. Our
+  earlier notes say Alpaca does (no ISA; not confirmed on a real UK account). Trading 212's API terms
+  ban automated trading. Interactive Brokers has an API and an ISA, but UK retail customers generally
+  cannot buy US-listed ETFs there.
+- Outside an ISA the frequent trades are taxable, and a US ETF without HMRC reporting status has its
+  gains taxed as income. Check each fund first. None of this is tax advice.
