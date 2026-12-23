@@ -10,7 +10,6 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -44,8 +43,10 @@ class ApiClient(
     private val http: OkHttpClient = defaultClient(),
 ) : TradingRepository {
 
-    private val base: HttpUrl = baseUrl.trim().trimEnd('/').toHttpUrl().also {
-        require(it.isHttps) { "The server address must start with https://" }
+    // Text, not an HttpUrl: an HttpUrl prints with a trailing slash, and "$base/api" then asks
+    // for "//api", which the server answers with 404.
+    private val base: String = baseUrl.trim().trimEnd('/').also {
+        require(it.toHttpUrl().isHttps) { "The server address must start with https://" }
     }
 
     override val controls: EngineControls? = controlToken?.takeIf { it.isNotBlank() }?.let { Controls(it) }
