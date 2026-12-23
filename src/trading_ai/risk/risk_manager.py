@@ -35,6 +35,7 @@ import math
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from enum import Enum, auto
 
 import pandas as pd
@@ -86,6 +87,15 @@ class RiskCheckResult:
 #  Risk Manager
 # ══════════════════════════════════════════════════════════════
 
+# What each limit does, for the phone alert.
+_BREACH_EFFECT = {
+    "daily_loss": "no new buys for the rest of the day",
+    "weekly_loss": "no new buys until next week",
+    "max_drawdown": "new buys are stopped until you press Resume",
+    "drawdown_floor": "new buys are stopped while the account is this far below its high",
+}
+
+
 class RiskManager:
     """
     Risk manager that checks daily/weekly P&L, drawdown and exposure,
@@ -123,6 +133,7 @@ class RiskManager:
         # Emergency stop flag
         self._emergency_stop = False
         self._stop_reason    = ""
+        self._alerted: set[tuple[str, date]] = set()     # one alert per limit per day
 
         # Historical win-rate tracking for Kelly
         self._trade_history: list[float] = []   # signed PnL per closed trade
@@ -143,6 +154,7 @@ class RiskManager:
         with self._lock:
             self._emergency_stop = False
             self._stop_reason    = ""
+            self._alerted.clear()       # hit again after a Resume: say so again
         logger.info("Emergency stop cleared")
 
     @property
@@ -213,7 +225,8 @@ class RiskManager:
         checks_run.append("daily_loss_limit")
         daily_loss_pct = -self._daily_pnl / portfolio.equity if portfolio.equity > 0 else 0
         if daily_loss_pct >= self.params.max_daily_loss_pct:
-            self._fire_breach("daily_loss", daily_loss_pct, self.params.max_daily_loss_pct)
+            self._fire_breach("daily_loss", daily_loss_pct, self.params.max_daily_loss_pct,
+                              portfolio.timestamp)
             return self._reject(
                 f"Daily loss {daily_loss_pct:.2%} >= limit {self.params.max_daily_loss_pct:.2%}",
                 checks_run,
@@ -223,7 +236,8 @@ class RiskManager:
         checks_run.append("weekly_loss_limit")
         weekly_loss_pct = -self._weekly_pnl / portfolio.equity if portfolio.equity > 0 else 0
         if weekly_loss_pct >= self.params.max_weekly_loss_pct:
-            self._fire_breach("weekly_loss", weekly_loss_pct, self.params.max_weekly_loss_pct)
+            self._fire_breach("weekly_loss", weekly_loss_pct, self.params.max_weekly_loss_pct,
+                              portfolio.timestamp)
             return self._reject(
                 f"Weekly loss {weekly_loss_pct:.2%} >= limit {self.params.max_weekly_loss_pct:.2%}",
                 checks_run,
@@ -235,14 +249,15 @@ class RiskManager:
             reason = (f"Account is {portfolio.drawdown_from_high:.2%} below its high; "
                       f"the {policy.MAX_DRAWDOWN_FROM_HIGH:.0%} floor blocks new trades")
             self._fire_breach("drawdown_floor", portfolio.drawdown_from_high,
-                              policy.MAX_DRAWDOWN_FROM_HIGH)
+                              policy.MAX_DRAWDOWN_FROM_HIGH, portfolio.timestamp)
             self.emergency_stop(reason)
             return self._reject(reason, checks_run)
 
         checks_run.append("drawdown_limit")
         max_dd_limit = self.max_drawdown_pct
         if portfolio.current_drawdown >= max_dd_limit:
-            self._fire_breach("max_drawdown", portfolio.current_drawdown, max_dd_limit)
+            self._fire_breach("max_drawdown", portfolio.current_drawdown, max_dd_limit,
+                              portfolio.timestamp)
             self.emergency_stop(f"Drawdown {portfolio.current_drawdown:.2%} > {max_dd_limit:.2%}")
             return self._reject(
                 f"Drawdown limit breached: {portfolio.current_drawdown:.2%}",
@@ -484,15 +499,19 @@ class RiskManager:
             checks_run=tuple(checks),
         )
 
-    def _fire_breach(self, breach_type: str, current: float, limit: float) -> None:
-        """Fire a RiskBreachEvent on the event bus."""
-        if self.event_bus is None:
+    def _fire_breach(self, breach_type: str, current: float, limit: float,
+                     at: datetime) -> None:
+        """Fire a RiskBreachEvent on the event bus, once per limit per day."""
+        key = (breach_type, at.date())
+        if self.event_bus is None or key in self._alerted:
             return
+        self._alerted.add(key)
         event = RiskBreachEvent(
             breach_type  = breach_type,
             breach_value = current,
             limit_value  = limit,
-            message      = f"{breach_type}: {current:.2%} vs {limit:.2%}",
+            message      = (f"{breach_type}: {current:.2%} vs {limit:.2%}, "
+                            f"{_BREACH_EFFECT[breach_type]}"),
         )
         self.event_bus.publish(event)
 
