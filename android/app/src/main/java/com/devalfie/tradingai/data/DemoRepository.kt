@@ -246,7 +246,7 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
         val today = LocalDate.ofInstant(now, ZoneOffset.UTC)
         val daily = (0 until 30).map { d ->
             val pnl = listOf(450.0, -312.6, 128.4, 0.0, 610.2, -95.5, 233.0)[d % 7] * (1 + d % 3 * 0.1)
-            DailyPnl(today.minusDays(d.toLong()).toString(), 101_200.0, 101_200.0 + pnl, 0.0, pnl, pnl / 101_200.0, pnl * 0.7, d % 4)
+            DailyPnl(today.minusDays(d.toLong()).toString(), 101_200.0, 101_200.0 + pnl, 0.0, pnl, pnl / 101_200.0, pnl * 0.7, d % 4, interest = 2.1)
         }
         return Snapshot(
             account = AccountSummary(
@@ -258,6 +258,7 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
                 PositionDto("AAPL", "buy", 50.0, 228.10, 236.45, 11_822.50, 417.50, 0.0366, 219.0, 251.0, "2026-12-11T14:31:00Z"),
                 PositionDto("MSFT", "buy", 30.0, 452.00, 447.20, 13_416.00, -144.00, -0.0106, 438.0, 480.0, "2026-12-15T15:02:00Z"),
                 PositionDto("SPY", "sell", 25.0, 611.30, 607.90, 15_197.50, 85.00, 0.0056, 622.0, 590.0, "2026-12-18T19:45:00Z"),
+                PositionDto("IEF", "buy", 40.0, 95.10, 95.62, 3_824.80, 20.80, 0.0055, 87.0, null, "2026-12-01T14:31:00Z", sleeve = true),
             ),
             trades = listOf(
                 TradeDto("t-1004", "NVDA", "buy", 40.0, 141.20, 148.75, "2026-12-16T14:35:00Z", "2026-12-18T16:10:00Z", 298.40, 0.0528, "ensemble", "tai-demo-nvda"),
@@ -284,7 +285,7 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
                 range = "all", startEquity = 100_000.0, endEquity = 104_870.15, netDeposits = 5_000.0, totalPnl = -129.85,
                 totalReturn = -0.0013, realisedPnl = 495.30, trades = 23, winRate = 0.57, avgWin = 210.0, avgLoss = 140.0,
                 profitFactor = 1.9, expectancy = 61.0, bestTrade = 620.0, worstTrade = -330.0, maxDrawdown = 0.048,
-                sharpe = 1.4, sortino = 2.1, days = 19,
+                sharpe = 1.4, sortino = 2.1, days = 19, interest = 63.0,
                 exposure = listOf(Exposure("SPY", 15_197.5, 0.145), Exposure("MSFT", 13_416.0, 0.128), Exposure("AAPL", 11_822.5, 0.113)),
                 asOf = now.toString(),
             ),

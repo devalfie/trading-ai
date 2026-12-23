@@ -81,6 +81,8 @@ class PositionOut(_UtcModel):
     opened_at: datetime | None
     # v1.5: a stop order for this position is resting at the broker (False if unknown)
     broker_stop: bool = False
+    # held by the monthly fund mix (the sleeve), not bought on a signal
+    sleeve: bool = False
 
     @classmethod
     def build(cls, p: Position) -> PositionOut:

@@ -81,6 +81,7 @@ private fun PositionRow(p: PositionDto, currency: String) {
         LabelValue("Entry", Format.money(p.avgEntryPrice, currency))
         p.lastPrice?.let { LabelValue("Last", Format.money(it, currency)) }
         LabelValue("Value", Format.money(p.marketValue, currency))
+        if (p.sleeve) LabelValue("Held by", "Monthly fund mix")
         LabelValue("Stop loss", p.stopLoss?.let { Format.money(it, currency) } ?: "None")
         if (p.brokerStop) LabelValue("Stop held at broker", "Yes")
         LabelValue("Take profit", p.takeProfit?.let { Format.money(it, currency) } ?: "None")
@@ -113,6 +114,7 @@ private fun DailyRow(d: DailyPnl, currency: String) {
             val extra = buildList {
                 add("${d.trades} trade${if (d.trades == 1) "" else "s"}")
                 add("realised ${Format.signedMoney(d.realisedPnl, currency)}")
+                if (d.interest != 0.0) add("interest ${Format.signedMoney(d.interest, currency)} (not in P&L)")
                 if (d.netFlows != 0.0) add("deposits/withdrawals ${Format.signedMoney(d.netFlows, currency)}")
             }.joinToString(" · ")
             Text(extra, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

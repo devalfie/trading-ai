@@ -44,6 +44,8 @@ data class PositionDto(
     @SerialName("opened_at") val openedAt: String? = null,
     // v1.5: a stop order is resting at the broker. False also means unknown.
     @SerialName("broker_stop") val brokerStop: Boolean = false,
+    // Held by the monthly fund mix, not bought on a signal.
+    val sleeve: Boolean = false,
 )
 
 @Serializable
@@ -109,6 +111,8 @@ data class DailyPnl(
     @SerialName("pnl_pct") val pnlPct: Double,
     @SerialName("realised_pnl") val realisedPnl: Double = 0.0,
     val trades: Int = 0,
+    // Earned on idle cash. Never part of pnl.
+    val interest: Double = 0.0,
 )
 
 @Serializable
@@ -140,6 +144,10 @@ data class Performance(
     val sortino: Double? = null,
     val days: Int = 0,
     val exposure: List<Exposure> = emptyList(),
+    // Earned on idle cash. Never part of totalPnl.
+    val interest: Double = 0.0,
+    @SerialName("sleeve_trades") val sleeveTrades: Int = 0,
+    @SerialName("sleeve_realised_pnl") val sleeveRealisedPnl: Double = 0.0,
     @SerialName("as_of") val asOf: String? = null,
 )
 
