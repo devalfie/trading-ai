@@ -18,6 +18,10 @@ Transfers show how they were settled: matched automatically to the broker's cash
 or marked settled by the operator. Cash the broker shows that nobody requested in the app is
 listed as "Outside the app".
 
+Without control rights the app says it can only view, and shows no pause button or kill
+switch. Dollar accounts also show equity, cash and total P&L in pounds, at the server's latest
+exchange rate.
+
 ## Three tokens, three powers (shared tokens, still supported)
 
 | Token | Server variable | What the app can do with it |

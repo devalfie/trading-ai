@@ -84,6 +84,7 @@ object AccountRules {
                 buyingPower = c.cash, unrealisedPnl = c.unrealisedPnl, dailyPnl = todayPnl, weeklyPnl = null,
                 totalPnl = 0.0, currentDrawdown = 0.0, maxDrawdown = null,
                 mode = if (accounts.books.any { it.mode == "live" }) "live" else "paper",
+                gbp = null, // those pounds are the engine's own account
                 asOf = c.updatedAt ?: accounts.asOf ?: base.asOf,
             )
         }
@@ -94,6 +95,7 @@ object AccountRules {
             buyingPower = b.buyingPower ?: b.cash ?: 0.0, unrealisedPnl = b.unrealisedPnl, dailyPnl = todayPnl,
             weeklyPnl = null, totalPnl = 0.0, currentDrawdown = 0.0, maxDrawdown = null,
             mode = if (b.mode == "live") "live" else "paper", asOf = b.updatedAt ?: base.asOf,
+            gbp = null,
         )
     }
 }

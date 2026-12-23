@@ -52,6 +52,8 @@ fun LazyListScope.overviewItems(
     snapshot.execution?.takeIf { it.fills > 0 }?.let { ex -> item(key = "execution") { ExecutionCard(ex, c) } }
     if (hasControls) {
         item(key = "controls") { ControlsCard(snapshot.status, snapshot.risk, busyAction, controls) }
+    } else {
+        item(key = "view-only") { ViewOnlyCard() }
     }
     snapshot.equity?.let { curve -> item(key = "equity") { EquityCard(curve, c, equityRange, onRange) } }
     snapshot.performance?.let { perf -> item(key = "performance") { PerformanceCard(perf, c) } }
@@ -73,17 +75,40 @@ private fun AccountCard(account: AccountSummary, openPositions: Int) {
     SectionCard {
         Text("Equity", style = MaterialTheme.typography.labelLarge)
         Text(Format.money(account.equity, c), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        val pounds = account.gbp
+        pounds?.let { Text("About ${Format.money(it.equity, "GBP")}", style = MaterialTheme.typography.titleMedium) }
         Text("Today ${Format.signedMoney(account.dailyPnl, c)}", color = pnlColor(account.dailyPnl))
         account.weeklyPnl?.let { LabelValue("This week", Format.signedMoney(it, c), pnlColor(it)) }
-        LabelValue("Cash", Format.money(account.cash, c))
+        LabelValue("Cash", Format.money(account.cash, c) + (pounds?.let { " (about ${Format.money(it.cash, "GBP")})" } ?: ""))
         LabelValue("Buying power", Format.money(account.buyingPower, c))
-        LabelValue("Total P&L", Format.signedMoney(account.totalPnl, c), pnlColor(account.totalPnl))
+        LabelValue(
+            "Total P&L",
+            Format.signedMoney(account.totalPnl, c) + (pounds?.let { " (about ${Format.signedMoney(it.totalPnl, "GBP")})" } ?: ""),
+            pnlColor(account.totalPnl),
+        )
         account.unrealisedPnl?.let { LabelValue("Unrealised P&L", Format.signedMoney(it, c), pnlColor(it)) }
         LabelValue("Drawdown from peak", Format.percent(-account.currentDrawdown))
         account.maxDrawdown?.let { LabelValue("Worst drawdown", Format.percent(-it)) }
         LabelValue("Open positions", openPositions.toString())
         LabelValue("Mode", account.mode.replaceFirstChar { it.uppercase() })
+        pounds?.let {
+            Text(
+                "Pounds at ${String.format(java.util.Locale.ROOT, "$%.4f", it.rate)} to £1, the rate on ${Format.date(it.rateDate)}.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         Text("As of ${Format.timestamp(account.asOf)}", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ViewOnlyCard() {
+    SectionCard("Engine controls") {
+        Text(
+            "This phone can only view, so it has no pause button or kill switch. To add them, pair it again with " +
+                "control rights: run  trading-ai pair --name \"My phone\" --scopes read,control  on the server.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

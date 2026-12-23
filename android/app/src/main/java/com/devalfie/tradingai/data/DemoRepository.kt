@@ -253,6 +253,7 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
                 accountId = "demo", cash = 61_250.40, equity = 104_870.15, buyingPower = 122_500.80,
                 totalPnl = 4_870.15, dailyPnl = -312.60, weeklyPnl = 1_045.20, unrealisedPnl = 358.50,
                 currentDrawdown = 0.021, maxDrawdown = 0.048, mode = "paper", asOf = now.toString(),
+                gbp = Pounds(1.25, today.minusDays(1).toString(), 83_896.12, 49_000.32, 3_896.12),
             ),
             positions = if (killed) emptyList() else listOf(
                 PositionDto("AAPL", "buy", 50.0, 228.10, 236.45, 11_822.50, 417.50, 0.0366, 219.0, 251.0, "2026-12-11T14:31:00Z"),
