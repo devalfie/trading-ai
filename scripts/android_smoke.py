@@ -78,7 +78,7 @@ def wait_for(pattern: str, timeout: float = 60) -> list[tuple[str, int, int]]:
                 adb("shell", "input", "tap", str(x), str(y))
         time.sleep(1)
     raise RuntimeError(f"never saw {pattern!r}; on screen: {[n[0] for n in seen]}\n"
-                       f"{raw_nodes('Positions|Overview')}")
+                       f"{raw_nodes('Positions|Overview')}\n{window_report()}")
 
 
 def raw_nodes(pattern: str) -> list[str]:
@@ -92,9 +92,23 @@ def tap(pattern: str, *, last: bool = False) -> None:
     adb("shell", "input", "tap", str(x), str(y))
 
 
+def keyboard_shown() -> bool:
+    return "mInputShown=true" in adb("shell", "dumpsys", "input_method", check=False)
+
+
+def window_report() -> str:
+    """Which windows are up, for a failure where part of the app has no size."""
+    windows = adb("shell", "dumpsys window windows | grep -E 'Window #|mFrame=|mCurrentFocus'",
+                  check=False)
+    return f"keyboard shown: {keyboard_shown()}\n{windows[-3000:]}"
+
+
 def open_tab(tab: str, expected: str) -> None:
     """Tap a tab. A tap that does nothing is reported, then tried again."""
     for attempt in range(1, 4):
+        if keyboard_shown():  # it covers the tabs; Escape closes it without leaving the app
+            print(f"NOTE  the keyboard was still up before the {tab} tab", flush=True)
+            adb("shell", "input", "keyevent", "111")
         tap(f"^{tab}$")
         try:
             wait_for(expected, timeout=20)
