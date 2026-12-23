@@ -324,6 +324,7 @@ class TradeRecorder:
         at = datetime(ex_date.year, ex_date.month, ex_date.day, tzinfo=UTC)  # before the open
         with self._lock, self.store.engine.begin() as conn:
             self._insert_split(conn, self._split_order_id(symbol, ex_date), symbol, ratio, at)
+            self._restated.pop(symbol, None)     # or a sale now would restate twice
 
     def note_restatement(self, symbol: str, factor: float | None) -> None:
         """The broker shows ``factor`` times the recorded shares at 1/``factor`` the price
@@ -335,10 +336,16 @@ class TradeRecorder:
                 self._restated[symbol] = factor
 
     def restated_since(self, symbol: str, day: date) -> bool:
-        """True if a sale already restated this lot on or after ``day``."""
+        """True if a sale on or after ``day`` restated the lot now open.
+
+        A position bought after that sale is a new one, already in new shares."""
+        lot = self.open_lots().get(symbol)
+        if lot is None:
+            return False
         today = datetime.now(UTC).date()
-        return any(self.store.get_order(self._restated_id(symbol, day + timedelta(days=n)))
-                   for n in range((today - day).days + 1))
+        rows = (self.store.get_order(self._restated_id(symbol, day + timedelta(days=n)))
+                for n in range((today - day).days + 1))
+        return any(row is not None and utc(row["created_at"]) > lot.opened_at for row in rows)
 
     def awaiting_split(self, symbol: str, since: date) -> bool:
         """A sale restated this lot and the split feed has not caught up yet."""

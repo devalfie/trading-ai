@@ -261,3 +261,37 @@ def test_selling_restated_shares_before_the_split_is_listed(
     assert rec.expected_positions() == again.expected_positions()
     if left:
         assert exits.levels("AAPL").stop_loss == pytest.approx(360.0 / ratio)  # type: ignore[union-attr]
+
+
+def test_a_new_position_after_an_early_sale_is_not_held(tmp_path: Any) -> None:
+    b, rec, exits, _ = held(tmp_path)
+    listed: list[bool] = []
+
+    class Real:
+        def get_position(self, sym: str) -> Any:
+            return b.get_position(sym)
+
+        def get_positions(self) -> Any:
+            return b.get_positions()
+
+        def get_account(self) -> Any:
+            return b.get_account()
+
+    def late(sym: str) -> pd.Series:
+        return feed()(sym) if listed else pd.Series(dtype=float)
+
+    adjuster = SplitAdjuster(Real(), exits, rec, late)
+    b.apply_split("AAPL", 4.0)
+    b.set_price("AAPL", 100.0)
+    adjuster(NOW)
+    rec.record_order(b.submit_order(Order(symbol="AAPL", side=OrderSide.SELL, quantity=40)))
+    rec.record_order(b.submit_order(Order(symbol="AAPL", side=OrderSide.BUY, quantity=8)))
+    exits.set_levels("AAPL", OrderSide.BUY, 100.0, 90.0, 120.0)
+
+    adjuster(NOW + timedelta(minutes=6))
+    assert not exits.on_hold("AAPL")
+    listed.append(True)
+    adjuster(NOW + timedelta(minutes=80))
+    assert not exits.on_hold("AAPL")
+    assert exits.levels("AAPL").stop_loss == 90.0  # type: ignore[union-attr]
+    assert rec.expected_positions() == {"AAPL": 8}
