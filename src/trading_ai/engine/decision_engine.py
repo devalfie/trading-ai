@@ -221,7 +221,8 @@ class _PortfolioTracker:
         equity = getattr(account, "equity", 0.0)
         self.peak_equity = max(self.peak_equity, equity)
         current_dd = (self.peak_equity - equity) / self.peak_equity if self.peak_equity > 0 else 0.0
-        self.max_drawdown = max(self.max_drawdown, current_dd)
+        if equity > 0:      # a failed broker read must not latch a 100% drawdown
+            self.max_drawdown = max(self.max_drawdown, current_dd)
 
         now = self._now()
         self._roll(now, equity)
