@@ -214,3 +214,50 @@ def test_an_unlisted_split_asks_the_feed_every_five_minutes_not_every_pass(tmp_p
     for minute in range(11):
         adjuster(NOW + timedelta(minutes=minute))
     assert len(asked) == 3 and exits.on_hold("AAPL")
+
+
+@pytest.mark.parametrize(("sold", "ratio"), [(40, 4.0), (10, 4.0), (5, 0.5)])
+def test_selling_restated_shares_before_the_split_is_listed(
+        tmp_path: Any, sold: float, ratio: float) -> None:
+    """A kill between the broker's split and the feed's must not leave a phantom short."""
+    b, rec, exits, store = held(tmp_path)
+    listed: list[bool] = []
+
+    class Real:
+        def get_position(self, sym: str) -> Any:
+            return b.get_position(sym)
+
+        def get_positions(self) -> Any:
+            return b.get_positions()
+
+        def get_account(self) -> Any:
+            return b.get_account()
+
+    def late(sym: str) -> pd.Series:
+        return feed(ratio)(sym) if listed else pd.Series(dtype=float)
+
+    adjuster = SplitAdjuster(Real(), exits, rec, late)
+    b.apply_split("AAPL", ratio)
+    price = 400.0 / ratio
+    b.set_price("AAPL", price)
+    adjuster(NOW)
+    sale = b.submit_order(Order(symbol="AAPL", side=OrderSide.SELL, quantity=sold))
+    adjuster(NOW + timedelta(seconds=1))       # sale done at the broker, not yet recorded
+    rec.record_order(sale)
+
+    left = 10 * ratio - sold
+    assert rec.expected_positions() == ({"AAPL": left} if left else {})
+    [trade] = store.recent_trades(limit=10, book="paper:x")
+    assert float(trade["net_pnl"]) == pytest.approx(0.0, abs=1e-6)
+    again = TradeRecorder(store, broker_name="paper", mode="paper", book="paper:x")
+    assert again.expected_positions() == rec.expected_positions()
+
+    adjuster(NOW + timedelta(minutes=2))
+    assert exits.on_hold("AAPL") == bool(left)     # the stop left is in old prices
+    listed.append(True)
+    adjuster(NOW + timedelta(minutes=8))
+    adjuster(NOW + timedelta(minutes=70))
+    assert not exits.on_hold("AAPL")
+    assert rec.expected_positions() == again.expected_positions()
+    if left:
+        assert exits.levels("AAPL").stop_loss == pytest.approx(360.0 / ratio)  # type: ignore[union-attr]
