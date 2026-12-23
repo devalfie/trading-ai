@@ -85,7 +85,9 @@ class SplitAdjuster:
                 continue
             last = self._checked.get(sym)
             # A check from an earlier day never counts: today may be the ex-date.
-            if last is not None and last.astimezone(NEW_YORK).date() == today and now - last < keep:
+            # A broker that already shows a split is asked about again soon.
+            wait = RECHECK_EARLY if sym in self._unlisted else keep
+            if last is not None and last.astimezone(NEW_YORK).date() == today and now - last < wait:
                 continue
             if sym in self._failed and now - self._failed[sym] < RETRY:
                 continue
@@ -139,7 +141,6 @@ class SplitAdjuster:
             if sym not in self._on_hold:
                 self.exits.release(sym)
         for sym in looks_split:
-            self._checked.pop(sym, None)      # ask the feed again next time
             self.exits.hold(sym)
             if sym in self._unlisted:
                 continue
