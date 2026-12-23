@@ -571,6 +571,14 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         broker_instance.connect()
     except Exception as exc:
         _start_failed(f"Broker connection failed: {exc}")
+    if broker_name == "alpaca" and not paper_mode:
+        from trading_ai.governance.proof import lock_live_account
+        refusal = lock_live_account(
+            broker_instance, db_url=db_url, no_db=no_db, symbols=symbol_list,
+            timeframe=timeframe, allow_short=allow_short,
+            alert=lambda m: _governance_alert("Real money: sell-only", m))
+        if refusal:
+            _start_failed(refusal)
 
     broker: AbstractBroker = broker_instance
     if broker_name != "paper":

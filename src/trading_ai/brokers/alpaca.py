@@ -27,6 +27,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -163,6 +164,8 @@ class AlpacaBroker(AbstractBroker):
         self._api: Any = None        # alpaca.trading.client.TradingClient
         self._data: Any = None       # alpaca.data.historical.StockHistoricalDataClient
         self._connected = False
+        # Real money: every order that opens or adds to a position needs this to pass.
+        self._live_proof: Callable[[], Any] | None = None
         # Submits whose outcome is unknown: client id -> (order, monotonic time).
         self._unsettled: dict[str, tuple[Order, float]] = {}
         self._unsettled_lock = threading.Lock()
@@ -190,6 +193,40 @@ class AlpacaBroker(AbstractBroker):
             raise AuthenticationError(
                 "Alpaca credentials missing. Set ALPACA_API_KEY and ALPACA_SECRET_KEY."
             )
+
+    # ── Real-money lock ──────────────────────────────────────
+
+    def require_live_proof(self, proof: Callable[[], Any]) -> None:
+        """``proof()`` returns a ``governance.proof.Verdict``; see that module."""
+        self._live_proof = proof
+
+    def _check_real_money(self, order: Order) -> None:
+        """On anything but Alpaca's paper server, only let a position shrink unless
+        the proof passes. With no proof attached, nothing can be opened."""
+        if self._base_url == PAPER_URL or self._only_reduces(order):
+            return
+        reason = "no proof has been checked"
+        if self._live_proof is not None:
+            try:
+                verdict = self._live_proof()
+                if verdict.passed is True:
+                    return
+                reason = " ".join(verdict.reasons)
+            except Exception as exc:  # noqa: BLE001 - an unknown answer is a no
+                reason = f"the proof could not be checked ({type(exc).__name__})"
+        order.status = OrderStatus.REJECTED
+        logger.error(f"Real money is locked: {order.symbol} {order.side.value} not sent. {reason}")
+        raise OrderRejectedError(order.order_id, f"Real money is locked: {reason}")
+
+    def _only_reduces(self, order: Order) -> bool:
+        try:
+            held = self._convert_position(self._api.get_open_position(order.symbol))
+        except Exception as exc:  # noqa: BLE001
+            if _status_code(exc) == 404 or "does not exist" in str(exc):
+                return False
+            # Could not ask: let a sell through (it is nearly always an exit), never a buy.
+            return order.side == OrderSide.SELL
+        return order.side != held.side and order.quantity <= held.quantity + 1e-9
 
     # ── Lifecycle ────────────────────────────────────────────
 
@@ -324,6 +361,7 @@ class AlpacaBroker(AbstractBroker):
 
     def _submit_order(self, order: Order) -> Order:
         self._require_connection()
+        self._check_real_money(order)      # before stops are released for this order
         self._block_while_unknown(order)
         order.client_id = order.client_id or new_client_id()
         self._release_stops(order)

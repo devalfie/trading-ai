@@ -8,6 +8,10 @@
 # Promotion to a live stage never turns live trading on: the account stays paper until the owner
 # runs the server with --live after signing off docs/go-live.md.
 #
+# Every step into a live stage also needs the proof for real money (governance/proof.py): a year
+# of forward paper record beating cash and a share fund in pounds. It is not set here and cannot
+# be switched off.
+#
 # Gate keys (leave one out to skip that gate for the stage):
 #   min_days          calendar days in the current stage
 #   min_trades        fills by this strategy in the current stage
