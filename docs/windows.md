@@ -79,9 +79,9 @@ The dashboard password is `TRADING_DASHBOARD_PASSWORD` in `.env`; `setup.ps1` ma
 installed with `install.ps1` only, add your own (12 characters or more) and restart.
 
 Do not add a Windows Firewall rule and do not use `tailscale funnel`. To pair the
-phone, create your tokens with `.venv\Scripts\trading-ai mobile-token` (see
-[private-api.md](private-api.md)), then restart. Until then the supervisor uses a
-throwaway token, only so it can check that the engine is alive.
+phone, follow "Your phone" in [getting-started.md](getting-started.md). Until a
+phone is paired the supervisor uses a throwaway token, only so it can check that
+the engine is alive.
 
 In Tailscale's settings turn on "Run unattended", so it connects before anyone
 logs in.

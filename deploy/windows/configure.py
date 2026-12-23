@@ -130,6 +130,36 @@ def ensure_dashboard_password(env_file: Path, current: str) -> str:
     return password
 
 
+# ── Phone app address ───────────────────────────────────────
+
+
+def tailscale_address() -> str | None:
+    """``https://machine.tailnet.ts.net`` when Tailscale is signed in here."""
+    exe = shutil.which("tailscale")
+    if exe is None:
+        return None
+    try:
+        status = json.loads(_run(exe, "status", "--json") or "{}")
+        running = status.get("BackendState") == "Running"
+        name = str(status.get("Self", {}).get("DNSName") or "").rstrip(".")
+    except (ValueError, AttributeError):
+        return None
+    return f"https://{name}" if running and name else None
+
+
+def ensure_public_url(env_file: Path, current: str,
+                      detect: Callable[[], str | None] = tailscale_address) -> str | None:
+    """Save the address ``trading-ai pair`` puts in its QR code. The service
+    itself stays on 127.0.0.1; only ``tailscale serve`` makes it reachable."""
+    url = current or detect()
+    if url and not current:
+        set_env(env_file, {"TRADING_API_PUBLIC_URL": url})
+        print(f"\nPhone app address (your own Tailscale devices only): {url}")
+    elif not url:
+        print("\nPhone app (optional): install Tailscale, sign in, then run setup.ps1 again.")
+    return url
+
+
 # ── Phone alerts ────────────────────────────────────────────
 
 
@@ -201,6 +231,7 @@ def configure(env_file: Path, ask: Ask = input, ask_secret: Ask = getpass.getpas
     ask_alerts(env_file, current.get("TRADING_NOTIFY_NTFY_TOPIC", ""), ask)
     ask_extras(env_file, current, ask)
     ensure_dashboard_password(env_file, current.get("TRADING_DASHBOARD_PASSWORD", ""))
+    ensure_public_url(env_file, current.get("TRADING_API_PUBLIC_URL", ""))
     print("\nSaved on this laptop only, in .env.")
 
 
@@ -320,9 +351,30 @@ def check_phone_access(env: Mapping[str, str], port: int) -> Finding:
         return Finding(BROKEN, name, "Tailscale is installed but not signed in")
     if f":{port}" not in (_run(exe, "serve", "status") or ""):
         return Finding(OFF, name, f"run: tailscale serve --bg {port}")
-    if not (env.get("TRADING_API_TOKEN") or env.get("TRADING_API_TOKEN_FILE")):
-        return Finding(OFF, name, "ready; now pair the phone: .venv\\Scripts\\trading-ai pair")
-    return Finding(WORKS, name, "reachable from your own devices through Tailscale")
+    phones = paired_phones(env)
+    if phones:
+        return Finding(WORKS, name, f"{phones} phone(s) paired, through Tailscale")
+    if env.get("TRADING_API_TOKEN") or env.get("TRADING_API_TOKEN_FILE"):
+        return Finding(WORKS, name, "reachable from your own devices through Tailscale")
+    if not env.get("TRADING_API_PUBLIC_URL"):
+        return Finding(OFF, name, "run setup.ps1 again to save this laptop's address, then pair")
+    return Finding(OFF, name, "ready; now pair the phone: "
+                              ".venv\\Scripts\\trading-ai pair --name \"My phone\"")
+
+
+def paired_phones(env: Mapping[str, str]) -> int:
+    """Phones paired with ``trading-ai pair`` and not revoked. Reads only."""
+    from trading_ai.storage.store import resolve_database_url
+
+    db = health.sqlite_path(resolve_database_url(env.get("TRADING_AI_DATABASE_URL")))
+    if db is None or not db.exists():
+        return 0
+    try:
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as con:
+            row = con.execute("SELECT count(*) FROM devices WHERE revoked_at IS NULL").fetchone()
+    except sqlite3.Error:        # no table yet: nothing has been paired
+        return 0
+    return int(row[0])
 
 
 def check_forward_record(env: Mapping[str, str]) -> Finding:

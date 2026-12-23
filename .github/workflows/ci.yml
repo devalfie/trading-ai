@@ -96,6 +96,14 @@ jobs:
             $who = (Get-Acl $path).Access.IdentityReference.Value
             if ($who -match "BUILTIN\\Users|Authenticated Users|Everyone") { throw "$path is open: $who" }
           }
+          # The questions setup.ps1 asks, answered by Enter or "skip", then a dashboard
+          # login with the password they saved.
+          & $python -c "import sys; from pathlib import Path; sys.path.insert(0, 'deploy/windows'); import configure; configure.configure(Path('.env'), ask=lambda p: 'skip' if 'subscribed' in p else '', ask_secret=lambda p: '')"
+          if ($LASTEXITCODE -ne 0) { throw "The settings questions failed" }
+          .\deploy\windows\stop.ps1
+          .\deploy\windows\start.ps1
+          & $python scripts\dashboard_login.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not log in to the dashboard" }
           # Update to a newer version and go back, against a local copy of the repository.
           function Git-Checked { git -c user.name=ci -c user.email=ci@example.invalid @args; if ($LASTEXITCODE -ne 0) { throw "git $args failed" } }
           Git-Checked checkout -q -B main
