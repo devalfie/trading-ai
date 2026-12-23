@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import sys
 from collections.abc import Iterator
@@ -182,3 +183,49 @@ def test_paired_phones_are_counted(tmp_path: Path) -> None:
     registry.revoke(device.device_id)
     assert cfg.paired_phones(env) == 0
     store.engine.dispose()
+
+
+def _serve(proxy="http://127.0.0.1:8765", funnel=True, foreground=False):
+    name = "laptop.tail1234.ts.net:443"
+    config = {"TCP": {"443": {"HTTPS": True}},
+              "Web": {name: {"Handlers": {"/": {"Proxy": proxy}}}}}
+    if funnel:
+        config["AllowFunnel"] = {name: True}
+    return json.dumps({"Foreground": {"abc": config}} if foreground else config)
+
+
+@pytest.mark.parametrize(("serve", "found"), [
+    (_serve(funnel=False), []),
+    (_serve(), [8765]),
+    (_serve("localhost:8050"), [8050]),
+    (_serve("8765", foreground=True), [8765]),
+    (_serve("http://127.0.0.1:3000"), []),
+    (json.dumps({"TCP": {"443": {"TCPForward": "127.0.0.1:8765"}},
+                 "AllowFunnel": {"laptop.tail1234.ts.net:443": True}}), [8765]),
+    ("{}", []),
+    ("No serve config", None),
+    ("[1]", None),
+    (None, None),
+])
+def test_funnel_is_read_from_the_serve_config(serve, found):
+    assert cfg.funnel_ports(serve, (8765, 8050)) == found
+
+
+@pytest.mark.parametrize(("serve", "state", "words"), [
+    (_serve(), cfg.BROKEN, "PUBLIC"),
+    (None, cfg.OFF, "cannot tell"),
+    (_serve(funnel=False), cfg.WORKS, "through Tailscale"),
+])
+def test_phone_access_never_calls_a_funnel_private(monkeypatch, serve, state, words):
+    def run(*command):
+        if command[1:] == ("status", "--json"):
+            return '{"BackendState": "Running"}'
+        if command[1:] == ("serve", "status", "--json"):
+            return serve
+        return "https://laptop.tail1234.ts.net\\n|-- / proxy http://127.0.0.1:8765"
+
+    monkeypatch.setattr(cfg.shutil, "which", lambda _name: "tailscale")
+    monkeypatch.setattr(cfg, "_run", run)
+    monkeypatch.setattr(cfg, "paired_phones", lambda *_: 1)
+    finding = cfg.check_phone_access({}, 8765)
+    assert finding.state == state and words in finding.detail

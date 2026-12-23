@@ -338,6 +338,31 @@ def check_alerts(env: Mapping[str, str]) -> Finding:
         return Finding(BROKEN, "Phone alerts", "the alert server cannot be reached")
 
 
+def funnel_ports(serve_json: str | None, ports: tuple[int, ...]) -> list[int] | None:
+    """Which of ``ports`` Tailscale Funnel offers to the whole internet, going by
+    ``tailscale serve status --json``. None when that can't be read."""
+    if serve_json is None:
+        return None
+    try:
+        top = json.loads(serve_json)
+        # A `serve` or `funnel` left running in a window has its own section.
+        configs = [top, *(top.get("Foreground") or {}).values()]
+        public = {name for c in configs
+                  for name, on in (c.get("AllowFunnel") or {}).items() if on}
+        targets: list[str] = []
+        for c in configs:
+            for name in public:
+                web = (c.get("Web") or {}).get(name) or {}
+                targets += [h.get("Proxy") or "" for h in (web.get("Handlers") or {}).values()]
+                tcp = (c.get("TCP") or {}).get(name.rsplit(":", 1)[-1]) or {}
+                targets.append(tcp.get("TCPForward") or "")
+        found = {int(m.group(1)) for t in targets
+                 if (m := re.search(r"(?:^|:)(\d+)(?:/[^:]*)?$", t))}
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return sorted(found & set(ports))
+
+
 def check_phone_access(env: Mapping[str, str], port: int) -> Finding:
     name = "Phone app access"
     exe = shutil.which("tailscale")
@@ -349,6 +374,16 @@ def check_phone_access(env: Mapping[str, str], port: int) -> Finding:
         running = None
     if running != "Running":
         return Finding(BROKEN, name, "Tailscale is installed but not signed in")
+    dashboard = int(DASHBOARD_URL.rsplit(":", 1)[-1])
+    public = funnel_ports(_run(exe, "serve", "status", "--json"), (port, dashboard))
+    if public:
+        which = " and ".join(str(p) for p in public)
+        return Finding(BROKEN, name, f"PUBLIC: Tailscale Funnel puts port {which} on the open "
+                                     "internet. Turn it off now: tailscale funnel reset, "
+                                     f"then tailscale serve --bg {port}")
+    if public is None:
+        return Finding(OFF, name, "cannot tell whether Tailscale Funnel makes it public; "
+                                  "check with: tailscale funnel status")
     if f":{port}" not in (_run(exe, "serve", "status") or ""):
         return Finding(OFF, name, f"run: tailscale serve --bg {port}")
     phones = paired_phones(env)

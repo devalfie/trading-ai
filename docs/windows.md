@@ -78,7 +78,8 @@ tailscale serve --bg 8765
 The dashboard password is `TRADING_DASHBOARD_PASSWORD` in `.env`; `setup.ps1` makes one. If you
 installed with `install.ps1` only, add your own (12 characters or more) and restart.
 
-Do not add a Windows Firewall rule and do not use `tailscale funnel`. To pair the
+Do not add a Windows Firewall rule and do not use `tailscale funnel`. The
+setup check reports a problem if Funnel is on for the app or dashboard. To pair the
 phone, follow "Your phone" in [getting-started.md](getting-started.md). Until a
 phone is paired the supervisor uses a throwaway token, only so it can check that
 the engine is alive.
