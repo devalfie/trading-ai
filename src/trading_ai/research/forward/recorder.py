@@ -11,15 +11,17 @@ held (revised prices, a config change), a ``reconcile`` order closes the gap.
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from loguru import logger
 from sqlalchemy.engine import Engine
 
 from trading_ai.core.models import TimeFrame
@@ -34,13 +36,15 @@ from trading_ai.research.arena.engine import (
     engine_factory,
     env_overrides,
 )
-from trading_ai.research.forward.arms import COST_BPS, Benchmark
+from trading_ai.research.forward.arms import COST_BPS, SCAN, SEED, Benchmark, TrendRule
 from trading_ai.research.forward.book import ACTION, Book, DayRecord, next_open, replay
 from trading_ai.runtime.calendar import MarketCalendar
 from trading_ai.sim import FixedSlippage, SimRunner
+from trading_ai.universe import load_shortlist
 
 SETTLE = timedelta(minutes=30)        # after the close, for the day's bar to be final
 LOOKBACK = timedelta(days=900)        # calendar days of history before the first record
+SCAN_WAIT = timedelta(hours=3)        # after the close, how long to wait for the market scan
 
 
 class NotRecordedError(RuntimeError):
@@ -61,6 +65,26 @@ def completed_session(calendar: MarketCalendar, now: datetime) -> date:
         if session is not None and session.close + SETTLE <= now:
             return session.close.date()
     raise NotRecordedError("no finished NYSE session in the last 14 days")
+
+
+def read_shortlist(root: Path, calendar: MarketCalendar, now: datetime) -> list[str]:
+    """Today's market-scan picks. If the scan is in use but not done yet, ask to
+    be run again, for a few hours: after that the day is recorded without it."""
+    picks = load_shortlist(root, now, calendar)
+    latest = root / "shortlist" / "latest.json"
+    if picks or not latest.exists():
+        return picks
+    asof = completed_session(calendar, now)
+    session = calendar.session_at(datetime.combine(asof, datetime.min.time(), tzinfo=UTC)
+                                  + timedelta(hours=17))
+    try:
+        doc = json.loads(latest.read_text(encoding="utf-8"))
+        done = doc.get("session") == asof.isoformat() and doc.get("status") == "ok"
+    except (OSError, ValueError, AttributeError):
+        done = False
+    if not done and session is not None and now < session.close + SCAN_WAIT:
+        raise NotRecordedError(f"waiting for the market scan of {asof}")
+    return picks
 
 
 def load_records(engine: Engine) -> list[DayRecord]:
@@ -84,8 +108,24 @@ def fetch(provider: Any, symbol: str, start: datetime, asof: date) -> pd.DataFra
     return df
 
 
+class _Gated:
+    """A signal generator that only speaks for names that may be opened that day,
+    or are already held."""
+
+    def __init__(self, symbol: str, inner: Any, allowed: dict[date, set[str]],
+                 broker: Any) -> None:
+        self.symbol, self.inner, self.allowed, self.broker = symbol, inner, allowed, broker
+
+    def generate(self, df_primary: pd.DataFrame, **kwargs: Any) -> Any:
+        day = df_primary.index[-1].date()
+        if self.symbol in self.allowed.get(day, ()) or self.broker.get_position(self.symbol):
+            return self.inner.generate(df_primary=df_primary, **kwargs)
+        return None
+
+
 def engine_intents(candidate: Candidate, tape: dict[str, pd.DataFrame], start: date,
-                   asof: date) -> tuple[list[dict[str, Any]], dict[str, float]]:
+                   asof: date, allowed: dict[date, set[str]] | None = None,
+                   ) -> tuple[list[dict[str, Any]], dict[str, float]]:
     """Orders the engine sends on the ``asof`` bar, and its positions afterwards
     as shares of equity."""
     index = sorted(set().union(*(df.index for df in tape.values())))
@@ -105,7 +145,12 @@ def engine_intents(candidate: Candidate, tape: dict[str, pd.DataFrame], start: d
 
     def capture(broker: Any, clock: Any) -> Any:
         brokers.append(broker)
-        return engine_factory(list(tape), candidate.resolved_strategies())(broker, clock)
+        engine = engine_factory(list(tape), candidate.resolved_strategies())(broker, clock)
+        if allowed is not None:
+            gens = engine._generators
+            for sym in list(gens):
+                gens[sym] = _Gated(sym, gens[sym], allowed, broker)
+        return engine
 
     with env_overrides(candidate.env):
         result = SimRunner(capture, timeframe=TimeFrame.D1, initial_capital=CAPITAL,
@@ -154,9 +199,58 @@ def _benchmark_orders(bench: Benchmark, book: Book, asof: date) -> list[dict[str
     return [{"symbol": s, "weight": w, "reason": reason} for s, w in bench.weights.items()]
 
 
-def _bar_rows(df: pd.DataFrame, since: date | None) -> list[list[Any]]:
-    """Bars after ``since`` (or just the newest), each with the close before it."""
+def _trend_orders(rule: TrendRule, book: Book,
+                  bars: dict[str, pd.DataFrame]) -> list[dict[str, Any]]:
+    close = bars[rule.index]["close"]
+    if len(close) < rule.days:
+        raise NotRecordedError(f"only {len(close)} bars for the {rule.days}-day rule")
+    want = rule.index if close.iloc[-1] > close.iloc[-rule.days:].mean() else rule.cash
+    acct = book.accounts.get(rule.name)
+    held = {**acct.holdings, **acct.pending} if acct else {}
+    if held.get(want, 0.0) > 0:
+        return []
+    other = rule.cash if want == rule.index else rule.index
+    return [{"symbol": other, "weight": 0.0, "reason": "switch"},
+            {"symbol": want, "weight": 1.0, "reason": "switch"}]
+
+
+def _open_symbols(book: Book, names: Iterable[str]) -> set[str]:
+    """Symbols the given accounts hold, or have an order in for. A pending sell
+    still needs a bar to fill on, so it counts."""
+    out: set[str] = set()
+    for name in names:
+        acct = book.accounts.get(name)
+        if acct:
+            out |= {s for held in (acct.holdings, acct.pending)
+                    for s, v in held.items() if v != 0}
+    return out
+
+
+def _fetch_some(provider: Any, symbols: Iterable[str], start: datetime,
+                asof: date) -> dict[str, pd.DataFrame]:
+    """Like :func:`fetch`, but a symbol without prices is left out, not fatal."""
+    out = {}
+    for sym in sorted(set(symbols)):
+        try:
+            out[sym] = fetch(provider, sym, start, asof)
+        except NotRecordedError as exc:
+            logger.warning(f"Forward record: left out {sym}: {exc}")
+    return out
+
+
+def _bar_rows(df: pd.DataFrame, since: date | None,
+              last: date | None = None) -> list[list[Any]]:
+    """Bars after ``since`` (or just the newest), each with the close before it.
+
+    ``last`` is the symbol's newest stored bar. If it is older than ``since``
+    (a day's fetch failed), the first row spans the gap: its previous close is
+    the close of ``last``, so the missed move still counts."""
     prev = df["close"].shift(1)
+    if since is not None and last is not None and last < since:
+        known = df["close"][df.index.date <= last]
+        new = df.index[df.index.date > since]
+        if len(known) and len(new):
+            prev.loc[new[0]] = known.iloc[-1]
     keep = df.index.date > since if since is not None else df.index == df.index[-1]
     return [[t.date().isoformat(), round(float(p), 6), round(float(o), 6), round(float(c), 6)]
             for t, p, o, c in zip(df.index[keep], prev[keep], df["open"][keep],
@@ -175,9 +269,13 @@ def _git_commit() -> str:
 
 def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
                candidates: Sequence[Candidate], benches: Sequence[Benchmark], *,
-               calendar: MarketCalendar | None = None,
+               trend: TrendRule | None = None, shortlist: Sequence[str] = (),
+               pool: Sequence[str] = (), calendar: MarketCalendar | None = None,
                now: datetime | None = None) -> RecordResult:
-    """Write one row holding every arm, or nothing (:class:`NotRecordedError`)."""
+    """Write one row holding every arm, or nothing (:class:`NotRecordedError`).
+
+    ``shortlist`` adds the ``scan`` arm and ``pool`` feeds the random-pick
+    control; neither can stop the row from being written."""
     calendar = calendar or MarketCalendar()
     now = now or datetime.now(UTC)
     asof = completed_session(calendar, now)
@@ -189,34 +287,64 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
 
     book = replay(records, calendar)
     # Where each engine arm's replay starts: the first record it appears in.
-    starts = {c.name: next((r.asof for r in records if c.name in r.arms), asof)
-              for c in candidates}
+    starts = {name: next((r.asof for r in records if name in r.arms), asof)
+              for name in [*(c.name for c in candidates), SCAN]}
     first = datetime.combine(min([asof, *starts.values()]), datetime.min.time()) - LOOKBACK
-    held = {s for a in book.accounts.values() for s in [*a.holdings, *a.pending]}
-    wanted = set(symbols) | held | {s for b in benches for s in b.weights}
+    wanted = set(symbols) | _open_symbols(book, [n for n in book.accounts if n != SCAN])
+    wanted |= {s for b in benches for s in b.weights}
+    if trend is not None:
+        wanted |= {trend.index, trend.cash}
     bars = {s: fetch(provider, s, first, asof) for s in sorted(wanted)}
 
     arms: dict[str, dict[str, Any]] = {}
     for bench in benches:
         arms[bench.name] = {"kind": "benchmark", "cost_bps": bench.cost_bps,
                             "orders": _benchmark_orders(bench, book, asof)}
-    for cand in candidates:
-        acct = book.accounts.get(cand.name)
+    if trend is not None:
+        arms[trend.name] = {"kind": "benchmark", "cost_bps": trend.cost_bps,
+                            "orders": _trend_orders(trend, book, bars)}
+
+    def engine_arm(name: str, cand: Candidate, tape: dict[str, pd.DataFrame],
+                   allowed: dict[date, set[str]] | None = None) -> None:
+        acct = book.accounts.get(name)
         # What the log says is held once yesterday's orders have filled.
         logged = {**acct.holdings, **acct.pending} if acct else {}
         logged = {s: v for s, v in logged.items() if v != 0}
-        tape = {s: bars[s] for s in sorted(set(symbols) | set(logged))}
-        sent, weights = engine_intents(cand, tape, starts[cand.name], asof)
-        arms[cand.name] = {"kind": "engine", "cost_bps": COST_BPS, "config": cand.config_hash(),
-                           "orders": _engine_orders(sent, weights, logged),
-                           "engine_orders": sent}
+        sent, weights = engine_intents(cand, tape, starts[name], asof, allowed)
+        arms[name] = {"kind": "engine", "cost_bps": COST_BPS, "config": cand.config_hash(),
+                      "orders": _engine_orders(sent, weights, logged), "engine_orders": sent}
 
+    for cand in candidates:
+        held = _open_symbols(book, [cand.name])
+        engine_arm(cand.name, cand, {s: bars[s] for s in sorted(set(symbols) | held)})
+
+    scan_held = _open_symbols(book, [SCAN])
+    past = {r.asof: set(r.shortlist) for r in records if r.asof >= starts[SCAN]}
+    listed = set(shortlist).union(*past.values()) if shortlist or scan_held else set()
+    extra = _fetch_some(provider, (listed | scan_held | set(pool)) - set(bars), first, asof)
+    every = {**extra, **bars}
+    picks = [s for s in shortlist if s in every]
+    champion = next((c for c in candidates if c.name == "champion"), None)
+    if champion is not None and (picks or scan_held):
+        try:
+            if scan_held - set(every):
+                raise NotRecordedError(f"no price for held {sorted(scan_held - set(every))}")
+            tape = {s: every[s] for s in sorted((listed | scan_held) & set(every))}
+            engine_arm(SCAN, champion, tape, {**past, asof: set(picks)})
+        except Exception as exc:  # noqa: BLE001 - a log-only arm must not lose the day
+            logger.warning(f"Forward record: no scan arm for {asof}: {exc}")
+
+    # Only what is needed to score: the replay's other names stay out of the row.
+    keep = set(bars) | ((set(pool) | scan_held) & set(every))
     previous = records[-1].asof if records else None
+    stored = {s: date.fromisoformat(rows[-1][0])
+              for r in records for s, rows in r.bars.items() if rows}
     store = FundingStore(engine)
     store.audit("engine", ACTION, "ok", target=asof.isoformat(), arms=arms,
-                bars={s: _bar_rows(df, previous) for s, df in bars.items()},
+                bars={s: _bar_rows(every[s], previous, stored.get(s)) for s in sorted(keep)},
                 source=getattr(provider, "name", type(provider).__name__),
-                commit=_git_commit(), symbols=sorted(symbols))
+                commit=_git_commit(), symbols=sorted(symbols), shortlist=picks,
+                pool=sorted(set(pool) & set(every)), seed=SEED)
     from trading_ai.storage.chain import verify_audit_log
     head = verify_audit_log(engine).head or ""
     return RecordResult(asof, {n: a["orders"] for n, a in arms.items()}, head)

@@ -69,6 +69,8 @@ VARS: tuple[Var, ...] = (
        "Only for the schema v6 upgrade: the book that existing deposits/withdrawals belong "
        "to when the database has several."),
     _V("TRADING_AI_BACKUP_DIR", "database", "data/backups", "Where nightly backups go."),
+    _V("TRADING_AI_BACKUP_COPY_DIR", "database", "",
+       "Second folder for the newest backup (USB drive or synced folder)."),
     _V("TRADING_AI_DRILL_SCRATCH_URL", "database", "",
        "Scratch Postgres for the monthly restore drill (trading-ai db drill).", secret=True),
     _V("TRADING_AI_V7_BACKUP_DONE", "database", "",
@@ -151,6 +153,8 @@ VARS: tuple[Var, ...] = (
        "Wait before booking cash nobody requested."),
     _V("TRADING_FUNDING_STALE_DAYS", "funding", "10", "Fail unmatched manual transfers after."),
     # notify
+    _V("TRADING_HEARTBEAT_URL", "notify", "",
+       "https address pinged while the engine answers (a dead man's switch).", secret=True),
     _V("TRADING_NOTIFY_NTFY_TOPIC", "notify", "",
        "ntfy topic; empty = alerts off. Treat it as a secret on public ntfy.sh.", secret=True),
     _V("TRADING_NOTIFY_NTFY_URL", "notify", "https://ntfy.sh", "ntfy server."),

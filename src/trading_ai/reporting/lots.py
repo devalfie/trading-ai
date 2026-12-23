@@ -35,7 +35,7 @@ All output is for information, not tax advice.
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -58,6 +58,8 @@ class TaxFill:
     commission: Decimal
     timestamp: datetime
     fill_id: str = ""
+    split: bool = False  # a stock split: ``quantity`` is the change in share count
+    book: str = ""
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> TaxFill:
@@ -66,7 +68,9 @@ class TaxFill:
             raise ValueError(f"fill {row.get('fill_id')}: unknown side {row['side']!r}")
         return cls(symbol=row["symbol"], side=side, quantity=dec(row["quantity"]),
                    price=dec(row["price"]), commission=dec(row.get("commission")),
-                   timestamp=row["timestamp"], fill_id=str(row.get("fill_id", "")))
+                   timestamp=row["timestamp"], fill_id=str(row.get("fill_id", "")),
+                   split=str(row.get("order_id") or "").startswith("split:"),
+                   book=str(row.get("book") or ""))
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,31 @@ def _in_period(d: date, start: date, end: date) -> bool:
     return start <= d <= end
 
 
+def restate_splits(fills: list[TaxFill]) -> list[TaxFill]:
+    """
+    Every fill in today's share units, oldest first, with the split markers gone.
+    A split changes share counts but no money, so earlier fills are multiplied by
+    the ratio and their price divided by it. That leaves every cost and proceed
+    as it was, for FIFO and for UK matching alike.
+    """
+    out: list[TaxFill] = []
+    for f in sorted(fills, key=lambda f: (f.timestamp, f.fill_id)):
+        if not f.split:
+            out.append(f)
+            continue
+        same = [i for i, p in enumerate(out) if (p.book, p.symbol) == (f.book, f.symbol)]
+        held = sum((out[i].quantity if out[i].side == "buy" else -out[i].quantity
+                    for i in same), ZERO)
+        change = f.quantity if f.side == "buy" else -f.quantity
+        if abs(held) <= _TINY:
+            continue
+        ratio = (held + change) / held
+        for i in same:
+            out[i] = replace(out[i], quantity=out[i].quantity * ratio,
+                             price=out[i].price / ratio)
+    return out
+
+
 # ── FIFO (generic / US) ──────────────────────────────────────
 
 @dataclass
@@ -158,7 +187,7 @@ def fifo_gains(fills: list[TaxFill], start: date, end: date, *, tz: str = US_TZ,
     buys: dict[str, list[tuple[date, str]]] = defaultdict(list)
     raw: list[tuple[GainLine, str]] = []   # with the opening fill id, for wash-sale checks
 
-    ordered = sorted(fills, key=lambda f: (f.timestamp, f.fill_id))
+    ordered = restate_splits(fills)
     for f in ordered:
         if f.side == "buy":
             buys[f.symbol].append((_local_date(f.timestamp, zone), f.fill_id))
@@ -317,7 +346,7 @@ def uk_gains(fills: list[TaxFill], start: date, end: date, *, fx: FxRates | None
 def _uk_days(fills: list[TaxFill], fx: FxRates, zone: ZoneInfo,
              until: date | None = None) -> dict[str, dict[date, _Day]]:
     per_symbol: dict[str, dict[date, _Day]] = defaultdict(lambda: defaultdict(_Day))
-    for f in fills:
+    for f in restate_splits(fills):
         if f.quantity <= 0:
             continue
         d = _local_date(f.timestamp, zone)

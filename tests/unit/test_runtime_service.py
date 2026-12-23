@@ -205,3 +205,40 @@ def test_a_failing_accrual_does_not_stop_the_others():
     service._accrue(datetime(2026, 12, 21))
 
     assert seen == [datetime(2026, 12, 21)]
+
+
+def test_intraday_history_matches_what_replays_use():
+    hourly = ServiceConfig(timeframe=TimeFrame.H1)
+    # 400 bars at 7 a session is 58 sessions, about 12 weeks plus holidays.
+    assert hourly.bar_history().days >= 90
+    assert hourly.bar_limit() == ServiceConfig(timeframe=TimeFrame.M1).bar_limit() == 400
+    # Daily is unchanged, and a replay that sets its own window is not cut.
+    assert ServiceConfig(timeframe=TimeFrame.D1).bar_limit() is None
+    assert ServiceConfig(timeframe=TimeFrame.H1, history_days=800).bar_limit() is None
+
+
+def test_history_limit_counts_only_regular_session_bars() -> None:
+    # Alpaca also returns pre-market and after-hours bars: 16 hourly bars a day.
+    days = pd.bdate_range("2026-01-05", periods=80)
+    index = pd.DatetimeIndex([pd.Timestamp(f"{d.date()} {h:02d}:00", tz="America/New_York")
+                              for d in days for h in range(4, 20)]).tz_convert("UTC")
+    bars = pd.DataFrame({c: 100.0 for c in ("open", "high", "low", "close", "volume")},
+                        index=index)
+    seen: list[int] = []
+
+    class _Engine:
+        broker = object()
+
+        def on_bar(self, sym, df):
+            seen.append(len(df))
+
+    class _Provider:
+        def get_bars(self, *args, **kwargs):
+            return bars
+
+    now = index[-1].to_pydatetime() + timedelta(hours=2)
+    config = ServiceConfig(timeframe=TimeFrame.H1, fetch_deadline=None, stale_guard=False)
+    svc = TradingService(_Engine(), _Provider(), config=config, symbols=["AAPL"],
+                         clock=lambda: now)
+    svc._process_symbol("AAPL", now)
+    assert seen == [400]

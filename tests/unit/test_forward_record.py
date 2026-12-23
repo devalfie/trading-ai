@@ -10,9 +10,9 @@ import pytest
 from sqlalchemy import create_engine, text
 
 import trading_ai.funding.store as funding_store
-from trading_ai.research.arena.candidates import BUILTINS
-from trading_ai.research.forward import arms, recorder, report
-from trading_ai.research.forward.book import DayRecord, next_open, replay
+from trading_ai.research.arena.candidates import BUILTINS, Candidate
+from trading_ai.research.forward import arms, controls, recorder, report
+from trading_ai.research.forward.book import Account, Book, DayRecord, next_open, replay
 from trading_ai.runtime.calendar import MarketCalendar, NyseTable
 
 CAL = MarketCalendar(nyse=NyseTable())
@@ -49,11 +49,12 @@ def evening(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, 23, 0, tzinfo=UTC)
 
 
-def record(db, monkeypatch, day: date, provider, candidates=(), now=None, symbols=("AAPL",)):
+def record(db, monkeypatch, day: date, provider, candidates=(), now=None, symbols=("AAPL",),
+           **kwargs):
     now = now or evening(day)
     monkeypatch.setattr(funding_store, "_now", lambda: now)
     return recorder.record_day(db, provider, symbols, candidates, arms.benchmarks(),
-                               calendar=CAL, now=now)
+                               calendar=CAL, now=now, **kwargs)
 
 
 def dates(start: str, n: int) -> list[date]:
@@ -192,3 +193,127 @@ def test_challengers_include_shadow_strategies():
     assert names[:2] == ["champion", "tsmom_12_1"]
     assert "ma_cross_20_50" in names and "composite" not in names
     assert len(names) == len(set(names))
+
+
+# ── fair yardsticks ───────────────────────────────────────────
+
+def test_index_and_cash_matches_the_worst_fall():
+    rng = np.random.default_rng(1)
+    index = pd.Series(rng.normal(0.0003, 0.01, 250))
+    cash = pd.Series(0.0001, index=index.index)
+    target = controls.worst_fall(index.to_numpy()) / 4
+    weight, mix = controls.index_and_cash(index, cash, target)
+    assert 0 < weight < 1
+    assert controls.worst_fall(mix.to_numpy()) == pytest.approx(target, rel=1e-6)
+    assert controls.index_and_cash(index, cash, -0.99)[0] == 1.0
+    safe = controls.index_and_cash(index, cash, 0.0)[1]
+    assert controls.worst_fall(safe.to_numpy()) == 0.0
+
+
+def test_random_pickers_copy_days_and_sizes_but_not_names():
+    pool = ("X", "Y", "Z")
+
+    def day(asof, orders):
+        bars = {s: [[asof, 10, 10, 10]] for s in ("A", *pool)}
+        return DayRecord(date.fromisoformat(asof), evening(date.fromisoformat(asof)),
+                         {"champion": {"cost_bps": 0, "orders": orders}}, bars,
+                         pool=pool, seed=1)
+
+    records = [day("2026-03-02", [{"symbol": "A", "weight": 0.05}]), day("2026-03-03", []),
+               day("2026-03-04", [{"symbol": "A", "weight": 0.0}]), day("2026-03-05", [])]
+    book = controls.random_pickers(records, CAL, "champion", 30)
+    for acct in book.accounts.values():
+        assert acct.invested == [pytest.approx(0.05), pytest.approx(0.05), 0.0]
+        assert acct.trades == 2 and not acct.holdings
+    again = controls.random_pickers(records, CAL, "champion", 30)
+    assert [a.curve for a in again.accounts.values()] == [a.curve for a in book.accounts.values()]
+
+
+def test_trend_rule_switches_with_the_average(db, monkeypatch):
+    provider = FakeProvider()
+    rule = arms.TrendRule()
+    d1, d2, d3 = dates("2026-03-02", 3)
+    provider.get_bars("SPY", start=datetime(2023, 1, 1), end=datetime(2026, 6, 30))
+    frame = provider.frames["SPY"]
+    frame.loc[frame.index.date <= d1, "close"] = np.linspace(50, 100, (frame.index.date <= d1).sum())
+    frame.loc[frame.index.date > d1, "close"] = 10.0
+    first = record(db, monkeypatch, d1, provider, trend=rule).orders["trend_200"]
+    assert first[-1] == {"symbol": "SPY", "weight": 1.0, "reason": "switch"}
+    second = record(db, monkeypatch, d2, provider, trend=rule).orders["trend_200"]
+    assert second[-1]["symbol"] == "SGOV"
+    assert record(db, monkeypatch, d3, provider, trend=rule).orders["trend_200"] == []
+
+
+def test_scan_arm_only_opens_shortlisted_names(db, monkeypatch):
+    provider = FakeProvider()
+    tsmom = Candidate("champion", strategies=BUILTINS["tsmom_12_1"].strategies)
+    cands = [tsmom]
+    picks = ["NVDA", "MISSING"]
+    provider.frames["MISSING"] = pd.DataFrame(
+        columns=["open", "high", "low", "close", "volume"], index=pd.DatetimeIndex([], tz="UTC"))
+    orders = []
+    for d in dates("2026-02-02", 6):
+        orders += record(db, monkeypatch, d, provider, cands, symbols=("AAPL", "MSFT"),
+                         shortlist=picks, pool=("KO", "PEP")).orders["scan"]
+    assert {o["symbol"] for o in orders} == {"NVDA"}
+    rows = recorder.load_records(db)
+    assert rows[-1].shortlist == ("NVDA",) and "NVDA" in rows[-1].bars
+    # an empty shortlist still manages what is held, and opens nothing new
+    held = record(db, monkeypatch, dates("2026-02-02", 7)[-1], provider, cands,
+                  symbols=("AAPL",), pool=("KO",))
+    assert "scan" in held.orders
+    assert not [o for o in held.orders["scan"] if o["weight"] > 0]
+
+
+def test_no_shortlist_means_no_scan_arm(db, monkeypatch):
+    result = record(db, monkeypatch, dates("2026-02-02", 1)[0], FakeProvider(),
+                    [BUILTINS["champion"]])
+    assert "scan" not in result.orders
+
+
+def test_waits_a_few_hours_for_the_scan_then_goes_on(tmp_path):
+    (tmp_path / "shortlist").mkdir()
+    (tmp_path / "shortlist" / "latest.json").write_text(
+        '{"session": "2026-02-27", "status": "ok", "shortlist": []}', encoding="utf-8")
+    close = CAL.session_at(datetime(2026, 3, 2, 17, tzinfo=UTC)).close
+    with pytest.raises(recorder.NotRecordedError, match="waiting for the market scan"):
+        recorder.read_shortlist(tmp_path, CAL, close + timedelta(hours=1))
+    assert recorder.read_shortlist(tmp_path, CAL, close + timedelta(hours=4)) == []
+    assert recorder.read_shortlist(tmp_path / "none", CAL, close + timedelta(hours=1)) == []
+
+
+def test_report_answers_in_plain_words(db, monkeypatch):
+    provider = FakeProvider()
+    tsmom = Candidate("champion", strategies=BUILTINS["tsmom_12_1"].strategies)
+    days = dates("2026-01-05", 46)
+    for i, d in enumerate(days):
+        record(db, monkeypatch, d, provider, [tsmom], symbols=("AAPL", "MSFT", "NVDA"),
+               trend=arms.TrendRule(), pool=arms.POOL)
+        if i == 4:
+            early = report.markdown(report.build(db, CAL))
+            assert "Too early to say" in early
+    rep = report.build(db, CAL)
+    assert [y.label.split()[0] for y in rep.yardsticks] == [
+        "an", "holding", "random", "leaving"]
+    assert rep.yardsticks[2].beat[1] == arms.PICKERS
+    text_ = report.markdown(rep)
+    assert "## Is the engine ahead?" in text_ and "random pickers" in text_
+
+
+def test_a_pending_sell_still_gets_bars_to_fill_on():
+    book = Book(accounts={"scan": Account(holdings={"NVDA": 0.5}, pending={"NVDA": 0.0})})
+    assert recorder._open_symbols(book, ["scan"]) == {"NVDA"}
+
+
+def test_a_failed_fetch_does_not_lose_that_days_move(db, monkeypatch):
+    provider = FakeProvider()
+    d1, d2, d3 = dates("2026-03-02", 3)
+    record(db, monkeypatch, d1, provider, pool=("KO",))
+    frame = provider.frames["KO"]
+    provider.frames["KO"] = frame[frame.index.date != d2]     # no bar for d2 that evening
+    record(db, monkeypatch, d2, provider, pool=("KO",))
+    provider.frames["KO"] = frame
+    record(db, monkeypatch, d3, provider, pool=("KO",))
+    (row,) = recorder.load_records(db)[-1].bars["KO"]
+    assert row[0] == d3.isoformat()
+    assert row[1] == round(float(frame["close"][frame.index.date == d1].iloc[0]), 6)

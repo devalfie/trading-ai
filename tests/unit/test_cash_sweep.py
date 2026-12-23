@@ -82,3 +82,17 @@ def test_off_unless_asked_and_skips_todays_unfinished_bar():
     assert sweep is not None
     assert list(sweep.closes()) == [100.0, 100.01]
     assert asked == ["SGOV"]
+
+
+def test_a_small_account_sweeps_its_sale_proceeds_again():
+    broker = PaperBroker(initial_capital=1_000)
+    day = [0]
+    sweep = CashSweep(broker, lambda: FUND.iloc[: day[0] + 1], SweepConfig(cost_bps=0.0))
+    sweep.accrue()
+    broker.adjust_cash(-75)          # buy one position
+    day[0] = 1
+    sweep.accrue()
+    broker.adjust_cash(75)           # sell it again
+    day[0] = 2
+    sweep.accrue()
+    assert sweep.swept == pytest.approx(0.95 * broker.get_account().equity, abs=1)

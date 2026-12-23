@@ -49,6 +49,7 @@ class Fill:
     quantity: Decimal
     price: Decimal
     commission: Decimal
+    split: bool = False   # a stock split: ``quantity`` is the change in share count
 
     @property
     def signed_qty(self) -> Decimal:
@@ -91,6 +92,9 @@ class Book:
     buckets: dict[tuple[str, str, str], Bucket] = field(default_factory=lambda: defaultdict(Bucket))
 
     def apply(self, f: Fill) -> None:
+        if f.split:
+            self._split(f)
+            return
         self.last_price[f.symbol] = f.price
         pos = self.positions[(f.strategy_id, f.symbol)]
         qty = f.signed_qty
@@ -116,6 +120,19 @@ class Book:
             new_qty = pos.qty + qty
             pos.avg = (pos.avg * abs(pos.qty) + f.price * abs(qty)) / abs(new_qty)
             pos.qty = new_qty
+
+    def _split(self, f: Fill) -> None:
+        """Share counts scale and prices shrink to match; no P&L."""
+        mine = [p for (_, sym), p in self.positions.items() if sym == f.symbol]
+        held = sum((p.qty for p in mine), ZERO)
+        if held == 0 or held + f.signed_qty == 0:
+            return
+        ratio = (held + f.signed_qty) / held
+        for p in mine:
+            p.qty *= ratio
+            p.avg /= ratio
+        if f.symbol in self.last_price:
+            self.last_price[f.symbol] /= ratio
 
     def unrealised(self, marks: Mapping[str, Decimal] | None = None,
                    strategy_id: str | None = None) -> dict[tuple[str, str, str], Decimal]:
@@ -146,7 +163,8 @@ def load_fills(engine: Engine, book: str, until: datetime | None = None) -> list
         rows = conn.execute(q).mappings().all()
     return [Fill(timestamp=_aware(r["timestamp"]), strategy_id=r["strategy_id"] or UNATTRIBUTED,
                  symbol=r["symbol"], side=r["side"], quantity=dec(r["quantity"]), price=dec(r["price"]),
-                 commission=dec(r["commission"])) for r in rows]
+                 commission=dec(r["commission"]),
+                 split=str(r["order_id"]).startswith("split:")) for r in rows]
 
 
 def _aware(ts: datetime) -> datetime:

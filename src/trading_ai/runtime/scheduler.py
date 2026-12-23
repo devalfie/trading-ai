@@ -64,6 +64,11 @@ class BarScheduler:
             self._next[sym] = self.next_due(sym, now)
         return out
 
+    def retry(self, symbol: str, at: datetime) -> None:
+        """Bring a symbol's next slot forward to ``at``."""
+        if symbol in self._next and at < self._next[symbol]:
+            self._next[symbol] = at
+
     def next_wakeup(self) -> datetime | None:
         return min(self._next.values()) if self._next else None
 

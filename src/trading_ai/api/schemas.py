@@ -79,6 +79,8 @@ class PositionOut(_UtcModel):
     stop_loss: float | None
     take_profit: float | None
     opened_at: datetime | None
+    # v1.5: a stop order for this position is resting at the broker (False if unknown)
+    broker_stop: bool = False
 
     @classmethod
     def build(cls, p: Position) -> PositionOut:
@@ -163,6 +165,10 @@ class StatusOut(_UtcModel):
     # None = no reconciliation running (e.g. --no-db)
     reconciliation_ok: bool | None = None
     reconciliation_issues: list[str] = []
+    # v1.5: the fixed floor below the account's high. Resume never lifts it.
+    drawdown_from_high: float | None = None
+    drawdown_floor: float | None = None
+    floor_blocked: bool = False
 
 
 class PauseIn(BaseModel):

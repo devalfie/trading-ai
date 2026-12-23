@@ -33,7 +33,7 @@ import os
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from loguru import logger
@@ -45,6 +45,7 @@ from trading_ai.core.models import OrderSide, Position
 MAX_QUOTE_AGE = timedelta(seconds=180)
 CONFIRM_WINDOW = timedelta(seconds=300)
 MIN_CHECK_SECONDS = 15.0
+INTENT_TTL = timedelta(days=4)     # covers an order sent before a long weekend
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,9 @@ class _ExitStore(Protocol):
     def load(self) -> list[dict[str, Any]]: ...
     def save(self, symbol: str, values: dict[str, Any]) -> None: ...
     def remove(self, symbol: str) -> None: ...
+    def save_intent(self, symbol: str, values: dict[str, Any]) -> None: ...
+    def load_intents(self) -> list[dict[str, Any]]: ...
+    def remove_intent(self, symbol: str) -> None: ...
 
 
 @dataclass
@@ -118,6 +122,9 @@ class ExitManager:
         self._levels: dict[str, ExitLevels] = {}
         # symbol -> (which level, quote time) of an unconfirmed between-bar crossing
         self._unconfirmed: dict[str, tuple[str, datetime]] = {}
+        self._bare_alerted: set[str] = set()
+        # Levels known to be in the wrong prices (a split not yet applied).
+        self._on_hold: set[str] = set()
         if store is not None:
             self._load()
 
@@ -150,11 +157,67 @@ class ExitManager:
                         trail_pct=None if broker_managed else self.config.trailing_pct,
                         best_price=entry_price, broker_managed=broker_managed)
         if lv.stop_loss is None and lv.take_profit is None and lv.trail_pct is None:
+            self.forget_intent(symbol)
             return
         with self._lock:
             self._levels[symbol] = lv
             self._unconfirmed.pop(symbol, None)
         self._persist(symbol, lv)
+        self.forget_intent(symbol)    # only once the levels themselves are saved
+
+    # An entry can fill and the engine die before its levels are saved. The
+    # intended levels are written first and picked up if the position appears.
+
+    def intend(self, symbol: str, side: OrderSide, entry_price: float | None,
+               stop_loss: float | None, take_profit: float | None) -> None:
+        if self._store is not None:
+            try:
+                self._store.save_intent(symbol, {
+                    "side": side.value, "entry_price": entry_price,
+                    "stop_loss": stop_loss, "take_profit": take_profit})
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"Could not save the intended stop for {symbol}: {exc}")
+
+    def forget_intent(self, symbol: str) -> None:
+        if self._store is not None:
+            try:
+                self._store.remove_intent(symbol)
+            except Exception as exc:  # noqa: BLE001
+                logger.error(f"Could not clear the intended stop for {symbol}: {exc}")
+
+    def _adopt_intent(self, symbol: str, pos: Position) -> ExitLevels | None:
+        if self._store is None:
+            return None
+        try:
+            rows = self._store.load_intents()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Could not read intended stops: {exc}")
+            return None
+        for row in rows:
+            if (row["symbol"] == symbol and row["side"] == pos.side.value
+                    and self._fresh(row)):
+                logger.warning(f"Restoring the stop for {symbol}, saved before its order")
+                self.set_levels(symbol, pos.side, row["entry_price"], row["stop_loss"],
+                                row["take_profit"])
+                return self.levels(symbol)
+        return None
+
+    def has_intents(self) -> bool:
+        """Whether a saved stop is still waiting for its position (database only)."""
+        if self._store is None:
+            return False
+        try:
+            rows = self._store.load_intents()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Could not read intended stops: {exc}")
+            return True
+        return any(self._fresh(row) for row in rows)
+
+    @staticmethod
+    def _fresh(row: dict[str, Any]) -> bool:
+        at = row["created_at"]
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)      # SQLite drops the zone
+        return bool(datetime.now(UTC) - at <= INTENT_TTL)
 
     def levels(self, symbol: str) -> ExitLevels | None:
         with self._lock:
@@ -165,10 +228,55 @@ class ExitManager:
             return {s: {**asdict(lv), "effective_stop": lv.effective_stop()}
                     for s, lv in self._levels.items()}
 
+    def restore(self, positions: list[Position],
+                unprotected: Callable[[str], None] | None = None) -> None:
+        """
+        Give each held position its stop without waiting for a bar, so the
+        between-bar check can watch it after a restart. Sells nothing.
+        """
+        held = {p.symbol: p for p in positions if p.quantity > 0}
+        self._bare_alerted &= held.keys()      # bought again later: report again
+        for sym, pos in held.items():
+            if self._levels_for(sym, pos) is None:
+                self._report_bare(sym, unprotected)
+
+    def _report_bare(self, sym: str, unprotected: Callable[[str], None] | None) -> None:
+        if unprotected is not None and sym not in self._bare_alerted:
+            self._bare_alerted.add(sym)
+            unprotected(sym)                   # reported, never sold on its own
+
+    def hold(self, symbol: str) -> None:
+        """Stop acting on a symbol's levels until :meth:`release`."""
+        with self._lock:
+            self._on_hold.add(symbol)
+            self._unconfirmed.pop(symbol, None)
+
+    def release(self, symbol: str) -> None:
+        with self._lock:
+            self._on_hold.discard(symbol)
+
+    def on_hold(self, symbol: str) -> bool:
+        with self._lock:
+            return symbol in self._on_hold
+
+    def apply_split(self, symbol: str, ratio: float) -> None:
+        """Restate saved levels in post-split prices."""
+        with self._lock:
+            lv = self._levels.get(symbol)
+            if lv is None or ratio <= 0:
+                return
+            for name in ("stop_loss", "take_profit", "best_price"):
+                value = getattr(lv, name)
+                if value is not None:
+                    setattr(lv, name, value / ratio)
+            self._unconfirmed.pop(symbol, None)
+        self._persist(symbol, lv)
+
     # ── per-cycle check ─────────────────────────────────────
 
     def check(self, positions: list[Position], price_of: Callable[[str], float | None],
-              close: Callable[[str, str], None]) -> list[str]:
+              close: Callable[[str, str], None],
+              unprotected: Callable[[str], None] | None = None) -> list[str]:
         """Close positions whose stop or target is crossed. Returns closed symbols."""
         held = {p.symbol: p for p in positions if p.quantity > 0}
         closed: list[str] = []
@@ -177,9 +285,11 @@ class ExitManager:
                 del self._levels[sym]
                 self._unpersist(sym)
 
+        self._bare_alerted &= held.keys()
         for sym, pos in held.items():
             lv = self._levels_for(sym, pos)
             if lv is None:
+                self._report_bare(sym, unprotected)
                 continue
             price = price_of(sym) or pos.last_price
             if not price:
@@ -189,7 +299,7 @@ class ExitManager:
                     self._levels.pop(sym, None)
                 self._unpersist(sym)
                 continue
-            if lv.broker_managed:
+            if lv.broker_managed or self.on_hold(sym):
                 continue  # Alpaca's bracket legs will close it; don't race them
             self._ratchet(sym, lv, price)
             reason = self._crossed(lv, price)
@@ -213,7 +323,7 @@ class ExitManager:
             lv = self.levels(sym)
             quote = quotes.get(sym)
             if (lv is None or quote is None or pos.quantity <= 0 or lv.broker_managed
-                    or lv.side != pos.side.value):
+                    or lv.side != pos.side.value or self.on_hold(sym)):
                 continue
             if not (math.isfinite(quote.price) and quote.price > 0
                     and -MAX_QUOTE_AGE <= now - quote.at <= MAX_QUOTE_AGE):
@@ -241,6 +351,8 @@ class ExitManager:
     def _levels_for(self, sym: str, pos: Position) -> ExitLevels | None:
         with self._lock:
             lv = self._levels.get(sym)
+        if lv is None:
+            lv = self._adopt_intent(sym, pos)
         if lv is not None or not self.config.default_stop_pct:
             return lv
         entry = pos.avg_entry_price

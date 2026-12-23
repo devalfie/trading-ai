@@ -108,3 +108,34 @@ def test_engine_day_limits_follow_the_sim_clock():
     eng.breaker.update(98_000)                         # new simulated day starts here
     assert eng.breaker.update(95_600) is None          # -2.4% today; -4.4% since day one
     assert eng.breaker.state()["day_start_equity"] == 98_000
+
+
+def test_intraday_stock_replay_gets_the_full_history():
+    from trading_ai.core.models import TimeFrame
+    from trading_ai.sim import SimRunner
+
+    # Market hours only: 13 half-hour bars a day, weekdays.
+    days = pd.bdate_range("2024-01-01", periods=60, tz="UTC")
+    idx = pd.DatetimeIndex([d + pd.Timedelta(hours=14.5, minutes=30 * i)
+                            for d in days for i in range(13)])
+    df = pd.DataFrame({c: 100.0 for c in ("open", "high", "low", "close", "volume")}, index=idx)
+    seen: list[int] = []
+
+    class _Idle:
+        symbols = ["X"]
+
+        def __init__(self, broker):
+            self.broker = broker
+
+        def on_bar(self, sym, bars):
+            seen.append(len(bars))
+
+        def check_exits(self):
+            return []
+
+        def __getattr__(self, name):        # everything else the service calls
+            return lambda *a, **k: None
+
+    SimRunner(lambda broker, clock: _Idle(broker), timeframe=TimeFrame.M30,
+              warmup_bars=500, max_history=400).run({"X": df})
+    assert seen and set(seen) == {400}

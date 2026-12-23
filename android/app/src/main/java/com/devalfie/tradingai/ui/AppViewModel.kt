@@ -18,6 +18,7 @@ import com.devalfie.tradingai.pairing.PairedDevice
 import com.devalfie.tradingai.pairing.PairingStore
 import com.devalfie.tradingai.pairing.pinnedClient
 import com.devalfie.tradingai.push.AlertPrefs
+import com.devalfie.tradingai.push.AlertRules
 import com.devalfie.tradingai.push.BackgroundSync
 import com.devalfie.tradingai.widget.WidgetPrefs
 import com.devalfie.tradingai.widget.WidgetUpdater
@@ -237,6 +238,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Turn phone alerts on or off. The caller has already asked for notification permission. */
     fun setAlerts(enabled: Boolean) {
         alertPrefs.enabled = enabled
+        alertPrefs.outage = AlertRules.Outage() // start counting afresh
         if (enabled) alertPrefs.lastSeenId = Insights.newestActivityId(_state.value.activity) // only news from now on
         BackgroundSync.schedule(getApplication())
         _state.update { it.copy(alertsEnabled = enabled, notice = if (enabled) "Alerts on: checked every 15 minutes" else "Alerts off") }

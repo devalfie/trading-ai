@@ -42,6 +42,8 @@ data class PositionDto(
     @SerialName("stop_loss") val stopLoss: Double? = null,
     @SerialName("take_profit") val takeProfit: Double? = null,
     @SerialName("opened_at") val openedAt: String? = null,
+    // v1.5: a stop order is resting at the broker. False also means unknown.
+    @SerialName("broker_stop") val brokerStop: Boolean = false,
 )
 
 @Serializable
@@ -79,6 +81,10 @@ data class StatusDto(
     @SerialName("reconciliation_ok") val reconciliationOk: Boolean? = null,
     @SerialName("reconciliation_issues") val reconciliationIssues: List<String> = emptyList(),
     @SerialName("as_of") val asOf: String? = null,
+    // v1.5: the fixed loss floor below the account's high. Resume never lifts it.
+    @SerialName("drawdown_from_high") val drawdownFromHigh: Double? = null,
+    @SerialName("drawdown_floor") val drawdownFloor: Double? = null,
+    @SerialName("floor_blocked") val floorBlocked: Boolean = false,
 )
 
 // ── v1.1 analytics ──────────────────────────────────────────

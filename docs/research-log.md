@@ -500,3 +500,48 @@ CAGR / Sharpe over T-bills / max drawdown, with sweep:
 - **Verdict: keep as a candidate, do not promote, do not spend a holdout run.** It does not
   beat the champion on risk-adjusted return, and 2022 (stocks and bonds falling together)
   is its worst case.
+
+## A-01 — Pause after repeated stop-losses (idea from Freqtrade's protections), 2026-12-22
+
+- Question: do entries made right after a cluster of stop-outs (any symbol) do worse than other
+  entries? Champion replays on TUNE windows only; no engine change, no holdout run.
+- Method: recorded the time of each stop-loss exit, then split the closed trades by whether the
+  entry followed N or more stop-outs in the previous L bars (4 settings tried: 2/10, 3/10, 3/20,
+  4/20). A real pause would also change later trades, which this does not model.
+
+Mean profit per trade in dollars on a $100k account, entries the rule would block (count):
+
+| Window | 2 in 10 | 3 in 10 | 3 in 20 | 4 in 20 | All other trades |
+|---|---|---|---|---|---|
+| tech4 2001-2008 | -369 (2) | none | none | none | about +130 |
+| ETF10 2006-2008 | +27 (8) | -4 (4) | -79 (9) | -119 (6) | about +12 to +28 |
+| ETF10 2020-2022 | +74 (12) | +85 (5) | +226 (6) | +85 (5) | about +75 to +92 |
+
+- **Verdict: not built.** Blocked entries were worse in 2006-2008 and the same or better in
+  2020-2022, on very few trades. The daily loss, weekly loss and drawdown limits already stop
+  buying after large losses.
+
+## R9-05 — Which parts of the composite predict anything? Price action loses its vote, 2026-12-23
+
+**Setup.** 50,000 stock-days from the arena's tuning suites (tech-4 2001-08; 10 ETFs and 20
+point-in-time S&P stocks, 2006-08 and 2020-22). Rank correlation of each source's score with the
+next 5, 10, 20 and 60 days' return, each symbol's average return removed.
+
+- Nothing predicts much. Mean correlations are within ±0.03.
+- The final confidence number does worse than the raw composite it is built from (about zero),
+  so raising or calibrating it to the 55% floor has nothing to work with.
+- Price action is the one consistent source, in the wrong direction: negative at 5 days in all
+  five windows (mean −0.024).
+
+**Candidates, fixed before running.** Price action weight 0; confidence without the agreement
+shrink; both. Arena suites, mean Sharpe (today → price action 0): tech-4 0.63 → 0.64, etf
+0.28 → 0.31, crisis 0.49 → 0.56. Mixed window by window (etf 2006-08 0.18 → 0.06). Dropping the
+agreement shrink did not help (etf 0.27, crisis 0.39).
+
+**One holdout run (price action 0).** HOLDOUT Sharpe 0.82 → 0.85, max DD −2.8% → −2.8%;
+HOLDOUT2 0.21 → 0.31, −1.6% → −1.6%; same number of trades. (The script printed FAIL on HOLDOUT
+because the drawdowns differ in the ninth decimal.)
+
+**Read.** A small clean-up, not an edge: the gain is smaller than the 0.10-0.15 Sharpe that counts
+as noise on four stocks (R9-02). The case for it is that a source that points the wrong way on
+every tuning window should not vote.
