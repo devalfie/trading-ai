@@ -193,11 +193,18 @@ def pairing_link(folder: Path, env: dict[str, str]) -> str:
 
 # ── the checks ───────────────────────────────────────────────
 
-def unlock() -> None:
-    wait_for(r"Unlock Trading AI|PIN|Confirm")
+def unlock() -> bool:
+    """Enter the PIN. False if the app's first prompt had been cancelled."""
+    seen = [t for t, _, _ in wait_for(r"Unlock Trading AI|PIN|^Unlock$")]
+    clean = "Unlock" not in seen
+    if not clean:  # carry on to check the rest, and report it at the end
+        print(f"NOT OK  the unlock prompt did not stay up: {[t for t, _, _ in screen()]}")
+        tap(r"^Unlock$")
+        wait_for(r"Unlock Trading AI|PIN")
     time.sleep(2)  # the PIN box takes a moment to accept typing
     adb("shell", "input", "text", PIN)
     adb("shell", "input", "keyevent", "66")
+    return clean
 
 
 def check_app(apk: str, link: str, token: str) -> None:
@@ -208,8 +215,8 @@ def check_app(apk: str, link: str, token: str) -> None:
     adb("shell", "wm", "dismiss-keyguard")
     adb("shell", "input", "text", PIN)
     adb("shell", "input", "keyevent", "66")
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    unlock()
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    clean = unlock()
     wait_for(r"Connect to your server")
     step("first launch: unlocked with the PIN and showed the setup screen")
 
@@ -240,6 +247,8 @@ def check_app(apk: str, link: str, token: str) -> None:
     for _ in range(30):
         if api_status(token)["paused"]:
             step("Pause reached the engine")
+            if not clean:
+                raise RuntimeError("the unlock prompt on first launch was cancelled")
             return
         time.sleep(1)
     raise RuntimeError("Pause was tapped but the engine is not paused")
@@ -262,6 +271,10 @@ def main() -> int:
         except Exception:
             crashes = adb("logcat", "-d", "AndroidRuntime:E", "*:S", check=False)
             print(f"--- crashes ---\n{crashes[-4000:]}", file=sys.stderr)
+            lines = adb("logcat", "-d", check=False).splitlines()
+            auth = [x for x in lines if re.search(r"(?i)biometric|authcontroller|authservice|"
+                                                  r"credential|tradingai", x)]
+            print("--- authentication ---\n" + "\n".join(auth[-80:]), file=sys.stderr)
             print("--- server ---\n"
                   + (folder / "engine.log").read_text(encoding="utf-8",
                                                      errors="replace")[-2000:], file=sys.stderr)
