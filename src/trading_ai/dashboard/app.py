@@ -209,6 +209,8 @@ def render_overview(o: dict[str, Any]) -> Any:
         kpi("Trades", str(s["trades"])),
         kpi("Net deposits", money(s["net_deposits"], True)),
         kpi("Interest earned", money(s["interest"], True)),
+        *([kpi("Fund mix, realised", money(s["sleeve_realised_pnl"], True))]
+          if s["sleeve_trades"] else []),
     ], className="kpis")
     if not o["curve"]:
         return html.Div([kpis, panel("Equity", html.Div(

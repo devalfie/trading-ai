@@ -677,6 +677,8 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         broker=broker,
         signal_generators=generators,
         risk_params=RiskParameters(),
+        max_etf_position_pct=(float(os.environ["TRADING_MAX_ETF_POSITION_PCT"])
+                              if os.environ.get("TRADING_MAX_ETF_POSITION_PCT") else None),
         event_bus=event_bus,
         config=EngineConfig(
             paper_mode=paper_mode,
@@ -972,10 +974,24 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             _apply_governance(governance, generators)
         _print_cycle(report)
 
+    sleeve = None
+    if isinstance(broker_instance, PaperBroker):
+        from loguru import logger
+
+        from trading_ai.portfolio.sleeve import Sleeve, config_from_env
+        sleeve_config = config_from_env()
+        if sleeve_config is not None and not engine.exits.config.check_seconds:
+            logger.error("Sleeve not started: its stops need TRADING_EXIT_CHECK_SECONDS above 0")
+        elif sleeve_config is not None:
+            state = (Path("data") / f"sleeve_{paper_book}.json"
+                     if recorder is not None and paper_book else None)
+            sleeve = Sleeve(engine, sleeve_config, state)
+
     service = TradingService(
         engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
         recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
         on_cycle=_on_cycle, shadow=shadow, accruals=accruals, adjustments=adjustments,
+        sleeve=sleeve,
     )
 
     success("Engine running  [muted](Ctrl+C to stop)[/muted]\n")

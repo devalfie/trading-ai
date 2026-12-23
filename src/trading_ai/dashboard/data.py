@@ -156,7 +156,9 @@ class DashboardData:
         curve = perf.equity_curve(rows, max_points=800)
         interest = self.interest(since)
         days = perf.daily_pnl(rows, trades, flows, interest)
-        summary = perf.performance_summary(rows, trades, flows, interest)
+        sleeve = (self.store.sleeve_symbols(book or self.default_book())
+                  if self._has_table("fills") else set())
+        summary = perf.performance_summary(rows, trades, flows, interest, sleeve)
         return {
             "range": range_key,
             "curve": curve,

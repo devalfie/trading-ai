@@ -249,6 +249,8 @@ class PerformanceOut(_UtcModel):
     total_return: float
     realised_pnl: float
     trades: int
+    sleeve_trades: int = 0
+    sleeve_realised_pnl: float = 0.0
     win_rate: float
     avg_win: float
     avg_loss: float
