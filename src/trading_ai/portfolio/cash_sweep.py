@@ -38,6 +38,7 @@ class SweepConfig:
     reserve_pct: float = 0.05     # share of equity never swept
     cost_bps: float = 2.0         # spread + slippage on each change in the swept amount
     min_change: float = 500.0     # ignore smaller changes, to avoid paying to churn
+    min_change_pct: float = 0.005  # ...or this share of equity, if that is less
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.reserve_pct < 1.0:
@@ -98,7 +99,9 @@ class CashSweep:
         target = max(cash + credit - self.config.reserve_pct * account.equity, 0.0)
         held = min(self.swept, cash)          # spending already sold this much
         credit -= max(self.swept - held, 0.0) * self.config.cost_bps / 10_000
-        if abs(target - held) >= self.config.min_change:
+        # A fixed 500 would leave a $1,000 account's sale proceeds idle for good.
+        step = min(self.config.min_change, self.config.min_change_pct * account.equity)
+        if abs(target - held) >= step:
             credit -= abs(target - held) * self.config.cost_bps / 10_000
             held = target
         credit = max(credit, -cash)
