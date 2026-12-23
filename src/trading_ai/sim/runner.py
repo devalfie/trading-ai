@@ -10,6 +10,7 @@ from typing import Any, Literal
 import pandas as pd
 
 from trading_ai.core.models import Order, Signal, TimeFrame
+from trading_ai.engine.exits import ExitLevels, Quote
 from trading_ai.runtime.service import ServiceConfig, TradingService
 from trading_ai.sim.broker import SimBroker
 from trading_ai.sim.clock import SimClock
@@ -71,6 +72,46 @@ def sim_service(engine: Any, provider: Any, clock: Callable[[], datetime],
                           monotonic=lambda: 0.0, sleep=lambda _s: None)
 
 
+def touched_price(levels: ExitLevels, bar: pd.Series,
+                  intraday_targets: bool = True) -> float | None:
+    """
+    The price at which the live once-a-minute stop check would have sold during
+    ``bar``, or None. A gap past a level sells at the open. A bar that reaches
+    both levels counts as the stop: daily bars don't say which came first.
+    """
+    long = levels.side == "buy"
+    opening = float(bar["open"])
+    worst, best = (bar["low"], bar["high"]) if long else (bar["high"], bar["low"])
+    sign = 1.0 if long else -1.0
+    stop = levels.effective_stop()
+    target = levels.take_profit if intraday_targets else None
+    if stop is not None and sign * (opening - stop) <= 0:
+        return opening
+    if target is not None and sign * (opening - target) >= 0:
+        return opening
+    if stop is not None and sign * (float(worst) - stop) <= 0:
+        return stop
+    if target is not None and sign * (float(best) - target) >= 0:
+        return target
+    return None
+
+
+def _intraday_exits(engine: Any, broker: SimBroker, tape: dict[str, pd.DataFrame],
+                    due: list[str], ts: datetime, now: datetime) -> None:
+    """Sell what the live loop would have sold between bars, through its own code."""
+    for sym in due:
+        levels = engine.exits.levels(sym)
+        if levels is None or broker.get_position(sym) is None:
+            continue
+        price = touched_price(levels, tape[sym].loc[ts],
+                              engine.exits.config.intraday_targets)
+        if price is None:
+            continue
+        # The live check wants two different fresh quotes past the level.
+        for at in (now - timedelta(seconds=60), now):
+            engine.check_exits_between_bars({sym: Quote(price, at)}, now)
+
+
 def _days_spanned(tape: dict[str, pd.DataFrame], bars: int | None) -> int:
     """Calendar days needed to hold ``bars`` consecutive bars anywhere on the tape.
 
@@ -104,6 +145,9 @@ class SimRunner:
     max_history    : newest bars handed to the engine each cycle.
     history_days   : the service's fetch window (default: long enough for
                      ``max_history`` bars; intraday, measured on the tape).
+    intraday_exits : sell when a bar's low or high crosses a stop or target, as
+                     the live loop does between bars. None: whenever the engine's
+                     ``ExitConfig`` has between-bar checks on (the default).
     """
 
     def __init__(
@@ -118,7 +162,9 @@ class SimRunner:
         warmup_bars: int = 200,
         max_history: int | None = 500,
         history_days: int | None = None,
+        intraday_exits: bool | None = None,
     ) -> None:
+        self._intraday_exits = intraday_exits
         self._factory = engine_factory
         self._tf = timeframe
         self._capital = initial_capital
@@ -152,6 +198,10 @@ class SimRunner:
         broker.connect()
         engine = self._factory(broker, clock.now)
         service = sim_service(engine, provider, clock.now, self._tf, history_days)
+        intraday = self._intraday_exits
+        if intraday is None:
+            config = getattr(getattr(engine, "exits", None), "config", None)
+            intraday = config is not None and config.check_seconds > 0
 
         last = len(index) - (1 if self._timing == "next_open" else 0)
         curve: list[tuple[datetime, float]] = []
@@ -159,6 +209,14 @@ class SimRunner:
             ts = index[i]
             clock.set(ts)
             due = [s for s, df in tape.items() if ts in df.index]
+            if intraday:
+                for sym in due:        # fill at the level, not the next open
+                    broker.set_exec_price(sym, None)
+                _intraday_exits(engine, broker, tape, due, ts, clock.now())
+                for sym in due:
+                    # The live checks have marked every holding at about the
+                    # close before the daily cycle sizes anything.
+                    broker.set_price(sym, float(tape[sym].loc[ts, "close"]))
             if self._timing == "next_open":
                 for sym in due:
                     df = tape[sym]

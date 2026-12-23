@@ -47,8 +47,8 @@ STOPS_BLIND_AFTER = timedelta(minutes=15)
 _DAILY_RETRY = timedelta(seconds=60)
 
 _INTRADAY_HISTORY = (TimeFrame.M1, TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1)
-INTRADAY_BARS = 400
-"""Bars handed to the engine below daily: what intraday replays are run with."""
+ENGINE_BARS = 400
+"""Newest bars handed to the engine, on every timeframe: what replays are run with."""
 
 
 @dataclass(frozen=True)
@@ -59,10 +59,9 @@ class ServiceConfig:
     (None = wait forever, inline: used by deterministic tests)."""
     history_days: int | None = None
     """Calendar days requested per fetch. None: 600 days for daily bars (about
-    400 bars: what the backtests use, and enough for 12-month lookbacks), 100
-    for hourly and 60 for shorter bars, then below daily only the newest
-    :data:`INTRADAY_BARS` are kept. A stock trades 7 hourly bars a session, so
-    60 days gave hourly only about 290."""
+    enough for 12-month lookbacks), 100 for hourly and 60 for shorter bars, and
+    only the newest :data:`ENGINE_BARS` are kept. A stock trades 7 hourly bars a
+    session, so 60 days gave hourly only about 290."""
     max_bar_age: timedelta | None = None
     """Skip a symbol whose newest bar is older than this (None: 2 bars
     intraday, 4 days for daily bars, which covers long weekends)."""
@@ -92,9 +91,7 @@ class ServiceConfig:
 
     def bar_limit(self) -> int | None:
         """Newest bars to keep (None: all). Replays set ``history_days`` and are not cut."""
-        if self.history_days or self.timeframe.seconds >= TimeFrame.D1.seconds:
-            return None
-        return INTRADAY_BARS
+        return None if self.history_days else ENGINE_BARS
 
     def stale_after(self) -> timedelta:
         if self.max_bar_age is not None:

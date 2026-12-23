@@ -102,7 +102,7 @@ run: ## Paper trade AAPL (override: SYMBOLS=AAPL,MSFT,NVDA)
 	trading-ai run \
 	    --symbols  $(or $(SYMBOLS),AAPL) \
 	    --paper    \
-	    --timeframe $(or $(TF),1h)
+	    --timeframe $(or $(TF),1d)
 
 .PHONY: run-dashboard
 run-dashboard: ## Paper trade with live dashboard at localhost:8050

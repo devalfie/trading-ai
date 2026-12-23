@@ -91,6 +91,9 @@ class ExitConfig:
     trailing_pct: float | None = None
     default_stop_pct: float | None = None
     check_seconds: float = 60.0      # between-bar checks; 0 = bar closes only
+    # Take profits between bars too (TRADING_EXIT_INTRADAY_TARGETS=1). Off: a
+    # target is taken at the bar's close, stops are still checked every minute.
+    intraday_targets: bool = False
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> ExitConfig:
@@ -111,7 +114,9 @@ class ExitConfig:
                              f"{MIN_CHECK_SECONDS:g}")
         return cls(trailing_pct=pct("TRADING_EXIT_TRAILING_PCT"),
                    default_stop_pct=pct("TRADING_EXIT_DEFAULT_STOP_PCT"),
-                   check_seconds=seconds)
+                   check_seconds=seconds,
+                   intraday_targets=env.get("TRADING_EXIT_INTRADAY_TARGETS", "").strip().lower()
+                   in ("1", "true", "yes"))
 
 
 class ExitManager:
@@ -329,6 +334,9 @@ class ExitManager:
                     and -MAX_QUOTE_AGE <= now - quote.at <= MAX_QUOTE_AGE):
                 continue                      # bad or stale: neither confirms nor clears
             reason = self._crossed(lv, quote.price)
+            if (reason is not None and reason.startswith("take-profit")
+                    and not self.config.intraday_targets):
+                reason = None                 # left to the bar-close check
             if reason is None:
                 self._unconfirmed.pop(sym, None)
                 continue

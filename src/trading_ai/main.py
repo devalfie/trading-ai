@@ -463,7 +463,7 @@ def _standby_alert(message: str) -> None:
               help="Open short positions on sell signals (default: off; a sell signal "
                    "still closes an open long)")
 @click.option("--capital",  default=100_000.0,    show_default=True, help="Starting capital ($)")
-@click.option("--timeframe", default="1h",
+@click.option("--timeframe", default="1d",   # what every backtest is run on
               type=click.Choice(["15m","1h","4h","1d"]),
               help="Trading timeframe")
 @click.option("--with-dashboard", is_flag=True, default=False,
@@ -525,7 +525,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     symbol_list = [s.strip().upper() for s in symbols.split(",")]
     tf_map      = {"15m": TimeFrame.M15, "1h": TimeFrame.H1,
                    "4h": TimeFrame.H4,   "1d": TimeFrame.D1}
-    tf          = tf_map.get(timeframe, TimeFrame.H1)
+    tf          = tf_map.get(timeframe, TimeFrame.D1)
     interval    = tf.seconds
     paper_mode  = broker_name == "paper" or paper
 
