@@ -18,7 +18,7 @@ from trading_ai.portfolio.accruals import paper_accruals
 from trading_ai.portfolio.cash_sweep import from_env
 from trading_ai.reporting.periods import month
 from trading_ai.reporting.statements import build_statement
-from trading_ai.storage import TradingStore
+from trading_ai.storage import TradeRecorder, TradingStore
 from trading_ai.storage import schema as s
 
 DAY1 = datetime(2026, 12, 1, 15, tzinfo=UTC)
@@ -72,6 +72,19 @@ def test_interest_never_makes_up_for_a_loss() -> None:
     engine.record_income(500.0)
     snap = engine.portfolio_snapshot()
     assert snap.daily_pnl == pytest.approx(-2_000.0)
+
+
+def test_total_pnl_leaves_interest_out_after_a_restart(tmp_path: Path) -> None:
+    store = TradingStore(f"sqlite:///{tmp_path / 'r.db'}")
+    recorder = TradeRecorder(store, broker_name="paper", mode="paper", book="paper:a")
+    recorder.record_income("interest", 500.0)
+    recorder.record_income("interest", -19.0)      # a sweep cost still counts as P&L
+    broker = PaperBroker(initial_capital=100_481.0)   # the saved account, restored
+    broker.connect()
+    engine = DecisionEngine(broker=broker, signal_generators={}, initial_capital=100_000.0)
+    engine.restore_income(recorder.interest_earned())
+    assert engine.portfolio_snapshot().total_pnl == pytest.approx(-19.0)
+    assert engine.portfolio_snapshot().current_drawdown == 0.0   # marks not moved
 
 
 def test_sweep_is_on_unless_turned_off_and_reports_its_income(tmp_path: Path) -> None:

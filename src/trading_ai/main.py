@@ -731,6 +731,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         engine.exits.attach_store(ExitStore(recorder.store.engine, recorder.book))
         from trading_ai.storage.engine_state import EngineStateStore
         engine.attach_state_store(EngineStateStore(recorder.store.engine, recorder.book))
+        engine.restore_income(recorder.interest_earned())
         if engine.is_paused:
             warn(f"Engine starts PAUSED ({engine.pause_reason}). Resume from the phone "
                  "or API when you're ready.")

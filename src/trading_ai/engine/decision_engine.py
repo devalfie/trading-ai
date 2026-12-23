@@ -833,6 +833,14 @@ class DecisionEngine:
         self._portfolio.record_flow(amount)
         self._save_baselines()
 
+    def restore_income(self, interest: float) -> None:
+        """
+        After a restart: keep interest already in the account out of
+        ``total_pnl``. The loss-limit marks were saved with it applied, so only
+        the starting capital moves.
+        """
+        self._portfolio.initial_capital += max(interest, 0.0)
+
     # ── persisted control state + liveness ───────────────────
 
     def attach_state_store(self, store: Any) -> None:
