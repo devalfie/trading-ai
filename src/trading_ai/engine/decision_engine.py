@@ -702,7 +702,9 @@ class DecisionEngine:
         """A kill that leaves something open must reach the phone, not only the log."""
         try:
             left = [p.symbol for p in self._broker.get_positions()
-                    if not self._close_in_flight(p.symbol)]
+                    if not self._close_in_flight(p.symbol)
+                    # Gone since the list was read: its sell has just filled.
+                    and self._broker.get_position(p.symbol) is not None]
         except Exception as exc:
             left, failure = ["any position (the broker can't be read)"], failure or str(exc)
         if left:
