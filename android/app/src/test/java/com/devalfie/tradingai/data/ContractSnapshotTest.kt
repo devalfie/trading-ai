@@ -109,6 +109,10 @@ class ContractSnapshotTest {
 
     @Test fun performance() { check("performance", Performance.serializer()) }
 
+    @Test fun forward() {
+        assertEquals("no_record", check("forward", ForwardDto.serializer()).status)
+    }
+
     @Test fun activity() {
         assertTrue(check("activity", ListSerializer(ActivityEntry.serializer())).isNotEmpty())
     }
@@ -170,7 +174,7 @@ class ContractSnapshotTest {
             "account", "positions", "trades", "status", "control_pause", "control_resume", "risk",
             "equity", "pnl_daily", "performance", "activity", "funding", "funding_transfers",
             "funding_transfer_created", "funding_transfer_confirmed", "error_confirmation_mismatch",
-            "pair", "devices",
+            "pair", "devices", "forward",
         )
         val dir = javaClass.classLoader!!.getResource("contract")
             ?: error("no contract snapshots on the test classpath")

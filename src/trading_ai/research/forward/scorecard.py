@@ -113,7 +113,8 @@ def _verdict(days: int, trades: int,
                 "The gap is larger than luck would explain.")
     if all(comparisons[key].state == "ahead" for key in deciding):
         return ("ahead", "Yes: ahead of cash and of a share fund at the same risk",
-                "The gap is larger than luck would explain.")
+                "The gap is larger than luck would explain. This alone does not unlock "
+                "real money.")
     return ("unclear", "No clear answer yet",
             "It has not beaten both cash and a share fund at the same risk by more than "
             "luck would explain over a year or more.")
