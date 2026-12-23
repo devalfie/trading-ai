@@ -19,7 +19,7 @@ Environment variables:
   ALPACA_SECRET_KEY : Secret key
   ALPACA_BASE_URL   : https://paper-api.alpaca.markets (paper, default)
                     : https://api.alpaca.markets        (live)
-  ALPACA_DATA_FEED  : optional market-data feed, e.g. "iex" (free plan) or "sip"
+  ALPACA_DATA_FEED  : market-data feed, "iex" (free plan, default) or "sip" (paid)
 """
 
 from __future__ import annotations
@@ -157,7 +157,9 @@ class AlpacaBroker(AbstractBroker):
             normalized = normalized[: -3]
         self._base_url = normalized
         self._paper = "paper" in normalized
-        self._data_feed = (data_feed or os.environ.get("ALPACA_DATA_FEED", "")).strip().lower() or None
+        # Unset means IEX: left to Alpaca it is SIP, which a free account is refused.
+        self._data_feed = ((data_feed or os.environ.get("ALPACA_DATA_FEED", "")).strip().lower()
+                           or "iex")
         self._api: Any = None        # alpaca.trading.client.TradingClient
         self._data: Any = None       # alpaca.data.historical.StockHistoricalDataClient
         self._connected = False
