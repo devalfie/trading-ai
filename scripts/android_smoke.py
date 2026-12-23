@@ -100,9 +100,11 @@ def window_report() -> str:
     """Which windows are up, for a failure where part of the app has no size."""
     windows = adb("shell", "dumpsys window windows | grep -E 'Window #|mFrame=|mCurrentFocus'",
                   check=False)
-    # A picture of the screen, as text so it can be read back from the job log (synthetic data).
-    picture = adb("shell", "screencap -p | base64", check=False)
-    return f"keyboard shown: {keyboard_shown()}\n{windows[-3000:]}\nSCREEN-BEGIN\n{picture}\nSCREEN-END"
+    # Where everything sits. A screenshot would be black: the app forbids them.
+    xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+    layout = [" ".join(re.findall(r'(?:text|class|bounds)="[^"]*"', node))
+              for node in re.findall(r"<node[^>]*>", xml)]
+    return f"keyboard shown: {keyboard_shown()}\n{windows[-3000:]}\n" + "\n".join(layout)
 
 
 def open_tab(tab: str, expected: str) -> None:
