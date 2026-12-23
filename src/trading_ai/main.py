@@ -987,6 +987,11 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                      if recorder is not None and paper_book else None)
             sleeve = Sleeve(engine, sleeve_config, state)
 
+    from trading_ai.portfolio import fund_signal
+    if fund_signal.enabled():
+        accruals = [*accruals, fund_signal.FundSignal(
+            notifier, Path("data") / "fund_signals.jsonl").tick]
+
     service = TradingService(
         engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
         recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
