@@ -8,6 +8,11 @@ New-Item -ItemType Directory -Force $data | Out-Null
 Set-Content -Path (Join-Path $data "appliance.stop") -Value "stopped by stop.ps1" -Encoding ascii
 $pidFile = Join-Path $data "supervisor.pid"
 for ($i = 0; $i -lt 90 -and (Test-Path $pidFile); $i++) { Start-Sleep -Seconds 1 }
+# The pid file goes just before the process ends. While the task still counts as
+# running, start.ps1 is ignored and nothing restarts until the 5-minute watchdog.
+for ($i = 0; $i -lt 30 -and (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq "Running"; $i++) {
+    Start-Sleep -Seconds 1
+}
 Disable-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
 if (Test-Path $pidFile) {
     Stop-ScheduledTask -TaskName $TaskName
