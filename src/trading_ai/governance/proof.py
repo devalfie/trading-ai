@@ -226,7 +226,11 @@ def _sessions_between(calendar: Any, first: date, last: date) -> set[date]:
 
 # ── the start-up lock ───────────────────────────────────────
 def unapproved_strategies(db: Engine) -> list[str]:
-    """Strategies set to trade that have not been approved for a live stage."""
+    """
+    Strategies that would trade real money without both being approved for a live
+    stage and being set ``live`` in the yaml. The forward record trades the yaml
+    modes, so one promoted from ``shadow`` was never part of the evidence.
+    """
     from trading_ai.governance.store import GovernanceStore
     from trading_ai.strategies.base import StrategyMode
     from trading_ai.strategies.registry import DEFAULT_CONFIG_PATH, default_registry
@@ -236,24 +240,31 @@ def unapproved_strategies(db: Engine) -> list[str]:
     store.create_tables()
     out = []
     for spec in default_registry().load(path):
-        if spec.enabled and spec.mode is StrategyMode.LIVE:
-            state = store.state(spec.id)
-            if state is None or not state.stage.is_live:
-                out.append(spec.id)
+        if not spec.enabled:
+            continue
+        state = store.state(spec.id)
+        approved = state is not None and state.stage.is_live
+        if approved != (spec.mode is StrategyMode.LIVE):
+            out.append(spec.id)
     return out
 
 
 def live_verdict(db: Engine | None, *, symbols: Sequence[str], timeframe: str,
                  allow_short: bool = False) -> Verdict:
-    """:func:`assess` plus the phone approval each trading strategy needs."""
+    """:func:`assess` plus the check that what is approved is what was proven."""
     verdict = assess(db, symbols=symbols, timeframe=timeframe, allow_short=allow_short)
+    return _with_approval(verdict, db)
+
+
+def _with_approval(verdict: Verdict, db: Engine | None) -> Verdict:
     if db is None:
         return verdict
     try:
         waiting = unapproved_strategies(db)
         approval = Check("approval", not waiting, "Approved for real money on the phone."
                          if not waiting else
-                         f"Not yet approved for real money on the phone: {', '.join(waiting)}.")
+                         "These need both a phone approval for real money and `mode: live` in "
+                         f"the strategy settings, or neither: {', '.join(waiting)}.")
     except Exception as exc:  # noqa: BLE001
         approval = Check("approval", False, "The strategy settings or approvals could not be "
                                             f"read ({type(exc).__name__}).")
@@ -290,8 +301,12 @@ def lock_live_account(broker: Any, *, db_url: str | None, no_db: bool, symbols: 
             db = TradingStore(db_url).engine
         except Exception as exc:  # noqa: BLE001
             logger.error(f"proof: cannot open the trade database: {exc}")
-    proof = _cached(lambda: live_verdict(db, symbols=symbols, timeframe=timeframe,
-                                         allow_short=allow_short))
+    evidence = _cached(lambda: assess(db, symbols=symbols, timeframe=timeframe,
+                                      allow_short=allow_short))
+
+    def proof() -> Verdict:      # approvals can change from the phone: never cached
+        return _with_approval(evidence(), db)
+
     broker.require_live_proof(proof)
     verdict = proof()
     if verdict.passed:

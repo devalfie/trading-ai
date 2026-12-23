@@ -234,7 +234,13 @@ def test_locked_account_can_only_shrink_a_position() -> None:
     assert allowed(b, OrderSide.SELL, 10) and allowed(b, OrderSide.SELL, 4)
     assert not allowed(b, OrderSide.SELL, 11) and not allowed(b, OrderSide.BUY, 1)
     blind = broker(Api(broken=True))
-    assert allowed(blind, OrderSide.SELL, 1) and not allowed(blind, OrderSide.BUY, 1)
+    assert not allowed(blind, OrderSide.SELL, 1) and not allowed(blind, OrderSide.BUY, 1)
+    half = Api({"AAPL": 10})                       # one lookup fails, the list still works
+    listed = [half.get_open_position("AAPL")]
+    half.broken = True
+    half.get_all_positions = lambda: listed        # type: ignore[attr-defined]
+    b = broker(half)
+    assert allowed(b, OrderSide.SELL, 10) and not allowed(b, OrderSide.SELL, 11)
 
 
 def test_only_a_passing_verdict_unlocks() -> None:
@@ -277,6 +283,31 @@ def test_proof_still_needs_the_phone_approval(url: str, monkeypatch: pytest.Monk
     db = write_record(url, monkeypatch)
     verdict = live_verdict(db, symbols=SYMBOLS, timeframe="1d")
     assert "approval" in failed(verdict)
+
+
+@pytest.mark.parametrize("mode", ["shadow", "paper"])
+def test_a_strategy_outside_the_record_cannot_be_approved_into_it(
+        url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    yaml_file = tmp_path / "strategies.yaml"
+    yaml_file.write_text(yaml.safe_dump({"strategies": [
+        {"id": "composite", "kind": "composite", "mode": "live"},
+        {"id": "extra", "kind": "tsmom", "mode": mode}]}), encoding="utf-8")
+    monkeypatch.setenv("TRADING_AI_STRATEGIES_FILE", str(yaml_file))
+    db = write_record(url, monkeypatch)
+    store = GovernanceStore(db)
+    store.create_tables()
+    store.seed("composite", Stage.LIVE_SMALL, NOW)
+    store.seed("extra", Stage.PAPER, NOW)
+    b = broker(Api())
+    b.get_positions = list                                         # type: ignore[method-assign]
+    monkeypatch.setattr("trading_ai.governance.proof.assess",
+                        lambda *a, **k: Verdict((Check("x", True, "Yes."),)))
+    assert lock_live_account(b, db_url=url, no_db=False, symbols=SYMBOLS, timeframe="1d",
+                             allow_short=False) is None
+    assert allowed(b, OrderSide.BUY, 1)
+    assert store.move("extra", Stage.PAPER, Stage.LIVE_SMALL, "promote", NOW, "device:1")
+    assert not allowed(b, OrderSide.BUY, 1)          # at once, not at the next recheck
+    assert "approval" in failed(live_verdict(db, symbols=SYMBOLS, timeframe="1d"))
 
 
 # ── the promotion gate ───────────────────────────────────────

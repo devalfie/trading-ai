@@ -219,13 +219,23 @@ class AlpacaBroker(AbstractBroker):
         raise OrderRejectedError(order.order_id, f"Real money is locked: {reason}")
 
     def _only_reduces(self, order: Order) -> bool:
+        """Whether the order shrinks a position that is really held. If Alpaca can't
+        say, the answer is no: a blind sell could open a short on a margin account."""
         try:
-            held = self._convert_position(self._api.get_open_position(order.symbol))
-        except Exception as exc:  # noqa: BLE001
-            if _status_code(exc) == 404 or "does not exist" in str(exc):
+            try:
+                raw = self._api.get_open_position(order.symbol)
+            except Exception as exc:  # noqa: BLE001
+                if _status_code(exc) == 404 or "does not exist" in str(exc):
+                    return False
+                # One lookup failed: ask for the whole list before refusing an exit.
+                raw = next((p for p in self._api.get_all_positions()
+                            if p.symbol == order.symbol), None)
+            if raw is None:
                 return False
-            # Could not ask: let a sell through (it is nearly always an exit), never a buy.
-            return order.side == OrderSide.SELL
+            held = self._convert_position(raw)
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Cannot read the {order.symbol} position: {exc}")
+            return False
         return order.side != held.side and order.quantity <= held.quantity + 1e-9
 
     # ── Lifecycle ────────────────────────────────────────────

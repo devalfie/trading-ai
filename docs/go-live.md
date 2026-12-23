@@ -28,7 +28,7 @@ Every one of these must hold. Anything missing or unreadable counts as a fail.
 | Exchange rate | Also ahead of US T-bills in dollars, so a falling pound cannot pass for skill |
 | Record quality | Real market prices, unaltered audit chain, newest entry at most 7 days old, at most 5% of days missing or late, at least 20 trades |
 | Same trading | Same shares, daily timeframe, no short selling |
-| Approval | Each strategy that trades is approved for a live stage on the phone |
+| Approval | Each strategy set `mode: live` is approved for a live stage on the phone, and no other is. To trade one that was in shadow, set it `live` in the yaml first, which restarts the record |
 
 **No setting, file or flag changes this bar.** With `--live` and no proof the engine refuses to
 start. If the account already holds shares it starts sell-only, so they stay protected. The check
