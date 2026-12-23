@@ -87,8 +87,8 @@ Until that is done, installs keep working everywhere the rule isn't in force yet
 
 On a Windows PC with the project folder (`C:\trading-ai` after the appliance setup),
 double-click `RELEASE-APP.bat`, or run `.\RELEASE-APP.bat` in that folder. The first run
-installs what is missing (a Java kit through winget, then the Android tools), asks you to
-accept Google's licences, creates your signing key, runs the app's tests and builds the app.
+installs what is missing (a Java kit through winget, then, once you agree to Google's Android
+SDK licence, the Android tools), creates your signing key, runs the app's tests and builds the app.
 It needs a few GB of disk and an internet connection, and takes a while the first time.
 The result is `android\dist\trading-ai-viewer-<version>.apk`: copy it to the phone and open
 it. On macOS or Linux use `scripts/android-release.sh`, which runs the same script.
