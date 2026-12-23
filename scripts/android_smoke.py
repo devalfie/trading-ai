@@ -52,15 +52,24 @@ def screen() -> list[tuple[str, int, int]]:
         root = ET.fromstring(xml)
     except ET.ParseError:
         return []
+    parents = {child: parent for parent in root.iter() for child in parent}
     found = []
     for node in root.iter("node"):
         text = node.get("text") or node.get("content-desc") or ""
-        bounds = re.findall(r"\d+", node.get("bounds", ""))
-        if text and len(bounds) == 4:
-            x1, y1, x2, y2 = map(int, bounds)
-            if x2 <= x1 or y2 <= y1:
-                continue  # listed but not laid out yet: tapping it would hit the screen corner
-            found.append((text, (x1 + x2) // 2, (y1 + y2) // 2))
+        if not text:
+            continue
+        # The emulator sometimes treats the foot of the app's window as covered, so a tab's label
+        # gets no size while the tab around it still shows. Tap the nearest small parent instead.
+        current: ET.Element | None = node
+        while current is not None:
+            bounds = re.findall(r"\d+", current.get("bounds", ""))
+            if len(bounds) == 4:
+                x1, y1, x2, y2 = map(int, bounds)
+                if x2 > x1 and y2 > y1:
+                    if current is node or x2 - x1 < 600:
+                        found.append((text, (x1 + x2) // 2, (y1 + y2) // 2))
+                    break
+            current = parents.get(current)
     return found
 
 
