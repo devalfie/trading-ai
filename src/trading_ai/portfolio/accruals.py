@@ -1,6 +1,6 @@
 """
 The paper-cash hooks ``trading-ai run`` hands to the trading service: the
-T-bill sweep (off unless ``TRADING_SWEEP_ENABLED``) and daily dividends.
+T-bill sweep (on unless ``TRADING_SWEEP_ENABLED=false``) and daily dividends.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from trading_ai.portfolio.dividends import DividendPayer, yfinance_dividends
 def paper_accruals(broker: PaperBroker, provider: Any, *, book: str | None,
                    persist: bool, data_dir: Path = Path("data"),
                    feed: Callable[[str], Any] = yfinance_dividends,
+                   on_income: Callable[[str, float], None] | None = None,
                    ) -> list[Callable[[datetime], Any]]:
     """
     ``persist`` is true only when the paper account itself is saved; state
@@ -27,11 +28,15 @@ def paper_accruals(broker: PaperBroker, provider: Any, *, book: str | None,
     suffix = f"_{book}" if book else ""
     hooks: list[Callable[[datetime], Any]] = []
 
+    def credited(source: str, amount: float) -> None:
+        if amount and on_income is not None:
+            on_income(source, amount)
+
     sweep = cash_sweep.from_env(
         broker, provider,
         state_path=data_dir / f"cash_sweep{suffix}.json" if persist else None)
     if sweep is not None:
-        hooks.append(lambda now: sweep.accrue())
+        hooks.append(lambda now: credited("interest", sweep.accrue()))
 
     payer = DividendPayer(
         broker, feed, data_dir / f"dividends_paid{suffix}.json" if persist else None)
@@ -39,7 +44,7 @@ def paper_accruals(broker: PaperBroker, provider: Any, *, book: str | None,
 
     def dividends(now: datetime) -> None:
         if last_run != [now.date()]:
-            payer.run(now.date())
+            credited("dividend", payer.run(now.date()))
             last_run[:] = [now.date()]
 
     hooks.append(dividends)

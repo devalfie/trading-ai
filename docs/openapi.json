@@ -461,6 +461,11 @@
             "title": "End Equity",
             "type": "number"
           },
+          "interest": {
+            "default": 0.0,
+            "title": "Interest",
+            "type": "number"
+          },
           "net_flows": {
             "title": "Net Flows",
             "type": "number"
@@ -1347,6 +1352,9 @@
           },
           "exposure": {
             "title": "Exposure"
+          },
+          "interest": {
+            "title": "Interest"
           },
           "max_drawdown": {
             "title": "Max Drawdown"

@@ -57,6 +57,8 @@ class Statement:
     withdrawals: Decimal = ZERO
     realised_gross: Decimal = ZERO
     realised_net: Decimal = ZERO
+    interest: Decimal = ZERO           # earned on idle cash, not by trading
+    dividends: Decimal = ZERO
     fees: Decimal = ZERO               # commission on fills dated in the period
     unrealised_start: Decimal = ZERO
     unrealised_end: Decimal = ZERO
@@ -87,7 +89,9 @@ class Statement:
     @property
     def unexplained(self) -> Decimal | None:
         c = self.change
-        return None if c is None else c - self.realised_net - self.unrealised_change
+        if c is None:
+            return None
+        return c - self.realised_net - self.unrealised_change - self.interest - self.dividends
 
     @property
     def reconciles(self) -> bool:
@@ -146,6 +150,15 @@ def build_statement(engine: Engine, book: str, period: Period, *,
         st.wins += net > 0
         st.losses += net < 0
     st.trade_count = len(st.trades)
+
+    for row in sources.income_between(engine, book, start, end):
+        # Already inside the opening balance when recorded before it.
+        if st.opening_at is not None and row["timestamp"] <= st.opening_at:
+            continue
+        if row["source"] == "interest":
+            st.interest += dec(row["amount"])
+        else:
+            st.dividends += dec(row["amount"])
 
     fills = sources.fills_between(engine, book, start, end)
     st.fill_count = len(fills)

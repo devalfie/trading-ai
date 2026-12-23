@@ -270,6 +270,22 @@ class TradeRecorder:
         except Exception:  # noqa: BLE001
             return True  # can't tell — don't re-insert
 
+    # ── Income ──────────────────────────────────────────────
+
+    def record_income(self, source: str, amount: float) -> None:
+        """Interest or a dividend credited to the account, so it isn't read as trading."""
+        self._safe(lambda: self.store.record_income(
+            run_id=self.run_id, book=self.book, source=source, amount=amount))
+
+    def interest_earned(self) -> float:
+        """Interest this book has been paid (the credits; sweep costs are not included)."""
+        try:
+            rows = self.store.income_rows(self.book, source="interest")
+        except Exception as exc:  # noqa: BLE001 - a display figure must not stop start-up
+            logger.error(f"Could not read past interest: {exc}")
+            return 0.0
+        return sum(max(float(r["amount"]), 0.0) for r in rows)
+
     # ── Stock splits ────────────────────────────────────────
 
     def snapshot(self, broker: AbstractBroker) -> None:

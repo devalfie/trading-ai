@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,7 @@ from trading_ai.core.models import TimeFrame
 
 # A T-bill fund moving more than this per day of the gap means bad data.
 MAX_DAILY_MOVE = 0.005
+REFETCH_SECONDS = 3600.0
 
 
 @dataclass(frozen=True)
@@ -141,21 +143,29 @@ class CashSweep:
 def from_env(broker: Any, provider: Any, env: Mapping[str, str] | None = None,
              state_path: Path | None = Path("data/cash_sweep.json")) -> CashSweep | None:
     """
-    The sweep ``trading-ai run`` should use, or ``None`` when off (the default).
+    The sweep ``trading-ai run`` should use on the built-in paper account, or
+    ``None`` when turned off.
 
-    ``TRADING_SWEEP_ENABLED`` turns it on; ``TRADING_SWEEP_SYMBOL`` picks the fund.
+    ``TRADING_SWEEP_ENABLED=false`` turns it off; ``TRADING_SWEEP_SYMBOL`` picks the fund.
     ``provider`` is the engine's data provider (its bars are dividend-adjusted).
     """
     e = os.environ if env is None else env
-    if e.get("TRADING_SWEEP_ENABLED", "").strip().lower() not in ("1", "true", "yes", "on"):
+    if e.get("TRADING_SWEEP_ENABLED", "").strip().lower() in ("0", "false", "no", "off"):
         return None
     config = SweepConfig(symbol=e.get("TRADING_SWEEP_SYMBOL", "").strip().upper() or "SGOV")
 
+    last: list[tuple[float, pd.Series]] = []
+
     def closes() -> pd.Series:
+        # Daily data: asking every cycle would only add calls to the price feed.
+        if last and time.monotonic() - last[0][0] < REFETCH_SECONDS:
+            return last[0][1]
         now = datetime.now(UTC).replace(tzinfo=None)
         bars = provider.get_bars(config.symbol, TimeFrame.D1,
                                  start=now - timedelta(days=60), end=now)
         # Today's bar is still moving; only finished days are paid.
-        return bars["close"][bars.index.date < now.date()]
+        done = bars["close"][bars.index.date < now.date()]
+        last[:] = [(time.monotonic(), done)]
+        return done
 
     return CashSweep(broker, closes, config, state_path)

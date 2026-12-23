@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import uuid
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -254,6 +255,27 @@ class TradingStore:
                 buying_power=buying_power, currency=currency,
                 unrealised_pnl=unrealised_pnl, open_positions=open_positions,
             ))
+
+    # ── Income (interest, dividends) ────────────────────────
+
+    def record_income(self, *, run_id: str, book: str, source: str, amount: float,
+                      timestamp: datetime | None = None) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(insert(s.income).values(
+                income_id=uuid.uuid4().hex, run_id=run_id, book=book, source=source,
+                amount=amount, timestamp=utc(timestamp) or _now()))
+
+    def income_rows(self, book: str | None = None, since: datetime | None = None,
+                    source: str | None = None) -> list[dict[str, Any]]:
+        stmt = select(s.income).order_by(s.income.c.timestamp)
+        if book:
+            stmt = stmt.where(s.income.c.book == book)
+        if since:
+            stmt = stmt.where(s.income.c.timestamp >= utc(since))
+        if source:
+            stmt = stmt.where(s.income.c.source == source)
+        with self.engine.connect() as conn:
+            return self._rows(conn.execute(stmt))
 
     # ── Read API (for CLI, dashboard, future mobile API) ────
 

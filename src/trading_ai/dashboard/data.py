@@ -138,6 +138,12 @@ class DashboardData:
                 out.append(Flow(at, (cents if deposit else -cents) / 100.0))
         return out
 
+    def interest(self, since: datetime | None = None) -> list[Flow]:
+        if not self._has_table("income"):
+            return []
+        rows = self.store.income_rows(self.default_book(), since, source="interest")
+        return [Flow(_utc(r["timestamp"]), float(r["amount"])) for r in rows]
+
     # ── overview ────────────────────────────────────────────
 
     def overview(self, book: str | None, range_key: str = "1m",
@@ -148,12 +154,13 @@ class DashboardData:
         trades = self.trades(book, since=since, limit=self.max_rows)
         flows = self.flows(since)
         curve = perf.equity_curve(rows, max_points=800)
-        days = perf.daily_pnl(rows, trades, flows)
-        summary = perf.performance_summary(rows, trades, flows)
+        interest = self.interest(since)
+        days = perf.daily_pnl(rows, trades, flows, interest)
+        summary = perf.performance_summary(rows, trades, flows, interest)
         return {
             "range": range_key,
             "curve": curve,
-            "drawdown": drawdown_series(curve, flows),
+            "drawdown": drawdown_series(curve, [*flows, *interest]),
             "daily": days[-60:],
             "summary": summary,
             "latest": self.store.latest_balance(book=book),

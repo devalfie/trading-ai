@@ -399,7 +399,8 @@ def create_app(
         rows = _db(lambda: h.balances(since), "balances")
         trades = _db(lambda: h.trades(since), "trades")
         flows = _db(lambda: h.flows(since), "flows")
-        out = perf.daily_pnl(rows, trades, flows)[-days:]
+        interest = _db(lambda: h.interest(since), "income")
+        out = perf.daily_pnl(rows, trades, flows, interest)[-days:]
         return [DailyPnlOut(**d) for d in out][::-1]
 
     @app.get("/api/v1/performance", dependencies=read, response_model=PerformanceOut)
@@ -409,7 +410,8 @@ def create_app(
         rows = _db(lambda: h.balances(since), "balances")
         trades = _db(lambda: h.trades(since), "trades")
         flows = _db(lambda: h.flows(since), "flows")
-        summary = perf.performance_summary(rows, trades, flows)
+        interest = _db(lambda: h.interest(since), "income")
+        summary = perf.performance_summary(rows, trades, flows, interest)
         if _own(book):
             acct = _broker_call(engine.broker.get_account, "account")
             pos = _broker_call(engine.broker.get_positions, "positions")

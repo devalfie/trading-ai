@@ -231,6 +231,7 @@ class DailyPnlOut(BaseModel):
     pnl_pct: float
     realised_pnl: float
     trades: int
+    interest: float = 0.0       # earned on idle cash; not part of pnl
 
 
 class ExposureOut(BaseModel):
@@ -260,6 +261,7 @@ class PerformanceOut(_UtcModel):
     sortino: float | None
     days: int
     exposure: list[ExposureOut]
+    interest: float = 0.0       # earned on idle cash; not part of total_pnl
     as_of: datetime
 
 
