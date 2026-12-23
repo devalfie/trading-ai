@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -121,3 +121,37 @@ def test_the_tick_does_not_wait_and_does_not_repeat_at_once(tmp_path: Path) -> N
     worker = signal._worker
     signal.tick(NOW)
     assert signal._worker is worker and len(phone.alerts) == 1
+
+
+@pytest.mark.parametrize("damage", [
+    b'{"month": "2026-12", "hol',               # power lost mid-write: no newline
+    b'\x00\x00\x00\x00',
+    b'\xff\xfe garbage\n',
+    b'5\n"text"\n{"hold": ["IGUS.L"]}\n',       # valid JSON, not our lines
+])
+def test_a_damaged_record_does_not_resend_or_stop_the_signal(tmp_path: Path,
+                                                             damage: bytes) -> None:
+    (tmp_path / "signals.jsonl").write_bytes(damage)
+    phone = MemoryNotifier()
+    assert _signal(tmp_path, _closes(), phone).run(NOW)
+    assert not _signal(tmp_path, _closes(), phone).run(NOW)
+    assert len(phone.alerts) == 1
+    kept = (tmp_path / "signals.jsonl").read_text("utf-8", errors="replace").splitlines()
+    assert any(x.startswith('{"month": "2027-01"') and '"hold"' in x for x in kept)
+
+
+def test_a_full_disk_after_sending_does_not_send_again(tmp_path: Path,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    phone = MemoryNotifier()
+    signal = _signal(tmp_path, _closes(), phone)
+    write = signal._append
+
+    def full(entry: dict) -> None:  # type: ignore[type-arg]
+        if entry.get("sent"):
+            raise OSError("no space left on device")
+        write(entry)
+
+    monkeypatch.setattr(signal, "_append", full)
+    signal.run(NOW)
+    signal.run(NOW + timedelta(hours=6))
+    assert len(phone.alerts) == 1
