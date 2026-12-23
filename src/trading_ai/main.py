@@ -946,7 +946,13 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     accruals: list = []
     if isinstance(broker_instance, PaperBroker) and provider.name != "synthetic":
         from trading_ai.portfolio.accruals import paper_accruals
-        accruals = paper_accruals(broker_instance, provider,
+        def _income(source: str, amount: float) -> None:
+            if source == "interest":
+                engine.record_income(amount)
+            if recorder is not None:
+                recorder.record_income(source, amount)
+
+        accruals = paper_accruals(broker_instance, provider, on_income=_income,
                                   book=paper_book, persist=recorder is not None and bool(paper_book))
 
     adjustments: list = []

@@ -39,7 +39,7 @@ from sqlalchemy import (
 
 from trading_ai.storage.money import Money
 
-SCHEMA_VERSION = 8  # bump together with a step in storage/migrations.py
+SCHEMA_VERSION = 9  # bump together with a step in storage/migrations.py
 
 metadata = MetaData()
 
@@ -174,4 +174,17 @@ balance_snapshots = Table(
     Column("unrealised_pnl", _Money),
     Column("open_positions", Integer, nullable=False, default=0),
     Index("ix_balance_book_ts", "book", "timestamp"),
+)
+
+# Money the account earned without trading: interest on idle cash and dividends (v9).
+income = Table(
+    "income",
+    metadata,
+    Column("income_id", String(64), primary_key=True),
+    Column("run_id", String(64), nullable=False),
+    Column("book", String(128), nullable=False),
+    Column("source", String(16), nullable=False),        # interest | dividend
+    Column("amount", _Money, nullable=False),            # negative: the sweep's costs
+    _ts("timestamp", nullable=False),
+    Index("ix_income_book_ts", "book", "timestamp"),
 )

@@ -65,14 +65,17 @@ def equity_curve(rows: Sequence[dict[str, Any]], max_points: int = 500) -> list[
 # ── daily P&L ────────────────────────────────────────────────
 
 def daily_pnl(rows: Sequence[dict[str, Any]], trades: Iterable[dict[str, Any]] = (),
-              flows: Iterable[Flow] = ()) -> list[dict[str, Any]]:
+              flows: Iterable[Flow] = (),
+              interest: Iterable[Flow] = ()) -> list[dict[str, Any]]:
     """
     One row per UTC day that has snapshots, oldest first:
     ``{date, start_equity, end_equity, net_flows, pnl, pnl_pct, realised_pnl, trades}``.
 
     A day's P&L = end equity − previous day's end equity − deposits +
-    withdrawals that day. The first day starts from its first snapshot.
+    withdrawals − interest on idle cash that day, so ``pnl`` is what trading
+    (and holding) made. The first day starts from its first snapshot.
     """
+    earned = [(_utc(f.timestamp), f.amount) for f in interest]
     by_day: dict[date, list[tuple[datetime, float]]] = {}
     for r in rows:
         ts = _utc(r["timestamp"])
@@ -94,7 +97,10 @@ def daily_pnl(rows: Sequence[dict[str, Any]], trades: Iterable[dict[str, Any]] =
         start = prev_end if prev_end is not None else pts[0][1]
         end = pts[-1][1]
         flows_d = flow_by_day.get(d, 0.0)
-        pnl = end - start - flows_d
+        # Interest already inside the first snapshot is not part of the change.
+        interest_d = sum(a for at, a in earned
+                         if at.date() == d and (prev_end is not None or at > pts[0][0]))
+        pnl = end - start - flows_d - interest_d
         base = start + max(flows_d, 0.0)  # deposits add to capital at risk that day
         r_pnl, r_n = realised.get(d, (0.0, 0))
         out.append({
@@ -102,6 +108,7 @@ def daily_pnl(rows: Sequence[dict[str, Any]], trades: Iterable[dict[str, Any]] =
             "start_equity": start,
             "end_equity": end,
             "net_flows": flows_d,
+            "interest": interest_d,
             "pnl": pnl,
             "pnl_pct": pnl / base if base > 0 else 0.0,
             "realised_pnl": r_pnl,
@@ -147,14 +154,15 @@ def sortino(daily_returns: Sequence[float]) -> float | None:
 
 
 def performance_summary(rows: Sequence[dict[str, Any]], trades: Sequence[dict[str, Any]],
-                        flows: Iterable[Flow] = ()) -> dict[str, Any]:
+                        flows: Iterable[Flow] = (),
+                        interest: Iterable[Flow] = ()) -> dict[str, Any]:
     flows = list(flows)
-    days = daily_pnl(rows, trades, flows)
+    days = daily_pnl(rows, trades, flows, interest)
     rets = [d["pnl_pct"] for d in days[1:]] if len(days) > 1 else []
-    # Drawdown on a flow-adjusted equity series (a withdrawal isn't a loss).
+    # Drawdown on trading results: a withdrawal isn't a loss, interest doesn't hide one.
     adj, cum = [], 0.0
     for d in days:
-        cum += d["net_flows"]
+        cum += d["net_flows"] + d["interest"]
         adj.append(d["end_equity"] - cum)
 
     pnls = [float(t["net_pnl"]) for t in trades]
@@ -166,12 +174,15 @@ def performance_summary(rows: Sequence[dict[str, Any]], trades: Sequence[dict[st
     start_eq: float | None = days[0]["start_equity"] if days else None
     end_eq: float | None = days[-1]["end_equity"] if days else None
     net_flows = sum(f.amount for f in flows)
-    total_pnl = (end_eq - start_eq - net_flows) if end_eq is not None and start_eq is not None else 0.0
+    earned = sum(d["interest"] for d in days)
+    total_pnl = (end_eq - start_eq - net_flows - earned
+                 if end_eq is not None and start_eq is not None else 0.0)
 
     return {
         "start_equity": start_eq,
         "end_equity": end_eq,
         "net_deposits": net_flows,
+        "interest": earned,
         "total_pnl": total_pnl,
         "total_return": (total_pnl / (start_eq + max(net_flows, 0.0))
                          if start_eq else 0.0),

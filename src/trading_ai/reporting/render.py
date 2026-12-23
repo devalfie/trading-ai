@@ -56,6 +56,8 @@ def statement_summary(st: Statement) -> list[tuple[str, Any]]:
         ("Withdrawals", -st.withdrawals if st.withdrawals else st.withdrawals),
         ("Realised P&L (net of fees)", st.realised_net),
         ("Change in unrealised P&L", st.unrealised_change),
+        ("Interest on idle cash", st.interest),
+        ("Dividends", st.dividends),
         ("Unexplained difference", st.unexplained),
         ("Closing equity", st.closing_equity),
         ("Investment result (closing - opening - net deposits)", st.change),

@@ -37,10 +37,10 @@ def test_dividends_are_paid_once_a_day_and_once_each(tmp_path, monkeypatch):
     assert (tmp_path / "dividends_paid_main.json").exists()
 
 
-def test_sweep_joins_only_when_enabled(tmp_path, monkeypatch):
+def test_sweep_joins_unless_turned_off(tmp_path, monkeypatch):
     kwargs = {"provider": None, "book": None, "persist": False,
               "data_dir": tmp_path, "feed": lambda s: pd.Series(dtype=float)}
     monkeypatch.delenv("TRADING_SWEEP_ENABLED", raising=False)
-    assert len(paper_accruals(_broker(), **kwargs)) == 1
-    monkeypatch.setenv("TRADING_SWEEP_ENABLED", "true")
     assert len(paper_accruals(_broker(), **kwargs)) == 2
+    monkeypatch.setenv("TRADING_SWEEP_ENABLED", "false")
+    assert len(paper_accruals(_broker(), **kwargs)) == 1

@@ -270,6 +270,13 @@ class TradeRecorder:
         except Exception:  # noqa: BLE001
             return True  # can't tell — don't re-insert
 
+    # ── Income ──────────────────────────────────────────────
+
+    def record_income(self, source: str, amount: float) -> None:
+        """Interest or a dividend credited to the account, so it isn't read as trading."""
+        self._safe(lambda: self.store.record_income(
+            run_id=self.run_id, book=self.book, source=source, amount=amount))
+
     # ── Stock splits ────────────────────────────────────────
 
     def snapshot(self, broker: AbstractBroker) -> None:

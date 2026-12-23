@@ -28,6 +28,11 @@ class HistorySource:
             book=self.book, since=since, limit=self.max_rows)
         return rows
 
+    def interest(self, since: datetime | None = None) -> list[Flow]:
+        """Interest on idle cash: in the equity, but not made by trading."""
+        return [Flow(r["timestamp"], float(r["amount"]))
+                for r in self.store.income_rows(self.book, since, source="interest")]
+
     def trades(self, since: datetime | None = None) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = self.store.recent_trades(limit=self.max_rows, book=self.book)
         if since is not None:

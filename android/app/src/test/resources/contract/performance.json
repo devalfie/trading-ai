@@ -1,29 +1,30 @@
 {
-  "as_of": "2026-12-20T03:26:44Z",
+  "as_of": "2026-12-23T12:51:51Z",
   "avg_loss": 0.0,
-  "avg_win": 98.70394897757178,
-  "best_trade": 98.70394897757178,
+  "avg_win": 98.69585676,
+  "best_trade": 98.69585676,
   "days": 1,
-  "end_equity": 100097.7037783231,
-  "expectancy": 98.70394897757178,
+  "end_equity": 100097.69567611,
+  "expectancy": 98.69585676,
   "exposure": [
     {
       "market_value": 2025.0,
-      "pct_of_equity": 0.02022525188235572,
+      "pct_of_equity": 0.020225257555178792,
       "symbol": "MSFT"
     }
   ],
+  "interest": 0.0,
   "max_drawdown": 0.0,
   "net_deposits": 0.0,
   "profit_factor": null,
   "range": "all",
-  "realised_pnl": 98.70394897757178,
+  "realised_pnl": 98.69585676,
   "sharpe": null,
   "sortino": null,
-  "start_equity": 99999.499958273,
-  "total_pnl": 98.20382005011197,
-  "total_return": 0.0009820431111264526,
+  "start_equity": 99999.49993176,
+  "total_pnl": 98.19574434999959,
+  "total_return": 0.000981962353981857,
   "trades": 1,
   "win_rate": 1.0,
-  "worst_trade": 98.70394897757178
+  "worst_trade": 98.69585676
 }

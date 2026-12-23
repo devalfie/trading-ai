@@ -98,6 +98,10 @@ class ConsolidatedHistory:
     def flows(self, since: datetime | None = None) -> list[Flow]:
         return self.reader.consolidated_flows(since)
 
+    def interest(self, since: datetime | None = None) -> list[Flow]:
+        return [f for b in self.reader.book_names()
+                for f in HistorySource(self.reader.store, book=b).interest(since)]
+
 
 class AccountsApi:
     """

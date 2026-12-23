@@ -66,7 +66,7 @@ def test_real_brokers_are_refused():
         CashSweep(object(), lambda: FUND)  # type: ignore[arg-type]
 
 
-def test_off_unless_asked_and_skips_todays_unfinished_bar():
+def test_on_unless_turned_off_and_skips_todays_unfinished_bar():
     broker = PaperBroker(initial_capital=100_000)
     today = pd.Timestamp.now(tz="UTC").normalize()
     asked = []
@@ -77,11 +77,12 @@ def test_off_unless_asked_and_skips_todays_unfinished_bar():
             return pd.DataFrame({"close": [100.0, 100.01, 130.0]},
                                 index=[today - pd.Timedelta(days=d) for d in (2, 1, 0)])
 
-    assert from_env(broker, Provider(), {}) is None
-    sweep = from_env(broker, Provider(), {"TRADING_SWEEP_ENABLED": "true"}, state_path=None)
+    assert from_env(broker, Provider(), {"TRADING_SWEEP_ENABLED": "false"}) is None
+    sweep = from_env(broker, Provider(), {}, state_path=None)
     assert sweep is not None
     assert list(sweep.closes()) == [100.0, 100.01]
-    assert asked == ["SGOV"]
+    assert list(sweep.closes()) == [100.0, 100.01]
+    assert asked == ["SGOV"]          # daily data: fetched once an hour at most
 
 
 def test_a_small_account_sweeps_its_sale_proceeds_again():

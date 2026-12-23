@@ -63,6 +63,11 @@ def _v8(conn: Connection) -> None:
     _v8_governance(conn)
 
 
+def _v9_income(conn: Connection) -> None:
+    from trading_ai.storage.schema import income
+    income.create(conn, checkfirst=True)
+
+
 MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     2: _v2_order_client_id,
     3: _v3,   # orders/fills.strategy_id (strategies/migration.py)
@@ -71,6 +76,7 @@ MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     6: _v6,   # funding_transfers/funding_ledger.book + backfill (funding/books.py)
     7: _v7,   # exact money columns, backup first (storage/money.py)
     8: _v8,   # strategy promotion stages, requests, history (governance/store.py)
+    9: _v9_income,   # interest and dividends, apart from trading results
 }
 
 

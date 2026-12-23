@@ -78,6 +78,12 @@ def trades_between(engine: Engine, book: str, start: datetime, end: datetime) ->
     return _rows(engine, stmt)
 
 
+def income_between(engine: Engine, book: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    t = s.income
+    stmt = select(t).where(t.c.book == book, t.c.timestamp >= start, t.c.timestamp < end)
+    return _rows(engine, stmt)
+
+
 def snapshot_at_or_before(engine: Engine, book: str, at: datetime, *,
                           strict: bool = False) -> dict[str, Any] | None:
     """Latest snapshot at or before ``at`` (strictly before with ``strict``)."""

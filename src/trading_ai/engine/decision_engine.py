@@ -822,6 +822,17 @@ class DecisionEngine:
         self._activity.record("funding", f"{kind.capitalize()} of {abs(amount):,.2f} settled"
                               + (f" ({note})" if note else ""), amount=amount)
 
+    def record_income(self, amount: float) -> None:
+        """
+        Interest was credited. Loss limits stay measured on trading results, so
+        it can never make up for a loss. A cost (negative) is left to count.
+        """
+        if amount <= 0:
+            return
+        self._breaker.record_flow(amount)
+        self._portfolio.record_flow(amount)
+        self._save_baselines()
+
     # ── persisted control state + liveness ───────────────────
 
     def attach_state_store(self, store: Any) -> None:

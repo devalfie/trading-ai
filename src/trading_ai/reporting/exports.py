@@ -38,6 +38,7 @@ def _tables() -> dict[str, tuple[Table, str, str | None]]:
         "fills": (s.fills, "timestamp", "book"),
         "orders": (s.orders, "created_at", "book"),
         "balances": (s.balance_snapshots, "timestamp", "book"),
+        "income": (s.income, "timestamp", "book"),
         "transfers": (fs.transfers, "created_at", None),
         "audit": (fs.audit_log, "at", None),
         "events": (events, "at", "book"),
