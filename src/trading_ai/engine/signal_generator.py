@@ -58,7 +58,9 @@ DEFAULT_WEIGHTS: dict[str, float] = {
     "momentum":     0.14,
     "volume":       0.09,
     "stat_edge":    0.07,
-    "price_action": 0.07,
+    # No vote: on 2001-08 and 2006-08 / 2020-22 prices its 5-day calls pointed the
+    # wrong way in every window (docs/research-log.md, R9-05).
+    "price_action": 0.0,
     "mtf":          0.19,
     "ml_ensemble":  0.19,
     "sentiment":    0.07,
@@ -282,7 +284,8 @@ class SignalGenerator:
                 pa_score -= 0.4
             pa_score = max(-1, min(1, pa_score))
 
-            if abs(pa_score) > 0.1:
+            # A source with no vote is not listed as a reason for a trade either.
+            if abs(pa_score) > 0.1 and self.config.weights.get("price_action", 0.0) > 0:
                 scores["price_action"] = pa_score
                 direction = SignalDirection.LONG if pa_score > 0 else SignalDirection.SHORT
                 rationale = (

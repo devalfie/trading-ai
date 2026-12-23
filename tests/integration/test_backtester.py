@@ -59,7 +59,9 @@ class TestSignalGeneratorIntegration:
         df.loc[last_idx, "low"]   = df.loc[last_idx, "close"] * 0.998
         df.loc[last_idx, "volume"] *= 10
 
-        gen = SignalGenerator("TEST", config=GeneratorConfig(min_composite_score=0.01))
+        # Price action has no vote by default, so give it one here.
+        gen = SignalGenerator("TEST", config=GeneratorConfig(
+            min_composite_score=0.01, weights={"trend": 0.2, "price_action": 0.07}))
         sig = gen.generate(df)
 
         assert sig is not None
