@@ -137,7 +137,7 @@ class SplitAdjuster:
         looks_split = set()
         for held in self._holdings():
             position = positions.get(held.symbol)
-            if _looks_split(held, position):
+            if position is not None and _looks_split(held, position):
                 looks_split.add(held.symbol)
                 self.recorder.note_restatement(held.symbol, position.quantity / held.quantity)
             elif held.opened is not None and self.recorder.awaiting_split(

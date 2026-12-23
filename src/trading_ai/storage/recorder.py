@@ -228,6 +228,7 @@ class TradeRecorder:
             else:
                 price = float(order.filled_price)
 
+            filled_at = utc(order.filled_at) or now
             fill = {
                 "fill_id": f"{order.order_id}:{new_qty:.8f}",
                 "order_id": order.order_id,
@@ -240,7 +241,7 @@ class TradeRecorder:
                 "price": price,
                 "commission": max((order.commission or 0.0) - prev_comm, 0.0),
                 "strategy_id": order.strategy_id or (prev.get("strategy_id") if prev else None),
-                "timestamp": utc(order.filled_at) or now,
+                "timestamp": filled_at,
             }
             # The broker restated the shares before the feed listed the split, and
             # they are being closed: restate the lot first, or the extra shares
@@ -248,7 +249,7 @@ class TradeRecorder:
             lot = self.ledger.lots.get(order.symbol)
             factor = self._restated.get(order.symbol)
             if factor is not None and lot is not None and lot.side != order.side.value:
-                at = fill["timestamp"] - timedelta(microseconds=1)
+                at = filled_at - timedelta(microseconds=1)
                 self._insert_split(conn, self._restated_id(order.symbol, at.date()),
                                    order.symbol, factor, at)
                 del self._restated[order.symbol]
@@ -345,7 +346,8 @@ class TradeRecorder:
         today = datetime.now(UTC).date()
         rows = (self.store.get_order(self._restated_id(symbol, day + timedelta(days=n)))
                 for n in range((today - day).days + 1))
-        return any(row is not None and utc(row["created_at"]) > lot.opened_at for row in rows)
+        return any(row is not None and (at := utc(row["created_at"])) is not None
+                   and at > lot.opened_at for row in rows)
 
     def awaiting_split(self, symbol: str, since: date) -> bool:
         """A sale restated this lot and the split feed has not caught up yet."""
