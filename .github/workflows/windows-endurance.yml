@@ -26,7 +26,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 355
     env:
-      HOURS: ${{ github.event.inputs.hours || (github.event_name == 'schedule' && '4') || '0' }}
+      HOURS: ${{ github.event.inputs.hours || (github.event_name == 'schedule' && '4') || '2.5' }}
     steps:
       - uses: actions/checkout@v4
         with:
