@@ -106,7 +106,7 @@ def test_rebalance_sells_the_excess_and_raises_the_stop() -> None:
     later = datetime(2027, 2, 1, 15, tzinfo=UTC)
     assert _run(sleeve, later, {"SPY": 600.0, "AGG": 100.0})
     assert engine.broker.get_position("SPY").quantity < before  # type: ignore[union-attr]
-    assert engine.exits.levels("SPY").stop_loss == pytest.approx(552.0)
+    assert engine.exits.levels("SPY").stop_loss == pytest.approx(552.0)  # type: ignore[union-attr]
 
 
 def test_nothing_is_bought_while_paused_or_after_the_kill_switch() -> None:
