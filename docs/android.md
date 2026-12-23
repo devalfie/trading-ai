@@ -28,6 +28,8 @@ Do these once, in order, on the phone you will use. Each step says how to tell i
    the **ntfy** app (F-Droid or Play), then turn on Instant alerts and tap "Send a test
    alert". *Check:* the test alert arrives within seconds; the lock screen shows no amounts.
    Without ntfy you still get alerts from the 15-minute background check.
+   With alerts on, the phone also warns you if the engine has not answered for about half
+   an hour, for example because the computer is off, asleep or off Tailscale.
 7. **Widget and tile (optional).** Long-press the home screen → Widgets → Trading AI; Quick
    Settings → edit → add the Trading AI tile. *Check:* the widget hides amounts while the
    phone is locked.

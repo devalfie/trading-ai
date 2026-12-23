@@ -49,13 +49,24 @@ class BackgroundSync(context: Context, params: WorkerParameters) : CoroutineWork
             }
             OfflineCache(ctx).save(api.snapshot("1d"))
             WidgetUpdater.updateAll(ctx)
+            checkOutage(ctx, prefs, ok = api.engineAlive())
             Result.success()
         } catch (e: ApiException) {
+            if (e.status >= 500) checkOutage(ctx, prefs, ok = false)
             if (e.status == 401) Result.success() else Result.retry() // a revoked token: stay quiet
         } catch (e: java.io.IOException) {
             WidgetUpdater.updateAll(ctx) // shows the cached data as stale
+            checkOutage(ctx, prefs, ok = false)
             Result.retry()
         }
+    }
+
+    private fun checkOutage(ctx: Context, prefs: AlertPrefs, ok: Boolean) {
+        if (!prefs.enabled) return
+        val (next, alert) = AlertRules.outage(prefs.outage, ok, System.currentTimeMillis())
+        if (ok && prefs.outage.alerted) Alerts.cancel(ctx, AlertRules.OUTAGE_ALERT_ID)
+        alert?.let { Alerts.post(ctx, it) }
+        prefs.outage = next
     }
 
     private suspend fun newestId(api: ApiClient): Long? = Insights.newestActivityId(api.activity(limit = 1))
@@ -95,6 +106,13 @@ class AlertPrefs(context: Context) {
     var lastSeenId: Long?
         get() = prefs.getLong("last_seen_id", -1).takeIf { it >= 0 }
         set(v) = prefs.edit().apply { if (v == null) remove("last_seen_id") else putLong("last_seen_id", v) }.apply()
+
+    var outage: AlertRules.Outage
+        get() = AlertRules.Outage(
+            prefs.getLong("down_since", -1).takeIf { it >= 0 },
+            prefs.getBoolean("down_alerted", false),
+        )
+        set(v) = prefs.edit().putLong("down_since", v.since ?: -1).putBoolean("down_alerted", v.alerted).apply()
 
     fun clear() = prefs.edit().clear().apply()
 }

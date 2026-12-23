@@ -249,6 +249,11 @@ class ApiClient(
             if (e.status == 404) null else throw e
         }
 
+    /** False when the server answers but says its trading loop has stopped (/healthz 503). */
+    suspend fun engineAlive(): Boolean = withContext(Dispatchers.IO) {
+        http.newCall(Request.Builder().url("$base/healthz").get().build()).execute().use { it.code != 503 }
+    }
+
     private suspend fun <T> get(path: String, strategy: DeserializationStrategy<T>): T =
         execute(request(path, readToken).get().build(), strategy)
 

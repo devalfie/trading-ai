@@ -60,4 +60,16 @@ class AlertRulesTest {
         assertNull(AlertRules.planPush("""{"title":"no message"}"""))
         assertNull(AlertRules.planPush("""{"message":"routine","kind":"signal","level":"info"}"""))
     }
+
+    @Test
+    fun outageAlertsOnceAfterHalfAnHourAndResetsOnRecovery() {
+        val minute = 60_000L
+        var (state, alert) = AlertRules.outage(AlertRules.Outage(), ok = false, now = 0)
+        assertNull(alert)
+        AlertRules.outage(state, ok = false, now = 29 * minute).also { state = it.first; assertNull(it.second) }
+        AlertRules.outage(state, ok = false, now = 31 * minute).also { state = it.first; alert = it.second }
+        assertEquals("Engine not answering", alert!!.title)
+        assertNull(AlertRules.outage(state, ok = false, now = 90 * minute).second)
+        assertEquals(AlertRules.Outage(), AlertRules.outage(state, ok = true, now = 91 * minute).first)
+    }
 }
