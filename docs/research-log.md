@@ -546,6 +546,31 @@ because the drawdowns differ in the ninth decimal.)
 as noise on four stocks (R9-02). The case for it is that a source that points the wrong way on
 every tuning window should not vote.
 
+## R9-06 — A slow trend rule on UK-listed funds, in pounds: how much is luck, 2026-12-23
+
+**Fixed before any result.** IGUS, IGWD, IGLT, GBSP, IUKP (Yahoo, to 2022 only). Hold each while
+its month-end close is above the 10-month average, else Bank Rate; 10 bps per trade; 10% per fund
+(today's ceiling for these tickers) and 20% for comparison. One run over 2011-13 and 2013-17
+(holdout years, logged), 2018-19 and 2020-22. Module `trading_ai.research.uk_trend`, study
+`scripts/uk_trend_study.py`.
+
+At 10% each, yearly return (cash) / worst fall:
+
+| | 2011-13 | 2013-17 | 2018-19 | 2020-22 | 2011-22 |
+|---|---|---|---|---|---|
+| trend rule | 1.5% (0.5) / -3.9% | 2.7% (0.4) / -4.6% | 1.6% (0.7) / -2.9% | 1.2% (0.6) / -5.3% | 2.0% (0.5) / -5.3% |
+| same funds, always held | 3.1% / -5.8% | 3.3% / -4.9% | 3.2% / -5.0% | 0.2% / -13.4% | 2.6% / -13.4% |
+| always held, at the rule's size | 1.9% / -3.2% | 2.5% / -3.3% | 2.4% / -3.4% | 0.4% / -7.1% | 1.9% / -8.4% |
+
+**Against random timing** (each fund's in/out history slid to a random month, 2,000 draws), the
+rule's Sharpe over cash beats 39%, 41%, 20% and 66% of draws in the four periods and 75% over
+2011-22. So its timing is not distinguishable from luck. What it earned over cash mostly comes
+from holding the funds at all. What it did do is cut the deepest fall (2011-22: -5% against -8%
+at the same average size).
+
+**Against cash today (4%).** The rule's past returns (1-3%) were earned while cash paid about
+0.5%. The margin over cash was 1.5 points a year at 10% each; nothing says it carries to 4%.
+
 ## A-02 — Published timing rules, and order costs and timing, 2026-12-23
 
 Full tables and method: research/real_records/README.md. 41 timing-rule variants on 2006-08 and
