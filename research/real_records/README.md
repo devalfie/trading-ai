@@ -90,6 +90,15 @@ one-minute SPY and QQQ bars, 2019-22, at 2 bps a side:
 | A day later (what the live loop does) | +15.3% / -23.7% | +8.6% / -21.6% |
 | Buy and hold | +10.2% / -33.8% | +11.9% / -35.0% |
 
+RSI-2 (below 10, above the 200-day average) was run the same three ways and did not come close to
+holding:
+
+| | SPY CAGR / worst drop | QQQ CAGR / worst drop |
+|---|---|---|
+| Filled at the signal close | +5.2% / -8.2% | +4.3% / -8.2% |
+| Decided 15:45, filled at the close | +4.8% / -11.5% | +3.0% / -10.8% |
+| A day later | +3.6% / -7.0% | +2.9% / -8.2% |
+
 **Holdout, one run** (half SPY, half QQQ, daily bars, so filled at the signal close: the best case).
 In pounds against UK Bank Rate, which averaged 0.5%:
 
