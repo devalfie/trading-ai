@@ -227,8 +227,8 @@ def check_app(apk: str, link: str, token: str) -> None:
     step("installed")
     adb("shell", "input", "keyevent", "224")
     adb("shell", "wm", "dismiss-keyguard")
-    adb("shell", "input", "text", PIN)
-    adb("shell", "input", "keyevent", "66")
+    # Setting a PIN does not lock a running emulator. Typing it here went to the home screen's
+    # search box, which opened a browser over the app.
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     clean = unlock()
     wait_for(r"Connect to your server")
