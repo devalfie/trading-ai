@@ -82,6 +82,7 @@ private fun PositionRow(p: PositionDto, currency: String) {
         p.lastPrice?.let { LabelValue("Last", Format.money(it, currency)) }
         LabelValue("Value", Format.money(p.marketValue, currency))
         LabelValue("Stop loss", p.stopLoss?.let { Format.money(it, currency) } ?: "None")
+        if (p.brokerStop) LabelValue("Stop held at broker", "Yes")
         LabelValue("Take profit", p.takeProfit?.let { Format.money(it, currency) } ?: "None")
         p.openedAt?.let { LabelValue("Opened", Format.timestamp(it)) }
     }
