@@ -23,6 +23,7 @@ def script() -> Any:
 
 
 def test_record_uses_the_chosen_provider(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRADING_AI_DATA_PROVIDER", raising=False)   # CI sets synthetic
     chosen = object()
     used: list[Any] = []
 
