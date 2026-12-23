@@ -117,7 +117,7 @@ class SplitAdjuster:
             except Exception as exc:  # noqa: BLE001 - never stop the trading cycle
                 logger.warning(f"Splits: could not check {sym}: {exc}")
                 self._failed[sym] = now
-        self._watch_broker()
+        self._watch_broker(today)
 
     def _release(self, sym: str) -> None:
         self._on_hold.discard(sym)
@@ -125,7 +125,7 @@ class SplitAdjuster:
         if sym not in self._unlisted:
             self.exits.release(sym)
 
-    def _watch_broker(self) -> None:
+    def _watch_broker(self, today: date) -> None:
         """A real broker may restate the shares before the feed lists the split."""
         if self.recorder is None or getattr(self.broker, "apply_split", None) is not None:
             return
@@ -134,8 +134,19 @@ class SplitAdjuster:
         except Exception as exc:  # noqa: BLE001 - keep whatever is on hold
             logger.warning(f"Splits: could not list positions: {exc}")
             return
-        looks_split = {h.symbol for h in self._holdings()
-                       if _looks_split(h, positions.get(h.symbol))}
+        looks_split = set()
+        for held in self._holdings():
+            position = positions.get(held.symbol)
+            if _looks_split(held, position):
+                looks_split.add(held.symbol)
+                self.recorder.note_restatement(held.symbol, position.quantity / held.quantity)
+            elif held.opened is not None and self.recorder.awaiting_split(
+                    held.symbol, max(held.opened, today - LOOKBACK)):
+                looks_split.add(held.symbol)    # part sold: the stop is still in old prices
+            elif position is not None and math.isclose(
+                    position.quantity, held.quantity, rel_tol=1e-3):
+                # Any other count may be a sale not yet recorded: keep the note.
+                self.recorder.note_restatement(held.symbol, None)
         for sym in self._unlisted - looks_split:
             self._unlisted.discard(sym)
             if sym not in self._on_hold:
@@ -180,14 +191,18 @@ class SplitAdjuster:
         if self.recorder is not None and self.recorder.has_split(sym, ex):
             return False
         adjust = getattr(self.broker, "apply_split", None)
-        if adjust is None:                              # a real broker
+        # A sale may already have restated the lot: then only the stops are left.
+        restated = (adjust is None and self.recorder is not None
+                    and self.recorder.restated_since(sym, ex))
+        if adjust is None and not restated:             # a real broker
             position = self.broker.get_position(sym)
             if position is not None and not math.isclose(
                     position.quantity, held.quantity * ratio, rel_tol=1e-3):
                 return None
         # Recorded first: if this fails nothing has moved and it is retried.
         if self.recorder is not None:
-            self.recorder.record_split(sym, ex, ratio)
+            # Already in the ledger? Then 1-for-1, so it counts as done after a restart.
+            self.recorder.record_split(sym, ex, 1.0 if restated else ratio)
         if adjust is not None:
             adjust(sym, ratio)
         self.exits.apply_split(sym, ratio)
