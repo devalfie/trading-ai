@@ -23,7 +23,7 @@ import hashlib
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from loguru import logger
@@ -143,6 +143,7 @@ class TradeRecorder:
         self.book = book or f"run:{self.run_id}"
         self._lock = threading.Lock()
         self.ledger = TradeLedger()
+        self._restated: dict[str, float] = {}   # split seen at the broker only
         self._started_at = datetime.now(UTC)
         self._replay_ledger()
 
@@ -241,6 +242,17 @@ class TradeRecorder:
                 "strategy_id": order.strategy_id or (prev.get("strategy_id") if prev else None),
                 "timestamp": utc(order.filled_at) or now,
             }
+            # The broker restated the shares before the feed listed the split, and
+            # they are being closed: restate the lot first, or the extra shares
+            # would be booked as a short at a false profit or loss.
+            lot = self.ledger.lots.get(order.symbol)
+            factor = self._restated.get(order.symbol)
+            if factor is not None and lot is not None and lot.side != order.side.value:
+                at = fill["timestamp"] - timedelta(microseconds=1)
+                self._insert_split(conn, self._restated_id(order.symbol, at.date()),
+                                   order.symbol, factor, at)
+                del self._restated[order.symbol]
+
             self.store.insert_fill(conn, fill)
 
             for t in self.ledger.apply({**fill, "signal_id": order.signal_id}):
@@ -309,28 +321,64 @@ class TradeRecorder:
         shares, so the ledger, reconciliation and reports agree after a restart.
         Raises if it can't be saved: the caller has already moved the shares.
         """
-        order_id = self._split_order_id(symbol, ex_date)
         at = datetime(ex_date.year, ex_date.month, ex_date.day, tzinfo=UTC)  # before the open
         with self._lock, self.store.engine.begin() as conn:
-            lot = self.ledger.lots.get(symbol)
-            if lot is None:
-                return
-            delta = lot.quantity * (ratio - 1)
-            common = {"order_id": order_id, "run_id": self.run_id, "book": self.book,
-                      "broker": self.broker_name, "symbol": symbol, "side": lot.side}
-            self.store.upsert_order(conn, {
-                **common, "mode": self.mode, "order_type": OrderType.MARKET.value,
-                "quantity": delta, "limit_price": None, "stop_price": None,
-                "time_in_force": "day", "status": OrderStatus.FILLED.value,
-                "filled_qty": delta, "filled_price": 0.0, "commission": 0.0, "slippage": 0.0,
-                "signal_id": None, "notes": f"stock split {ratio:g}-for-1", "client_id": None,
-                "strategy_id": None, "submitted_at": at, "filled_at": at,
-                "created_at": at, "updated_at": datetime.now(UTC),
-            })
-            fill = {**common, "fill_id": order_id, "quantity": delta, "price": 0.0,
-                    "commission": 0.0, "strategy_id": None, "timestamp": at}
-            self.store.insert_fill(conn, fill)
-            self.ledger.apply(fill)
+            self._insert_split(conn, self._split_order_id(symbol, ex_date), symbol, ratio, at)
+            self._restated.pop(symbol, None)     # or a sale now would restate twice
+
+    def note_restatement(self, symbol: str, factor: float | None) -> None:
+        """The broker shows ``factor`` times the recorded shares at 1/``factor`` the price
+        (``None``: it no longer does). Used if they are closed before the split is listed."""
+        with self._lock:
+            if factor is None:
+                self._restated.pop(symbol, None)
+            else:
+                self._restated[symbol] = factor
+
+    def restated_since(self, symbol: str, day: date) -> bool:
+        """True if a sale on or after ``day`` restated the lot now open.
+
+        A position bought after that sale is a new one, already in new shares."""
+        lot = self.open_lots().get(symbol)
+        if lot is None:
+            return False
+        today = datetime.now(UTC).date()
+        rows = (self.store.get_order(self._restated_id(symbol, day + timedelta(days=n)))
+                for n in range((today - day).days + 1))
+        return any(row is not None and utc(row["created_at"]) > lot.opened_at for row in rows)
+
+    def awaiting_split(self, symbol: str, since: date) -> bool:
+        """A sale restated this lot and the split feed has not caught up yet."""
+        if not self.restated_since(symbol, since):
+            return False
+        today = datetime.now(UTC).date()
+        return not any(self.has_split(symbol, since + timedelta(days=n))
+                       for n in range((today - since).days + 1))
+
+    def _restated_id(self, symbol: str, day: date) -> str:
+        return f"{self._split_order_id(symbol, day)}:sold"
+
+    def _insert_split(self, conn: Any, order_id: str, symbol: str, ratio: float,
+                      at: datetime) -> None:
+        lot = self.ledger.lots.get(symbol)
+        if lot is None:
+            return
+        delta = lot.quantity * (ratio - 1)
+        common = {"order_id": order_id, "run_id": self.run_id, "book": self.book,
+                  "broker": self.broker_name, "symbol": symbol, "side": lot.side}
+        self.store.upsert_order(conn, {
+            **common, "mode": self.mode, "order_type": OrderType.MARKET.value,
+            "quantity": delta, "limit_price": None, "stop_price": None,
+            "time_in_force": "day", "status": OrderStatus.FILLED.value,
+            "filled_qty": delta, "filled_price": 0.0, "commission": 0.0, "slippage": 0.0,
+            "signal_id": None, "notes": f"stock split {ratio:g}-for-1", "client_id": None,
+            "strategy_id": None, "submitted_at": at, "filled_at": at,
+            "created_at": at, "updated_at": datetime.now(UTC),
+        })
+        fill = {**common, "fill_id": order_id, "quantity": delta, "price": 0.0,
+                "commission": 0.0, "strategy_id": None, "timestamp": at}
+        self.store.insert_fill(conn, fill)
+        self.ledger.apply(fill)
 
     # ── Periodic sync ───────────────────────────────────────
 

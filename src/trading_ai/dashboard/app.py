@@ -27,6 +27,7 @@ from plotly.subplots import make_subplots
 from trading_ai.dashboard.auth import LOGOUT_PATH, DashboardAuth, DashboardSecret
 from trading_ai.dashboard.data import DashboardData, since_days
 from trading_ai.dashboard.live import ApiLive, EngineLive, LiveSource
+from trading_ai.data.fx import PoundRate, Rate, pound_rate_from_env
 
 REFRESH_MS = 10_000
 
@@ -128,10 +129,20 @@ def _html() -> Any:
     return html
 
 
-def kpi(label: str, value: str, cls: str = "") -> Any:
+def kpi(label: str, value: str, cls: str = "", note: str = "") -> Any:
     html = _html()
-    return html.Div([html.Div(label, className="l"), html.Div(value, className=f"v {cls}")],
+    return html.Div([html.Div(label, className="l"), html.Div(value, className=f"v {cls}"),
+                     *([html.Div(note, className="muted small")] if note else [])],
                     className="kpi")
+
+
+def in_pounds(v: float | None, rate: Rate | None, signed: bool = False) -> str:
+    """"about £1,234.00", or nothing without a figure and a rate."""
+    if v is None or rate is None:
+        return ""
+    pounds = rate.pounds(v)
+    sign = "-" if pounds < 0 else "+" if signed else ""
+    return f"about {sign}£{abs(pounds):,.2f}"
 
 
 def table(columns: Sequence[tuple[str, bool]], rows: Iterable[Sequence[Any]],
@@ -192,15 +203,19 @@ def daily_figure(days: list[dict[str, Any]]) -> go.Figure:
 
 # ── page renderers (pure: data in, components out) ───────────
 
-def render_overview(o: dict[str, Any]) -> Any:
+def render_overview(o: dict[str, Any], rate: Rate | None = None) -> Any:
     from dash import dcc
     html = _html()
     s = o["summary"]
     latest = o["latest"] or {}
+    if latest.get("currency", "USD") != "USD":
+        rate = None
     kpis = html.Div([
-        kpi("Equity", money(latest.get("equity"))),
-        kpi("Cash", money(latest.get("cash"))),
-        kpi("P&L (range)", money(s["total_pnl"], True), tone(s["total_pnl"])),
+        kpi("Equity", money(latest.get("equity")),
+            note=in_pounds(latest.get("equity"), rate)),
+        kpi("Cash", money(latest.get("cash")), note=in_pounds(latest.get("cash"), rate)),
+        kpi("P&L (range)", money(s["total_pnl"], True), tone(s["total_pnl"]),
+            note=in_pounds(s["total_pnl"], rate, True)),
         kpi("Return", pct(s["total_return"], True), tone(s["total_return"])),
         kpi("Max drawdown", pct(-s["max_drawdown"] if s["max_drawdown"] else 0.0)),
         kpi("Sharpe", num(s["sharpe"])),
@@ -212,6 +227,10 @@ def render_overview(o: dict[str, Any]) -> Any:
         *([kpi("Fund mix, realised", money(s["sleeve_realised_pnl"], True))]
           if s["sleeve_trades"] else []),
     ], className="kpis")
+    if rate is not None:
+        kpis = html.Div([kpis, html.Div(
+            f"Pounds are approximate, at £1 = ${rate.dollars_per_pound:.4f} on "
+            f"{rate.day:%d %b %Y}.", className="muted small")])
     if not o["curve"]:
         return html.Div([kpis, panel("Equity", html.Div(
             "No balance history for this account in this range yet. It appears once the "
@@ -430,6 +449,7 @@ def create_dashboard(
     auth: DashboardAuth | None = None,
     db_url: str | None = None,
     book: str | None = None,
+    pounds: PoundRate | None = None,
 ) -> Any:
     """
     Build the Dash app (login-gated). ``engine``/``broker`` give live state when
@@ -445,6 +465,7 @@ def create_dashboard(
         live: LiveSource | None = (EngineLive(engine, broker) if engine is not None
                                    else ApiLive.from_env())
         data = DashboardData.from_env(db_url, live=live, book=book)
+        pounds = pounds or pound_rate_from_env()
     if auth is None:
         auth = DashboardAuth(DashboardSecret.from_env())
 
@@ -527,7 +548,7 @@ def create_dashboard(
             raise PreventUpdate
         status = data.status()
         page = render_page(data, tab, book_, range_key or "1m", symbol, side or "all",
-                           outcome or "all", days or 0, status)
+                           outcome or "all", days or 0, status, pounds)
         badges = header_badges(data.live_state(), status)
         return page, badges, datetime.now(UTC).strftime("updated %H:%M:%S UTC")
 
@@ -536,12 +557,14 @@ def create_dashboard(
 
 def render_page(data: DashboardData, tab: str, book: str | None, range_key: str = "1m",
                 symbol: str | None = None, side: str = "all", outcome: str = "all",
-                days: int = 0, status: dict[str, Any] | None = None) -> Any:
+                days: int = 0, status: dict[str, Any] | None = None,
+                pounds: PoundRate | None = None) -> Any:
     """One page's components; errors become a message instead of a broken page."""
     html = _html()
     try:
         if tab == "overview":
-            return render_overview(data.overview(book, range_key))
+            return render_overview(data.overview(book, range_key),
+                                   pounds.current() if pounds else None)
         if tab == "positions":
             return render_positions(data.positions(book))
         if tab == "trades":

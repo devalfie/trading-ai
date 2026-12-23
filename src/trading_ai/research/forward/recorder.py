@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -45,6 +46,10 @@ from trading_ai.universe import load_shortlist
 SETTLE = timedelta(minutes=30)        # after the close, for the day's bar to be final
 LOOKBACK = timedelta(days=900)        # calendar days of history before the first record
 SCAN_WAIT = timedelta(hours=3)        # after the close, how long to wait for the market scan
+
+
+FX = "GBPUSD=X"
+UK_BANK_RATE_PERCENT = 4.0       # held at 4% on 17 Dec 2026
 
 
 class NotRecordedError(RuntimeError):
@@ -238,6 +243,34 @@ def _fetch_some(provider: Any, symbols: Iterable[str], start: datetime,
     return out
 
 
+def pounds_rate(provider: Any, asof: date) -> float | None:
+    """Dollars per pound at ``asof``'s close, or None: the row is written without it."""
+    end = datetime.combine(asof + timedelta(days=1), datetime.max.time())
+    try:
+        df = provider.get_bars(FX, TimeFrame.D1, start=end - timedelta(days=15), end=end)
+        close = df["close"].dropna()
+        # London midnight is the previous evening in UTC for half the year.
+        index = pd.DatetimeIndex(close.index)
+        index = index.tz_localize(UTC) if index.tz is None else index
+        days = index.tz_convert("Europe/London").date
+        close = close[(days <= asof) & (days >= asof - timedelta(days=4))]
+        rate = float(close.iloc[-1])
+    except Exception as exc:  # noqa: BLE001 - a yardstick must not lose the day
+        logger.warning(f"Forward record: no pound rate for {asof}: {exc}")
+        return None
+    return rate if 0.5 < rate < 3.0 else None
+
+
+def uk_bank_rate() -> float:
+    """Bank Rate as a fraction a year, from ``TRADING_UK_BANK_RATE`` (per cent)."""
+    raw = os.environ.get("TRADING_UK_BANK_RATE", "").strip()
+    try:
+        percent = float(raw) if raw else UK_BANK_RATE_PERCENT
+    except ValueError:
+        percent = UK_BANK_RATE_PERCENT
+    return (percent if 0 <= percent <= 25 else UK_BANK_RATE_PERCENT) / 100
+
+
 def _bar_rows(df: pd.DataFrame, since: date | None,
               last: date | None = None) -> list[list[Any]]:
     """Bars after ``since`` (or just the newest), each with the close before it.
@@ -344,7 +377,8 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
                 bars={s: _bar_rows(every[s], previous, stored.get(s)) for s in sorted(keep)},
                 source=getattr(provider, "name", type(provider).__name__),
                 commit=_git_commit(), symbols=sorted(symbols), shortlist=picks,
-                pool=sorted(set(pool) & set(every)), seed=SEED)
+                pool=sorted(set(pool) & set(every)), seed=SEED,
+                gbpusd=pounds_rate(provider, asof), uk_rate=uk_bank_rate())
     from trading_ai.storage.chain import verify_audit_log
     head = verify_audit_log(engine).head or ""
     return RecordResult(asof, {n: a["orders"] for n, a in arms.items()}, head)

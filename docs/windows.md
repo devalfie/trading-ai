@@ -79,9 +79,9 @@ The dashboard password is `TRADING_DASHBOARD_PASSWORD` in `.env`; `setup.ps1` ma
 installed with `install.ps1` only, add your own (12 characters or more) and restart.
 
 Do not add a Windows Firewall rule and do not use `tailscale funnel`. To pair the
-phone, create your tokens with `.venv\Scripts\trading-ai mobile-token` (see
-[private-api.md](private-api.md)), then restart. Until then the supervisor uses a
-throwaway token, only so it can check that the engine is alive.
+phone, follow "Your phone" in [getting-started.md](getting-started.md). Until a
+phone is paired the supervisor uses a throwaway token, only so it can check that
+the engine is alive.
 
 In Tailscale's settings turn on "Run unattended", so it connects before anyone
 logs in.
@@ -99,6 +99,9 @@ logs in.
   trade from it yet.
 * **Forward record**, hourly attempts, one entry per trading day: the orders each strategy
   intends, written before the outcome. `python scripts\forward_report.py report` shows it.
+  After each new day the appliance also saves it to `data\forward_report.md`, with a
+  comparison in pounds (cash at Bank Rate, and a fund plus cash). Set
+  `TRADING_UK_BANK_RATE` when the Bank of England changes the rate.
 * **Backup**, daily, into `data\backups`, each followed by a restore into a
   scratch copy. A backup on the same disk does not survive losing the laptop, so
   set `TRADING_AI_BACKUP_COPY_DIR` in `.env` to a folder somewhere else (a USB

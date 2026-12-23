@@ -317,3 +317,46 @@ def test_a_failed_fetch_does_not_lose_that_days_move(db, monkeypatch):
     (row,) = recorder.load_records(db)[-1].bars["KO"]
     assert row[0] == d3.isoformat()
     assert row[1] == round(float(frame["close"][frame.index.date == d1].iloc[0]), 6)
+
+
+# ── pounds ────────────────────────────────────────────────────
+class PoundProvider(FakeProvider):
+    """A pound that falls 1% a day in 2026, so the exchange rate dominates."""
+
+    def get_bars(self, symbol, timeframe=None, start=None, end=None, limit=None):
+        if symbol == recorder.FX and symbol not in self.frames:
+            gone = np.cumsum([d.year >= 2026 for d in DAYS])
+            close = 1.3 * 0.99 ** gone
+            self.frames[symbol] = pd.DataFrame(
+                {"open": close, "high": close, "low": close, "close": close, "volume": 0.0},
+                index=pd.DatetimeIndex(DAYS))
+        return super().get_bars(symbol, timeframe, start, end, limit)
+
+
+def test_report_compares_in_pounds(db, monkeypatch):
+    tsmom = Candidate("champion", strategies=BUILTINS["tsmom_12_1"].strategies)
+    provider, days = PoundProvider(), dates("2026-01-05", 25)
+    monkeypatch.setenv("TRADING_UK_BANK_RATE", "3.65")
+    for d in days:
+        record(db, monkeypatch, d, provider, [tsmom])
+    rows = recorder.load_records(db)
+    assert rows[0].uk_rate == pytest.approx(0.0365)
+    fx = provider.frames[recorder.FX]["close"]
+    assert rows[0].gbpusd == pytest.approx(float(fx[fx.index.date == days[0]].iloc[0]))
+    rep = report.build(db, CAL)
+    cash, fund = rep.pounds
+    assert "Bank Rate" in cash.label and "same worst drop" in fund.label
+    # A falling pound lifts a dollar account measured in pounds.
+    dollars = dict(replay(rows, CAL).accounts["champion"].curve)[days[-1]] - 1
+    assert cash.engine > dollars + 0.2
+    assert 0 < cash.other < 0.01
+    assert "## In pounds" in report.markdown(rep)
+
+
+def test_a_missing_pound_rate_keeps_the_row_and_claims_nothing(db, monkeypatch):
+    tsmom = Candidate("champion", strategies=BUILTINS["tsmom_12_1"].strategies)
+    for d in dates("2026-01-05", 3):
+        record(db, monkeypatch, d, FakeProvider(), [tsmom])   # "rate" near 100: refused
+    assert [r.gbpusd for r in recorder.load_records(db)] == [None] * 3
+    rep = report.build(db, CAL)
+    assert rep.pounds == [] and "## In pounds" not in report.markdown(rep)
