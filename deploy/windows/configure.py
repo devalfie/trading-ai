@@ -362,8 +362,19 @@ def check_phone_access(env: Mapping[str, str], port: int) -> Finding:
                               ".venv\\Scripts\\trading-ai pair --name \"My phone\"")
 
 
-def paired_phones(env: Mapping[str, str]) -> int:
-    """Phones paired with ``trading-ai pair`` and not revoked. Reads only."""
+def check_kill_switch(env: Mapping[str, str]) -> Finding:
+    name = "Phone kill switch"
+    phones = paired_phones(env, "control")
+    if phones:
+        return Finding(WORKS, name, f"{phones} paired phone(s) can pause, resume and stop trading")
+    if env.get("TRADING_API_CONTROL_TOKEN") or env.get("TRADING_API_CONTROL_TOKEN_FILE"):
+        return Finding(WORKS, name, "a control token is set in .env")
+    return Finding(OFF, name, "no paired phone can use it; pair one with "
+                              "--scopes read,control (see docs\\getting-started.md)")
+
+
+def paired_phones(env: Mapping[str, str], scope: str = "read") -> int:
+    """Phones paired with ``trading-ai pair``, not revoked, holding ``scope``. Reads only."""
     from trading_ai.storage.store import resolve_database_url
 
     db = health.sqlite_path(resolve_database_url(env.get("TRADING_AI_DATABASE_URL")))
@@ -371,7 +382,9 @@ def paired_phones(env: Mapping[str, str]) -> int:
         return 0
     try:
         with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as con:
-            row = con.execute("SELECT count(*) FROM devices WHERE revoked_at IS NULL").fetchone()
+            row = con.execute(
+                "SELECT count(*) FROM devices WHERE revoked_at IS NULL "
+                "AND ',' || scopes || ',' LIKE ?", (f"%,{scope},%",)).fetchone()
     except sqlite3.Error:        # no table yet: nothing has been paired
         return 0
     return int(row[0])
@@ -418,6 +431,7 @@ def run_checks(env: Mapping[str, str], port: int) -> list[Finding]:
         ("Price data", lambda: check_prices(env)),
         ("Phone alerts", lambda: check_alerts(env)),
         ("Phone app access", lambda: check_phone_access(env, port)),
+        ("Phone kill switch", lambda: check_kill_switch(env)),
         ("Forward record", lambda: check_forward_record(env)),
     ]
     findings = []
