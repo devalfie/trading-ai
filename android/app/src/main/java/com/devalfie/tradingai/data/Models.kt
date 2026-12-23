@@ -26,6 +26,18 @@ data class AccountSummary(
     @SerialName("max_drawdown") val maxDrawdown: Double? = null,
     val mode: String = "paper", // "paper" or "live"
     @SerialName("as_of") val asOf: String,
+    // Absent for a non-dollar account or when the server has no recent exchange rate.
+    val gbp: Pounds? = null,
+)
+
+/** The headline figures again, roughly, in pounds at one day's rate. */
+@Serializable
+data class Pounds(
+    val rate: Double, // dollars per pound
+    @SerialName("rate_date") val rateDate: String,
+    val equity: Double,
+    val cash: Double,
+    @SerialName("total_pnl") val totalPnl: Double,
 )
 
 @Serializable

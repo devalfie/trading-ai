@@ -52,13 +52,24 @@ def screen() -> list[tuple[str, int, int]]:
         root = ET.fromstring(xml)
     except ET.ParseError:
         return []
+    parents = {child: parent for parent in root.iter() for child in parent}
     found = []
     for node in root.iter("node"):
         text = node.get("text") or node.get("content-desc") or ""
-        bounds = re.findall(r"\d+", node.get("bounds", ""))
-        if text and len(bounds) == 4:
-            x1, y1, x2, y2 = map(int, bounds)
-            found.append((text, (x1 + x2) // 2, (y1 + y2) // 2))
+        if not text:
+            continue
+        # The emulator sometimes treats the foot of the app's window as covered, so a tab's label
+        # gets no size while the tab around it still shows. Tap the nearest small parent instead.
+        current: ET.Element | None = node
+        while current is not None:
+            bounds = re.findall(r"\d+", current.get("bounds", ""))
+            if len(bounds) == 4:
+                x1, y1, x2, y2 = map(int, bounds)
+                if x2 > x1 and y2 > y1:
+                    if current is node or x2 - x1 < 600:
+                        found.append((text, (x1 + x2) // 2, (y1 + y2) // 2))
+                    break
+            current = parents.get(current)
     return found
 
 
@@ -75,7 +86,14 @@ def wait_for(pattern: str, timeout: float = 60) -> list[tuple[str, int, int]]:
             if text == "Wait":
                 adb("shell", "input", "tap", str(x), str(y))
         time.sleep(1)
-    raise RuntimeError(f"never saw {pattern!r}; on screen: {[n[0] for n in seen]}")
+    raise RuntimeError(f"never saw {pattern!r}; on screen: {[n[0] for n in seen]}\n"
+                       f"{raw_nodes('Positions|Overview')}\n{window_report()}")
+
+
+def raw_nodes(pattern: str) -> list[str]:
+    """What the screen dump says about the nodes with this text, for a failure report."""
+    xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+    return [node for node in re.findall(r"<node[^>]*>", xml) if re.search(pattern, node)]
 
 
 def tap(pattern: str, *, last: bool = False) -> None:
@@ -83,18 +101,37 @@ def tap(pattern: str, *, last: bool = False) -> None:
     adb("shell", "input", "tap", str(x), str(y))
 
 
+def keyboard_shown() -> bool:
+    return "mInputShown=true" in adb("shell", "dumpsys", "input_method", check=False)
+
+
+def window_report() -> str:
+    """Which windows are up, for a failure where part of the app has no size."""
+    windows = adb("shell", "dumpsys window windows | grep -E 'Window #|mFrame=|mCurrentFocus'",
+                  check=False)
+    # Where everything sits. A screenshot would be black: the app forbids them.
+    xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+    layout = [" ".join(re.findall(r'(?:text|class|bounds)="[^"]*"', node))
+              for node in re.findall(r"<node[^>]*>", xml)]
+    return f"keyboard shown: {keyboard_shown()}\n{windows[-3000:]}\n" + "\n".join(layout)
+
+
 def open_tab(tab: str, expected: str) -> None:
     """Tap a tab. A tap that does nothing is reported, then tried again."""
     for attempt in range(1, 4):
+        if keyboard_shown():  # it covers the tabs; Escape closes it without leaving the app
+            print(f"NOTE  the keyboard was still up before the {tab} tab", flush=True)
+            adb("shell", "input", "keyevent", "111")
         tap(f"^{tab}$")
         try:
             wait_for(expected, timeout=20)
             return
         except RuntimeError:
-            x, y = next((x, y) for text, x, y in screen() if text == tab)
-            print(f"NOT OK  tap {attempt} on {tab} at {x},{y} of "
+            where = [(x, y) for text, x, y in screen() if text == tab]
+            print(f"NOT OK  tap {attempt} on {tab} at {where} of "
                   f"{adb('shell', 'wm', 'size').strip()} did nothing", flush=True)
-    raise RuntimeError(f"the {tab} tab never opened")
+    focus = adb("shell", "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", check=False)
+    raise RuntimeError(f"the {tab} tab never opened\n{focus}\n{raw_nodes(chr(34) + tab + chr(34))}")
 
 
 def step(message: str) -> None:
@@ -227,8 +264,8 @@ def check_app(apk: str, link: str, token: str) -> None:
     step("installed")
     adb("shell", "input", "keyevent", "224")
     adb("shell", "wm", "dismiss-keyguard")
-    adb("shell", "input", "text", PIN)
-    adb("shell", "input", "keyevent", "66")
+    # Setting a PIN does not lock a running emulator. Typing it here went to the home screen's
+    # search box, which opened a browser over the app.
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     clean = unlock()
     wait_for(r"Connect to your server")

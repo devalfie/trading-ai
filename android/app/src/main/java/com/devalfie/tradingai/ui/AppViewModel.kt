@@ -612,8 +612,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(busyAction = null, notice = done) }
                     refresh()
                 }
-                .onFailure { e -> _state.update { it.copy(busyAction = null, notice = e.message ?: "The server didn't respond") } }
+                .onFailure { e -> _state.update { it.copy(busyAction = null, notice = controlFailure(e)) } }
         }
+    }
+
+    private fun controlFailure(e: Throwable): String = when {
+        e is ApiException && e.status == 403 ->
+            "Nothing changed: this phone isn't allowed to control the engine. Pair it again with control rights " +
+                "(trading-ai pair --scopes read,control)."
+        else -> e.message ?: "The server didn't respond"
     }
 
     // ── funding (funding token) ─────────────────────────────
