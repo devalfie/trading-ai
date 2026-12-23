@@ -102,8 +102,11 @@ def test_regime_weights_tilt_the_composite():
 
 
 def test_price_action_has_no_vote_by_default():
-    df = make_trending_ohlcv(300)
-    df.iloc[-1, df.columns.get_loc("close")] = df["high"].max() * 1.05   # a clear breakout
+    df = make_ohlcv(60, seed=123)
+    last = df.index[-1]
+    close = df["high"].iloc[-21:-1].max() * 1.02        # a breakout on heavy volume
+    df.loc[last, ["open", "high", "low", "close"]] = close * 0.999, close * 1.002, close * 0.998, close
+    df.loc[last, "volume"] *= 10
     off = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.0)).generate(df)
     on = SignalGenerator("T", config=GeneratorConfig(
         min_composite_score=0.0, weights={"trend": 0.2, "price_action": 0.07})).generate(df)
