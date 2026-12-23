@@ -156,3 +156,12 @@ def test_engine_ignores_pre_and_after_market_bars() -> None:
     df = frame(ny(2026, 12, 18, 15, 0), ny(2026, 12, 21, 9, 0))
     assert kept(df, ny(2026, 12, 21, 10, 0), TimeFrame.H1) == 2
     assert kept(df, ny(2026, 12, 21, 10, 0), TimeFrame.H1, "BTC-USD") == 2
+
+
+def test_session_is_looked_up_once_per_date(monkeypatch) -> None:
+    calls: list[Any] = []
+    real = CAL.session_on
+    monkeypatch.setattr(CAL, "session_on", lambda day: calls.append(day) or real(day))
+    df = frame(*(ny(2026, 12, 18, 10, m) for m in range(60)))
+    assert kept(df, ny(2026, 12, 21, 11, 0), TimeFrame.M1) == 60
+    assert len(calls) <= 3      # once for the filter, once for the newest bar

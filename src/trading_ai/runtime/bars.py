@@ -18,12 +18,14 @@ dropped for equities: research and backtests only used the regular session.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import functools
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
 
 from trading_ai.core.models import TimeFrame
-from trading_ai.runtime.calendar import NEW_YORK, MarketCalendar, Venue
+from trading_ai.runtime.calendar import NEW_YORK, MarketCalendar, Session, Venue
 
 
 def closed_bars(df: pd.DataFrame, symbol: str, now: datetime, timeframe: TimeFrame,
@@ -32,7 +34,9 @@ def closed_bars(df: pd.DataFrame, symbol: str, now: datetime, timeframe: TimeFra
     if not isinstance(df.index, pd.DatetimeIndex):
         return df
     if timeframe.seconds < TimeFrame.D1.seconds and calendar.venue(symbol) is not Venue.CRYPTO:
-        df = df[[_in_session(stamp, timeframe, calendar) for stamp in df.index]]
+        # One lookup per date: a lookup per bar took seconds on 1-minute history.
+        session_on = functools.cache(calendar.session_on)
+        df = df[[_in_session(stamp, timeframe, session_on) for stamp in df.index]]
     end = len(df)
     while end and not _finished(df.index[end - 1], symbol, now, timeframe,
                                 calendar, daily_lead):
@@ -45,10 +49,11 @@ def _start(stamp: pd.Timestamp) -> datetime:
             else stamp.tz_convert(UTC)).to_pydatetime()
 
 
-def _in_session(stamp: pd.Timestamp, timeframe: TimeFrame, calendar: MarketCalendar) -> bool:
+def _in_session(stamp: pd.Timestamp, timeframe: TimeFrame,
+                session_on: Callable[[date], Session | None]) -> bool:
     """Whether an intraday equity bar overlaps the regular session."""
     start = _start(stamp)
-    session = calendar.session_on(start.astimezone(NEW_YORK).date())
+    session = session_on(start.astimezone(NEW_YORK).date())
     if session is None:
         return True      # a day the calendar doesn't know: leave the data alone
     return start < session.close and start + timedelta(seconds=timeframe.seconds) > session.open
