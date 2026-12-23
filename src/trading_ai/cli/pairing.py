@@ -82,7 +82,7 @@ def pair(name: str, scopes: str, public_url: str | None, db_url: str | None) -> 
     info(f"Server : {url}")
     info(f"Code   : [bold]{code.code}[/bold]   (manual entry in the app)")
     info(f"Expires: {code.expires_at:%H:%M:%S} UTC, and works only once")
-    tip("In the app: Settings → Pair with QR code. Then check `trading-ai devices list`.")
+    tip("In the app: Pair with a code → Scan QR code. Then check `trading-ai devices list`.")
 
 
 @click.group("devices")

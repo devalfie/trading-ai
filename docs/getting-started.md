@@ -42,7 +42,9 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\check.ps1
 ## Your phone (optional)
 
 The Android app shows the practice account on your phone. It is not in an app store, so it has to
-be built and installed first: see [android.md](android.md).
+be built and installed first. On the laptop, double-click `C:\trading-ai\RELEASE-APP.bat`, then
+copy the `.apk` it makes to the phone and open it ([android.md](android.md) has the detail). The
+phone needs a screen lock, or the app will not open.
 
 1. Install [Tailscale](https://tailscale.com/download) on the laptop and the phone, and sign in to
    the same account on both. It is a private link between your own devices.
@@ -59,13 +61,39 @@ be built and installed first: see [android.md](android.md).
    `control` lets the phone pause, resume and use the **kill switch**, which stops trading and
    closes what is held. Leave out `--scopes read,control` for a phone that can only look.
 
-4. In the app: **Settings → Pair with QR code**, and scan it. The code works once, for 5 minutes.
+4. In the app, tap **Pair with a code**, then **Scan QR code**, and check the address it shows is
+   your laptop before you tap **Pair**. The code works once, for 5 minutes.
 
 `check.ps1` shows how many phones are paired and whether any can use the kill switch. To change
 what a phone may do, revoke it and pair it again. Lost a phone? Run
 `.venv\Scripts\trading-ai devices list`, then `devices revoke` with its id.
 
 Never open a port on your router or firewall for this, and do not use `tailscale funnel`.
+
+## Your first session: a checklist
+
+Nobody has run this on a real laptop or phone yet, so go through it once, in order. Where a step
+says `check.ps1`, run the command under "See what it is doing", in an administrator PowerShell.
+
+| # | Do this | You should see | If not, tell us |
+|---|---|---|---|
+| 1 | Install (above). | It ends with a list and no `PROBLEM` lines. The dashboard opens with your password. | The last screenful of PowerShell text. |
+| 2 | Build the app and pair the phone (above). Then in the app tap **Pause**, and **Resume**. | `check.ps1` says `WORKS` for "Phone app access" and "Phone kill switch". Pause and resume appear in the app's Activity tab. | The step that failed and what the phone or PowerShell said. |
+| 3 | Send a test alert: run `setup.ps1` again, press Enter at each question, and answer `Y` when it asks about Tailscale. | "Trading laptop: Test alert" arrives in the ntfy app. Answer `Y` to "Did it arrive". | Whether PowerShell said the alert was sent. |
+| 4 | Turn the laptop's Wi-Fi off (or unplug its network cable) for ten minutes. Run `check.ps1`. Then reconnect, wait five minutes and run it again. | Offline: the dashboard still opens, and "Price data" says `PROBLEM`. Reconnected: it says `WORKS` again, and you did not have to restart anything. | Both `check.ps1` lists. |
+| 5 | In Tailscale on the laptop, turn on **Run unattended**. Restart the laptop and do not sign in. Wait five minutes, then refresh the phone app. | Fresh figures on the phone. After signing in, `check.ps1` says `WORKS` for "Starts by itself" and "Trading engine". | The `check.ps1` list, and what the phone showed before you signed in. |
+| 6 | Next day, leave it alone until mid-morning, then run `check.ps1`. | A "Trading laptop is alive" alert after 8am. "Backup" says `WORKS`. "Forward record" says `WORKS` once the US market has had a full day since you installed (it is shut at weekends and on holidays). | The `check.ps1` list. |
+
+**What to send us:** the text asked for above, plus the last 50 lines of
+`C:\trading-ai\logs\appliance.log` and `logs\engine-console.log`:
+
+```powershell
+cd C:\trading-ai
+Get-Content logs\appliance.log, logs\engine-console.log -Tail 50
+```
+
+Never send `.env`, your dashboard password, your ntfy topic or a pairing code. Read the lines
+before sending them.
 
 ## What to expect
 
