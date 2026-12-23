@@ -552,3 +552,10 @@ Full tables and method: research/real_records/README.md. 41 timing-rule variants
 2020-22 SPY; one candidate (turn of month, last 4 + first 2 days) failed its single holdout run
 (2009-13 +4.9% a year against SPY +14.5%; 2013-17 +2.9% against +14.3%). Dropping commission adds
 about 0.2% a year; limit orders add nothing measurable. **Verdict: nothing to change in the engine.**
+
+## A-03 — Dip buying at the close, and waiting for Resume, 2026-12-23
+
+Tables in research/real_records/README.md. IBS dip buying decided at 15:45 did far better than a day
+later on 2019-22; its holdout run (best case, filled at the signal close) beat cash but not buy and
+hold, so it failed. Auto-resume after a breaker trip helped one replay, hurt the other and deepened
+both worst drops (2 trips in 18 replays). **Verdict: change nothing.**

@@ -77,3 +77,52 @@ S&P 500 stocks 2006-08 and 2020-22. Mean yearly return:
   [write-up](https://www.quantseeker.com/p/turn-of-the-month-strategies-do-they) finds the classic
   form largely gone over the past decade and the wider one much weaker.
 - RSI-2 and IBS: practitioner backtests. I found no audited live record (not searched hard).
+
+## Dip buying filled at the close (`scripts/close_fill_study.py`)
+
+The IBS rule (buy when the close is in the bottom fifth of the day's range, sell in the top fifth) on
+one-minute SPY and QQQ bars, 2019-22, at 2 bps a side:
+
+| | SPY CAGR / worst drop | QQQ CAGR / worst drop |
+|---|---|---|
+| Filled at the signal close (ideal) | +28.2% / -10.8% | +33.7% / -11.7% |
+| Decided 15:45 New York, filled at the close | +20.2% / -11.6% | +26.0% / -12.6% |
+| A day later (what the live loop does) | +15.3% / -23.7% | +8.6% / -21.6% |
+| Buy and hold | +10.2% / -33.8% | +11.9% / -35.0% |
+
+**Holdout, one run** (half SPY, half QQQ, daily bars, so filled at the signal close: the best case).
+In pounds against UK Bank Rate, which averaged 0.5%:
+
+| 7 bps a side | Dollars CAGR / Sharpe / drop | Pounds CAGR |
+|---|---|---|
+| 2009-13 rule | +11.9% / 0.86 / -13.1% | +10.4% |
+| 2009-13 buy and hold | +18.6% / 0.93 / -22.6% | +17.0% |
+| 2013-17 rule | +7.0% / 0.81 / -10.7% | +10.1% |
+| 2013-17 buy and hold | +17.5% / 1.30 / -14.3% | +20.9% |
+
+- Pass rule fixed beforehand: beat holding on Sharpe in both periods and beat Bank Rate. It beat Bank
+  Rate and **did not beat holding**. At 2 bps it won 2009-13 (1.06 against 0.93) and lost 2013-17
+  (1.09 against 1.30).
+- 2019-22 flatters it. It trades far more than holding, which matters for UK capital gains tax.
+- Not checked: whether a UK account can buy SPY or QQQ, or what currency conversion costs.
+
+## Waiting for Resume (`scripts/auto_resume_study.py`)
+
+The engine on nine tuning and crisis windows, each with next-open and next-close fills. The circuit
+breaker tripped in 2 of the 18 replays, both on 20 stocks in 2020-22.
+
+| Fills | Resume | Yearly return | Worst drop |
+|---|---|---|---|
+| Next open | never | +2.98% | -7.8% |
+| Next open | after 1 or 5 days | +1.49% | -10.4% |
+| Next open | after 20 days | +1.26% | -10.1% |
+| Next close | never | -2.28% | -8.9% |
+| Next close | after 1 or 5 days | +0.39% | -10.0% |
+| Next close | after 20 days | -0.18% | -9.8% |
+
+- **Auto-resume does not reliably pay.** It helped in one case, hurt in the other, and deepened the
+  worst drop in both. Keep waiting for Resume.
+- Two events are far too few to settle this. The 20-day runs placed many more orders (334-344
+  against about 143), which I have not explained.
+- Returns are in dollars. The pound moved enough over 2020-22 to add about 2.6 points a year to a
+  dollar account for a UK holder, more than the engine's own return.
