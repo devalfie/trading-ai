@@ -119,8 +119,6 @@ def run_status(env_path: Path) -> None:
             ("ALPACA_SECRET_KEY",    "Alpaca secret key",   False),
             ("ALPACA_BASE_URL",      "Alpaca base URL",     True),
             ("NEWS_API_KEY",         "News sentiment API",  False),
-            ("INITIAL_CAPITAL",      "Initial capital",     True),
-            ("MAX_DAILY_LOSS_PCT",   "Daily loss limit",    True),
         ]
         for var, label, show_val in checks:
             val = env_data.get(var) or os.environ.get(var, "")
