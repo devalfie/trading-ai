@@ -41,3 +41,19 @@ def test_one_bad_print_does_not_trip_the_breaker() -> None:
     for price in (normal, normal * 0.6, normal, normal):
         step(svc, clock, pos.symbol, price)
     assert not svc.engine.is_paused
+
+
+def test_a_failed_broker_read_is_not_a_100_percent_drawdown() -> None:
+    svc = service(Provider(), fetch_deadline=None)
+    engine = svc.engine
+    broker = engine.broker
+    engine.check_risk()
+    good = broker.get_account
+
+    def down() -> None:
+        raise ConnectionError("blip")
+
+    broker.get_account = down                         # type: ignore[method-assign]
+    engine.check_risk()
+    broker.get_account = good                         # type: ignore[method-assign]
+    assert engine._portfolio.snapshot(broker).max_drawdown == 0.0
