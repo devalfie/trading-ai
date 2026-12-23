@@ -92,7 +92,7 @@ _BREACH_EFFECT = {
     "daily_loss": "no new buys for the rest of the day",
     "weekly_loss": "no new buys until next week",
     "max_drawdown": "new buys are stopped until you press Resume",
-    "drawdown_floor": "new buys are stopped while the account is this far below its high",
+    "drawdown_floor": "new buys are stopped until it recovers and you press Resume",
 }
 
 
