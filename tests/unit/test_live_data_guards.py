@@ -144,3 +144,15 @@ def test_one_dead_symbol_among_good_ones_is_not_an_outage() -> None:
     for _ in range(5):
         svc._watch_data(CycleReport(now, results=[SymbolResult("DEAD", "no data")]))
     assert outages(svc) == []
+
+
+def test_engine_ignores_pre_and_after_market_bars() -> None:
+    # Alpaca returns extended-hours bars; research only ever used the regular session.
+    df = frame(ny(2026, 12, 18, 15, 0), ny(2026, 12, 18, 17, 0),
+               ny(2026, 12, 21, 7, 0), ny(2026, 12, 21, 8, 0))
+    got = closed_bars(df, "AAPL", ny(2026, 12, 21, 9, 31), TimeFrame.H1, CAL, LEAD)
+    assert list(got.index) == [ny(2026, 12, 18, 15, 0)]
+    # A bar that straddles the open counts once it has ended.
+    df = frame(ny(2026, 12, 18, 15, 0), ny(2026, 12, 21, 9, 0))
+    assert kept(df, ny(2026, 12, 21, 10, 0), TimeFrame.H1) == 2
+    assert kept(df, ny(2026, 12, 21, 10, 0), TimeFrame.H1, "BTC-USD") == 2
