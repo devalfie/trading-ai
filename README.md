@@ -62,7 +62,8 @@ trading-ai setup                                  # interactive configuration
 trading-ai run --symbols AAPL,MSFT --paper
 ```
 
-On Windows, `START.bat` runs the setup steps for you (`start.sh` on macOS and Linux).
+**To run it on a Windows laptop with practice money**, follow [docs/getting-started.md](docs/getting-started.md).
+For development, `START.bat` (`start.sh` on macOS and Linux) installs the package and runs the demo.
 
 ## Trade history database
 

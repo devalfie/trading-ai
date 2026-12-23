@@ -75,6 +75,9 @@ them from your own devices through Tailscale HTTPS:
 tailscale serve --bg 8765
 ```
 
+The dashboard password is `TRADING_DASHBOARD_PASSWORD` in `.env`; `setup.ps1` makes one. If you
+installed with `install.ps1` only, add your own (12 characters or more) and restart.
+
 Do not add a Windows Firewall rule and do not use `tailscale funnel`. To pair the
 phone, create your tokens with `.venv\Scripts\trading-ai mobile-token` (see
 [private-api.md](private-api.md)), then restart. Until then the supervisor uses a
