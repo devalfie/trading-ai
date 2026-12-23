@@ -102,11 +102,11 @@ def test_rebalance_sells_the_excess_and_raises_the_stop() -> None:
     engine = _engine(max_etf_position_pct=0.12)
     sleeve = Sleeve(engine)
     assert _run(sleeve)
-    before = engine.broker.get_position("SPY").quantity
+    before = engine.broker.get_position("SPY").quantity  # type: ignore[union-attr]
     later = datetime(2027, 2, 1, 15, tzinfo=UTC)
     assert _run(sleeve, later, {"SPY": 600.0, "AGG": 100.0})
-    assert engine.broker.get_position("SPY").quantity < before
-    assert engine.exits.levels("SPY").stop_loss == pytest.approx(552.0)
+    assert engine.broker.get_position("SPY").quantity < before  # type: ignore[union-attr]
+    assert engine.exits.levels("SPY").stop_loss == pytest.approx(552.0)  # type: ignore[union-attr]
 
 
 def test_nothing_is_bought_while_paused_or_after_the_kill_switch() -> None:
@@ -208,3 +208,23 @@ def test_the_kill_switch_waits_for_a_sleeve_order_and_then_sells_it() -> None:
     kill.join(5)
     assert engine.broker.get_positions() == []
     assert engine.trade_sleeve("SPY", 10.0, 500.0, 460.0, _bars("SPY")) == "paused"
+
+
+def test_positions_api_marks_what_the_sleeve_holds(tmp_path: Path) -> None:
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from trading_ai.api.app import create_app
+    from trading_ai.api.config import ApiSettings
+    from trading_ai.api.history import HistorySource
+
+    engine = _engine()
+    store = TradingStore(f"sqlite:///{tmp_path / 's.db'}")
+    TradeRecorder(store, broker_name="paper", mode="paper", book="paper:a").start(
+        [], 100_000.0, event_bus=engine._bus)
+    assert _run(Sleeve(engine))
+    token = "r" * 40
+    app = create_app(engine, ApiSettings(token=token), history=HistorySource(store, "paper:a"))
+    client = TestClient(app, client=("127.0.0.1", 1))
+    rows = client.get("/api/v1/positions", headers={"Authorization": f"Bearer {token}"}).json()
+    assert {r["symbol"]: r["sleeve"] for r in rows} == {"SPY": True, "AGG": True}

@@ -303,6 +303,16 @@ All additive; apps must treat them as optional.
 
 Both are cached for up to a minute.
 
+## Interest and the fund mix
+
+Also additive.
+
+* `GET /pnl/daily` rows and `GET /performance` carry `interest`, earned on idle cash. It is in
+  the equity but never in `pnl` or `total_pnl`.
+* `GET /performance` counts the fund mix's sales apart, as `sleeve_trades` and
+  `sleeve_realised_pnl`; the other trade figures leave them out.
+* `GET /positions` adds `sleeve`: true when the monthly fund mix bought that holding.
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

@@ -87,6 +87,6 @@ Requires Android 11 (API 30) or newer on the phone.
 
 - Builds with AGP 8.13 / Kotlin 2.2 / Gradle 8.14. AGP 9 changes how the Kotlin plugin is
   applied, so upgrade deliberately.
-- No release signing config yet: install debug builds or sign locally. Never commit keystores.
+- Release builds are signed with your own key (`RELEASE-APP.bat`, see `docs/android.md`). Never commit keystores.
 - No push notifications yet (the server-side ntfy alerts cover this for now).
 - No certificate pinning; rely on Tailscale's HTTPS certificate.

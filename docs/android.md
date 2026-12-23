@@ -85,16 +85,23 @@ Until that is done, installs keep working everywhere the rule isn't in force yet
 
 ## Cutting a signed release
 
-The key never goes in this public repository. Do this on your own machine (with a JDK and the
-Android SDK installed; `ANDROID_HOME` set or `android/local.properties` present):
+On a Windows PC with the project folder (`C:\trading-ai` after the appliance setup),
+double-click `RELEASE-APP.bat`, or run `.\RELEASE-APP.bat` in that folder. The first run
+installs what is missing (a Java kit through winget, then the Android tools), asks you to
+accept Google's licences, creates your signing key, runs the app's tests and builds the app.
+It needs a few GB of disk and an internet connection, and takes a while the first time.
+The result is `android\dist\trading-ai-viewer-<version>.apk`: copy it to the phone and open
+it. On macOS or Linux use `scripts/android-release.sh`, which runs the same script.
 
 ```sh
-scripts/android-release.sh --init        # once: creates ~/.trading-ai/android-release.jks
-                                         #       and ~/.trading-ai/android-signing.properties (chmod 600)
-# bump versionCode and versionName in android/app/build.gradle.kts, then:
 scripts/android-release.sh               # tests, signed build, signature check -> android/dist/
 scripts/android-release.sh --publish     # same, then creates the android-v<version> GitHub release
+scripts/android-release.sh --init        # only creates the key
+scripts/android-release.sh --skip-tests  # build without running the app's tests
 ```
+
+Before a later release, raise `versionCode` and `versionName` in
+`android/app/build.gradle.kts`, or phones will not see it as an update.
 
 - **Back up the keystore and the properties file offline** (password manager or encrypted
   USB). If they are lost, installed copies can never be updated: you would have to uninstall

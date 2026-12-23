@@ -156,13 +156,23 @@ private fun EquityCard(curve: EquityCurve, currency: String, range: String, onRa
 private fun PerformanceCard(p: Performance, c: String) {
     SectionCard("Performance (all time)") {
         LabelValue("Return", Format.percent(p.totalReturn), pnlColor(p.totalReturn))
-        LabelValue("P&L (excl. deposits)", Format.signedMoney(p.totalPnl, c), pnlColor(p.totalPnl))
+        LabelValue("Trading P&L (excl. deposits)", Format.signedMoney(p.totalPnl, c), pnlColor(p.totalPnl))
+        if (p.interest != 0.0) {
+            LabelValue("Interest on idle cash (not in P&L)", Format.signedMoney(p.interest, c), pnlColor(p.interest))
+        }
         LabelValue("Net deposits", Format.money(p.netDeposits, c))
         LabelValue("Closed trades", p.trades.toString())
         if (p.trades > 0) {
             LabelValue("Win rate", Format.plainPercent(p.winRate))
             LabelValue("Average win / loss", "${Format.money(p.avgWin, c)} / ${Format.money(p.avgLoss, c)}")
             LabelValue("Expectancy per trade", Format.signedMoney(p.expectancy, c), pnlColor(p.expectancy))
+        }
+        if (p.sleeveTrades > 0) {
+            LabelValue(
+                "Fund mix sales (counted apart)",
+                "${p.sleeveTrades} · ${Format.signedMoney(p.sleeveRealisedPnl, c)}",
+                pnlColor(p.sleeveRealisedPnl),
+            )
         }
         p.profitFactor?.let { LabelValue("Profit factor", Format.ratio(it)) }
         p.bestTrade?.let { LabelValue("Best trade", Format.signedMoney(it, c), pnlColor(it)) }

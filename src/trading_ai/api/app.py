@@ -256,8 +256,9 @@ def create_app(
     @app.get("/api/v1/positions", dependencies=read, response_model=list[PositionOut])
     def positions(book: str | None = None) -> list[PositionOut]:
         if not _own(book):   # another account: positions from its last engine sync
-            return [PositionOut.from_row(r) for r in _db(lambda: _accounts().positions(book),
-                                                         "positions")]
+            stored = [PositionOut.from_row(r)
+                      for r in _db(lambda: _accounts().positions(book), "positions")]
+            return _mark_sleeve(stored, book)
         pos = _broker_call(engine.broker.get_positions, "positions")
         out = []
         stops = safety.broker_stop_symbols() if pos else set()
@@ -269,7 +270,20 @@ def create_app(
                 item.stop_loss = lv.effective_stop()
                 item.take_profit = lv.take_profit
             out.append(item)
-        return out
+        return _mark_sleeve(out, book)
+
+    def _mark_sleeve(items: list[PositionOut], book: str | None) -> list[PositionOut]:
+        src = accounts.history(book) if accounts is not None and book else history
+        if not items or src is None:
+            return items
+        try:
+            funds = src.sleeve_symbols()
+        except Exception as exc:  # a label only; never lose the positions over it
+            logger.warning(f"API: fund mix lookup failed: {exc}")
+            return items
+        for item in items:
+            item.sleeve = item.symbol in funds
+        return items
 
     @app.get("/api/v1/trades", dependencies=read, response_model=TradePage)
     def trades(
