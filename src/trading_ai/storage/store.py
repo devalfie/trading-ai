@@ -277,6 +277,14 @@ class TradingStore:
         with self.engine.connect() as conn:
             return self._rows(conn.execute(stmt))
 
+    def sleeve_symbols(self, book: str | None = None) -> set[str]:
+        """Funds the sleeve has bought; their sales (also by a stop) are its trades."""
+        stmt = select(s.fills.c.symbol).where(s.fills.c.strategy_id == "sleeve").distinct()
+        if book:
+            stmt = stmt.where(s.fills.c.book == book)
+        with self.engine.connect() as conn:
+            return set(conn.execute(stmt).scalars())
+
     # ── Read API (for CLI, dashboard, future mobile API) ────
 
     def recent_trades(self, limit: int = 50, book: str | None = None,

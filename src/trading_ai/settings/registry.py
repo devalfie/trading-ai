@@ -136,6 +136,14 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_PORTFOLIO_SECTORS_FILE", "portfolio", "config/sectors.yaml", "Sector map."),
     _V("TRADING_PORTFOLIO_ALLOW_SHORT", "portfolio", "false", "Allow short weights."),
     _V("TRADING_PORTFOLIO_FRACTIONAL", "portfolio", "false", "Fractional quantities."),
+    # fund sleeve (built-in paper account only)
+    _V("TRADING_SLEEVE_ENABLED", "portfolio", "false",
+       "Paper only: hold a 60/40 share and bond fund mix, rebalanced monthly."),
+    _V("TRADING_SLEEVE_PCT", "portfolio", "0.20", "Share of the account in the fund mix."),
+    _V("TRADING_SLEEVE_FUNDS", "portfolio", "SPY:0.6,AGG:0.4",
+       "The funds in the mix and their weights."),
+    _V("TRADING_MAX_ETF_POSITION_PCT", "risk", "",
+       "Cap per broad fund (default: the per-position cap; never above 0.30)."),
     # cash sweep (paper only)
     _V("TRADING_SWEEP_ENABLED", "portfolio", "true",
        "Built-in paper account only: idle cash earns a T-bill ETF's total return."),

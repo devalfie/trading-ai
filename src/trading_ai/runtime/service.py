@@ -172,6 +172,7 @@ class TradingService:
         shadow: Any = None,
         accruals: Sequence[Callable[[datetime], Any]] = (),
         adjustments: Sequence[Callable[[datetime], Any]] = (),
+        sleeve: Any = None,
         clock: Callable[[], datetime] | None = None,
         monotonic: Callable[[], float] | None = None,
         sleep: Callable[[float], None] | None = None,
@@ -191,6 +192,7 @@ class TradingService:
         self.on_cycle = on_cycle
         self.accruals = tuple(accruals)
         self.adjustments = tuple(adjustments)
+        self.sleeve = sleeve     # portfolio.sleeve.Sleeve: monthly fund mix, or None
         self._clock = clock or (lambda: datetime.now(UTC))
         self._monotonic = monotonic or time.monotonic
         self._stop = threading.Event()
@@ -322,6 +324,7 @@ class TradingService:
         self._watch_data(report)
 
         report.exits = list(self.engine.check_exits())
+        self._rebalance_sleeve(now)
         self.engine.sync_broker_stops()
         self._accrue(now)
         self._sync()
@@ -499,6 +502,21 @@ class TradingService:
                 hook(now)
             except Exception as exc:  # never stop trading
                 logger.warning(f"Position adjustment failed: {exc}")
+
+    def _rebalance_sleeve(self, now: datetime) -> None:
+        if self.sleeve is None or (self.lease is not None and not self.lease.held):
+            return
+
+        def bars(symbol: str) -> pd.DataFrame:
+            end = now.astimezone(UTC).replace(tzinfo=None)
+            df = self.provider.get_bars(symbol, TimeFrame.D1,
+                                        start=end - timedelta(days=90), end=end)
+            return df[df.index.date < end.date()]      # finished days only
+
+        try:
+            self.sleeve.run(now, is_open=self.calendar.is_open, quotes=self._quotes, bars=bars)
+        except Exception as exc:  # never stop trading
+            logger.warning(f"Sleeve rebalance failed: {exc}")
 
     def _accrue(self, now: datetime) -> None:
         for hook in self.accruals:

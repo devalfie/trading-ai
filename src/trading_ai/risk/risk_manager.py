@@ -175,6 +175,7 @@ class RiskManager:
         market_data: pd.DataFrame | None = None,
         price:     float | None          = None,
         stops:     Mapping[str, float] | None = None,
+        quantity:  float | None          = None,
     ) -> RiskCheckResult:
         """
         Run all risk checks on a signal and, if approved, produce a sized Order.
@@ -186,6 +187,7 @@ class RiskManager:
         market_data : Recent OHLCV bars for ATR sizing / vol checks
         price       : Current price override (else uses signal.entry_price)
         stops       : Current stop price per held symbol, if the caller knows them
+        quantity    : Size wanted, instead of the sizer's; every limit still applies
         """
         self.update_pnl(portfolio)
         checks_run = []
@@ -291,16 +293,15 @@ class RiskManager:
         if not (math.isfinite(entry_price) and entry_price > 0 and portfolio.equity > 0):
             return self._reject("No usable price or equity", checks_run)
         symbol = signal.symbol.upper()
-        cap = (1.0 if policy.is_cash_sweep(symbol)
-               else self._etf_pct if symbol in policy.BROAD_ETFS
-               else self.params.max_position_size_pct)
-        sizing       = self._sizer.calculate(
+        cap = self.position_cap(symbol)
+        sizing       = ({"quantity": quantity, "stop_loss_dist": 0.0}
+                        if quantity is not None else self._sizer.calculate(
             equity     = portfolio.equity,
             price      = entry_price,
             df         = market_data,
             confidence = signal.confidence,
             max_position_pct = cap,
-        )
+        ))
         quantity     = sizing["quantity"]
         cost         = quantity * entry_price
 
@@ -385,6 +386,13 @@ class RiskManager:
             checks_run=tuple(checks_run),
             adjustments=adjustments,
         )
+
+    def position_cap(self, symbol: str) -> float:
+        """Largest share of equity one position in ``symbol`` may be."""
+        symbol = symbol.upper()
+        return (1.0 if policy.is_cash_sweep(symbol)
+                else self._etf_pct if symbol in policy.BROAD_ETFS
+                else self.params.max_position_size_pct)
 
     # ── Envelope ─────────────────────────────────────────────
 

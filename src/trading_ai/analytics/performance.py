@@ -16,7 +16,7 @@ them first.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -155,7 +155,9 @@ def sortino(daily_returns: Sequence[float]) -> float | None:
 
 def performance_summary(rows: Sequence[dict[str, Any]], trades: Sequence[dict[str, Any]],
                         flows: Iterable[Flow] = (),
-                        interest: Iterable[Flow] = ()) -> dict[str, Any]:
+                        interest: Iterable[Flow] = (),
+                        sleeve: Collection[str] = ()) -> dict[str, Any]:
+    """``sleeve``: the fund sleeve's symbols, kept out of the signal trade figures."""
     flows = list(flows)
     days = daily_pnl(rows, trades, flows, interest)
     rets = [d["pnl_pct"] for d in days[1:]] if len(days) > 1 else []
@@ -165,7 +167,8 @@ def performance_summary(rows: Sequence[dict[str, Any]], trades: Sequence[dict[st
         cum += d["net_flows"] + d["interest"]
         adj.append(d["end_equity"] - cum)
 
-    pnls = [float(t["net_pnl"]) for t in trades]
+    held = [float(t["net_pnl"]) for t in trades if t.get("symbol") in sleeve]
+    pnls = [float(t["net_pnl"]) for t in trades if t.get("symbol") not in sleeve]
     wins = [p for p in pnls if p > 0]
     losses = [-p for p in pnls if p < 0]
     gross_win, gross_loss = sum(wins), sum(losses)
@@ -187,6 +190,8 @@ def performance_summary(rows: Sequence[dict[str, Any]], trades: Sequence[dict[st
         "total_return": (total_pnl / (start_eq + max(net_flows, 0.0))
                          if start_eq else 0.0),
         "realised_pnl": sum(pnls),
+        "sleeve_trades": len(held),
+        "sleeve_realised_pnl": sum(held),
         "trades": n,
         "win_rate": len(wins) / n if n else 0.0,
         "avg_win": gross_win / len(wins) if wins else 0.0,

@@ -1374,6 +1374,12 @@
           "sharpe": {
             "title": "Sharpe"
           },
+          "sleeve_realised_pnl": {
+            "title": "Sleeve Realised Pnl"
+          },
+          "sleeve_trades": {
+            "title": "Sleeve Trades"
+          },
           "sortino": {
             "title": "Sortino"
           },
