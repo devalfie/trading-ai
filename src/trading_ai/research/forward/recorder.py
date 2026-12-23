@@ -26,6 +26,7 @@ from loguru import logger
 from sqlalchemy.engine import Engine
 
 from trading_ai.core.models import TimeFrame
+from trading_ai.data import fx
 from trading_ai.funding.store import FundingStore
 from trading_ai.research.arena.candidates import Candidate
 from trading_ai.research.arena.engine import (
@@ -46,9 +47,9 @@ from trading_ai.universe import load_shortlist
 SETTLE = timedelta(minutes=30)        # after the close, for the day's bar to be final
 LOOKBACK = timedelta(days=900)        # calendar days of history before the first record
 SCAN_WAIT = timedelta(hours=3)        # after the close, how long to wait for the market scan
+FX = fx.SYMBOL
 
 
-FX = "GBPUSD=X"
 UK_BANK_RATE_PERCENT = 4.0       # held at 4% on 17 Dec 2026
 
 
@@ -245,20 +246,11 @@ def _fetch_some(provider: Any, symbols: Iterable[str], start: datetime,
 
 def pounds_rate(provider: Any, asof: date) -> float | None:
     """Dollars per pound at ``asof``'s close, or None: the row is written without it."""
-    end = datetime.combine(asof + timedelta(days=1), datetime.max.time())
-    try:
-        df = provider.get_bars(FX, TimeFrame.D1, start=end - timedelta(days=15), end=end)
-        close = df["close"].dropna()
-        # London midnight is the previous evening in UTC for half the year.
-        index = pd.DatetimeIndex(close.index)
-        index = index.tz_localize(UTC) if index.tz is None else index
-        days = index.tz_convert("Europe/London").date
-        close = close[(days <= asof) & (days >= asof - timedelta(days=4))]
-        rate = float(close.iloc[-1])
-    except Exception as exc:  # noqa: BLE001 - a yardstick must not lose the day
-        logger.warning(f"Forward record: no pound rate for {asof}: {exc}")
+    rate = fx.daily_rate(provider, asof)
+    if rate is None:
+        logger.warning(f"Forward record: no pound rate for {asof}")
         return None
-    return rate if 0.5 < rate < 3.0 else None
+    return rate.dollars_per_pound
 
 
 def uk_bank_rate() -> float:
