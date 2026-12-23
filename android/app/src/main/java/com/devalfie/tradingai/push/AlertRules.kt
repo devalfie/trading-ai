@@ -83,6 +83,30 @@ object AlertRules {
         return planned.copy(title = str("title") ?: planned.title)
     }
 
+    /** How long the engine has been unreachable, and whether the user has been told. */
+    data class Outage(val since: Long? = null, val alerted: Boolean = false)
+
+    const val OUTAGE_ALERT_ID = -1L
+    private const val OUTAGE_AFTER_MS = 30 * 60 * 1000L
+
+    /**
+     * A dead computer can't send its own alert, so the phone raises one after half an hour of
+     * failed checks. Returns the new state and the alert to post now, if any.
+     */
+    fun outage(previous: Outage, ok: Boolean, now: Long): Pair<Outage, PlannedAlert?> {
+        if (ok) return Outage() to null
+        val since = previous.since ?: now
+        if (previous.alerted || now - since < OUTAGE_AFTER_MS) return Outage(since, previous.alerted) to null
+        val alert = PlannedAlert(
+            AlertChannel.Critical,
+            "Engine not answering",
+            "No healthy answer for 30 minutes. Check that the computer is on and awake, and that Tailscale is connected on both devices.",
+            "Needs your attention. Unlock to see details.",
+            OUTAGE_ALERT_ID,
+        )
+        return Outage(since, true) to alert
+    }
+
     fun rank(level: String): Int = when (level) {
         "critical" -> 2
         "warning" -> 1
