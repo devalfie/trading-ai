@@ -205,3 +205,13 @@ def test_a_failing_accrual_does_not_stop_the_others():
     service._accrue(datetime(2026, 12, 21))
 
     assert seen == [datetime(2026, 12, 21)]
+
+
+def test_intraday_history_matches_what_replays_use():
+    hourly = ServiceConfig(timeframe=TimeFrame.H1)
+    # 400 bars at 7 a session is 58 sessions, about 12 weeks plus holidays.
+    assert hourly.bar_history().days >= 90
+    assert hourly.bar_limit() == ServiceConfig(timeframe=TimeFrame.M1).bar_limit() == 400
+    # Daily is unchanged, and a replay that sets its own window is not cut.
+    assert ServiceConfig(timeframe=TimeFrame.D1).bar_limit() is None
+    assert ServiceConfig(timeframe=TimeFrame.H1, history_days=800).bar_limit() is None

@@ -47,6 +47,8 @@ STOPS_BLIND_AFTER = timedelta(minutes=15)
 _DAILY_RETRY = timedelta(seconds=60)
 
 _INTRADAY_HISTORY = (TimeFrame.M1, TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1)
+INTRADAY_BARS = 400
+"""Bars handed to the engine below daily: what intraday replays are run with."""
 
 
 @dataclass(frozen=True)
@@ -56,9 +58,11 @@ class ServiceConfig:
     """Seconds to wait for one symbol's bars before giving up on it this cycle
     (None = wait forever, inline: used by deterministic tests)."""
     history_days: int | None = None
-    """Bars requested per fetch (None: 60 days intraday, 600 days otherwise,
-    about 400 daily bars: what the backtests use, and enough for 12-month
-    lookbacks)."""
+    """Calendar days requested per fetch. None: 600 days for daily bars (about
+    400 bars: what the backtests use, and enough for 12-month lookbacks), 100
+    for hourly and 60 for shorter bars, then below daily only the newest
+    :data:`INTRADAY_BARS` are kept. A stock trades 7 hourly bars a session, so
+    60 days gave hourly only about 290."""
     max_bar_age: timedelta | None = None
     """Skip a symbol whose newest bar is older than this (None: 2 bars
     intraday, 4 days for daily bars, which covers long weekends)."""
@@ -80,8 +84,17 @@ class ServiceConfig:
     schedule: ScheduleConfig = field(default_factory=ScheduleConfig)
 
     def bar_history(self) -> timedelta:
-        days = self.history_days or (60 if self.timeframe in _INTRADAY_HISTORY else 600)
+        days = self.history_days
+        if not days and self.timeframe is TimeFrame.H1:
+            days = 100
+        days = days or (60 if self.timeframe in _INTRADAY_HISTORY else 600)
         return timedelta(days=days)
+
+    def bar_limit(self) -> int | None:
+        """Newest bars to keep (None: all). Replays set ``history_days`` and are not cut."""
+        if self.history_days or self.timeframe.seconds >= TimeFrame.D1.seconds:
+            return None
+        return INTRADAY_BARS
 
     def stale_after(self) -> timedelta:
         if self.max_bar_age is not None:
@@ -567,6 +580,9 @@ class TradingService:
         if df is None or df.empty:
             logger.warning(f"{sym}: no data")
             return None, SymbolResult(sym, "no data")
+        limit = self.config.bar_limit()
+        if limit is not None:
+            df = df.iloc[-limit:]
         stale = self._stale(df, now)
         if stale is not None:
             msg = f"{sym}: newest bar is {stale} old; skipped (stale data)"
