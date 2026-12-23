@@ -158,8 +158,8 @@ holding spells do as well. Survives if 8 of 12 work.
 | Nikkei 2008-22 | +3.9% | 0.8% | +5.7% | -33% | 0.08 | no |
 | 1321.T (Nikkei fund) 2009-22 | +5.8% | 0.5% | +8.0% | -36% | 0.01 | yes |
 
-- **Dropped: 3 of 12 work** (1 of 12 with next-day fills). At 2 bps a side London and Germany still
-  lose to cash or barely move.
+- **Dropped: 3 of 12 work** (1 of 12 with next-day fills). At 2 bps a side every London and German
+  cell still loses to cash.
 - What holds up is narrow: US shares before 2001 and the Nasdaq around the 2000 crash.
 - Data: Yahoo daily prices. Yahoo's adjusted series for 1321.T goes negative, so it uses raw prices
   without dividends (the first run showed no number for that cell). FTSE and Nikkei are price indices.
