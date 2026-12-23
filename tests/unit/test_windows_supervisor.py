@@ -203,3 +203,45 @@ def test_heartbeat_pings_only_while_the_engine_answers(monkeypatch: pytest.Monke
 
 def test_heartbeat_refuses_plain_http() -> None:
     assert not sup.ping_heartbeat("http://example.invalid/ping")
+
+
+@pytest.mark.parametrize(("leftover", "expected"), [(True, True), (False, False)])
+def test_a_dead_supervisors_leftover_is_reported(
+        leftover: bool, expected: bool, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    if leftover:            # no process started at that time: it died without cleaning up
+        (tmp_path / "data" / "supervisor.pid").write_text("999999999 1.0\n", encoding="utf-8")
+    boss = sup.Supervisor()
+    boss.stopping.set()
+    monkeypatch.setattr(boss, "stop_engine", lambda: None)
+    monkeypatch.setattr(boss, "_should_stop", lambda: True)
+    assert boss.run() == 0
+    assert boss._tell_restart is expected
+
+
+def test_alerts_that_could_not_be_sent_are_sent_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRADING_NOTIFY_NTFY_TOPIC", "a-topic")
+    tried: list[str] = []
+    online = False
+
+    def send(title: str, *args: object) -> bool:
+        tried.append(title)
+        return online
+
+    low_disk = health.Report("now", health.WARN, [health.Check("disk", health.WARN, "1 GiB")])
+    monkeypatch.setattr(sup, "send_alert", send)
+    monkeypatch.setattr(sup.health, "collect", lambda: low_disk)
+    boss = sup.Supervisor()
+    monkeypatch.setattr(boss, "still_alive", lambda report: None)
+    monkeypatch.setattr(boss, "heartbeat", lambda: None)
+    boss._tell_restart = True
+    boss.check_health()                      # no network yet
+    online = True
+    boss.check_health()
+    boss.check_health()                      # delivered: not repeated
+    assert tried.count("Appliance disk warn") == 2
+    assert tried.count("Trading laptop restarted unexpectedly") == 2

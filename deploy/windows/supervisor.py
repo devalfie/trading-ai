@@ -244,6 +244,7 @@ class Supervisor:
         self._last_scan_try = float("-inf")
         self._scanned_session = ""
         self._reported: dict[str, str] = {}
+        self._tell_restart = False
 
     # ── engine process ──────────────────────────────────────
 
@@ -417,13 +418,21 @@ class Supervisor:
         health.write_report(report, Path("data/health.json"))
         for c in report.checks:
             before = self._reported.get(c.name, health.OK)
+            unsent = False
             if c.status in (health.WARN, health.CRITICAL) and c.status != before:
                 logger.warning(f"Health {c.name}: {c.status} ({c.detail})")
                 # No backup yet is normal in the first minutes of a new install.
                 if c.name != "backup" or c.status == health.CRITICAL:
-                    send_alert(f"Appliance {c.name} {c.status}", c.detail)
-            if c.status != health.UNKNOWN:
+                    sent = send_alert(f"Appliance {c.name} {c.status}", c.detail)
+                    # Offline: say it again next round instead of losing it.
+                    unsent = not sent and bool(os.environ.get("TRADING_NOTIFY_NTFY_TOPIC"))
+            if c.status != health.UNKNOWN and not unsent:
                 self._reported[c.name] = c.status
+        if self._tell_restart and send_alert(
+                "Trading laptop restarted unexpectedly",
+                "The supervisor did not shut down properly last time (power cut, crash or "
+                "Windows restart). It is running again."):
+            self._tell_restart = False
         self.still_alive(report)
         self.heartbeat()
 
@@ -502,6 +511,10 @@ class Supervisor:
         if other is not None and other != os.getpid():
             logger.info(f"A supervisor is already running (pid {other})")
             return 0
+        # A clean stop removes this file, so finding it means the last one died.
+        self._tell_restart = other is None and self.supervisor_pid.exists()
+        if self._tell_restart:
+            logger.warning("The last supervisor did not shut down properly")
         write_pid(self.supervisor_pid, os.getpid())
         orphan = read_pid(self.engine_pid)
         if orphan is not None:     # left behind if the last supervisor was killed
