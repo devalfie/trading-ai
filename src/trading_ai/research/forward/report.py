@@ -69,6 +69,7 @@ class Report:
     yardsticks: list[Yardstick] = field(default_factory=list)
     engine_trades: int = 0
     engine_days: int = 0
+    pounds: list[Yardstick] = field(default_factory=list)
 
 
 def _quantiles(values: np.ndarray) -> Interval:
@@ -177,6 +178,34 @@ def yardsticks(records: Sequence[DayRecord], book: Book,
     return out
 
 
+def pound_yardsticks(records: Sequence[DayRecord], book: Book) -> list[Yardstick]:
+    """
+    The champion as a UK saver sees it: its dollar equity turned into pounds,
+    against cash at Bank Rate and against the index (also in pounds) mixed with
+    that cash to the same worst fall. Empty until two days carry a pound rate.
+    """
+    rates = {r.asof: r.gbpusd for r in records if r.gbpusd}
+    if ENGINE not in book.accounts or "spy" not in book.accounts or len(rates) < 2:
+        return []
+    mine = pd.Series(dict(book.accounts[ENGINE].curve))
+    index = pd.Series(dict(book.accounts["spy"].curve)).reindex(mine.index).ffill()
+    fx = pd.Series(rates).reindex(mine.index.union(pd.Index(rates))).sort_index().ffill()
+    fx = fx.reindex(mine.index).dropna()
+    if len(fx) < 2:
+        return []
+    mine_gbp = (mine.reindex(fx.index) / fx).pct_change().dropna()
+    index_gbp = (index.reindex(fx.index) / fx).pct_change().dropna()
+    bank = pd.Series({r.asof: r.uk_rate for r in records if r.uk_rate is not None})
+    bank = bank.reindex(fx.index.union(bank.index)).sort_index().ffill().bfill()
+    days = list(fx.index)
+    cash = pd.Series({day: float(bank.get(before, 0.0)) * (day - before).days / 365
+                      for before, day in zip(days, days[1:], strict=False)})
+    weight, mix = index_and_cash(index_gbp, cash, worst_fall(mine_gbp.to_numpy()))
+    return [_against("cash in a UK account at Bank Rate", mine_gbp, cash),
+            _against(f"an S&P 500 fund in pounds plus that cash, with the same worst drop "
+                     f"({weight:.0%} in the fund)", mine_gbp, mix)]
+
+
 def how_sure(y: Yardstick) -> str:
     if y.days < MIN_DAYS:
         return f"Too early to say: {y.days} trading days, at least {MIN_DAYS} needed."
@@ -200,18 +229,20 @@ def how_sure(y: Yardstick) -> str:
     return f"Too close to call: luck could explain the gap either way.{need}"
 
 
+def _compare(y: Yardstick) -> str:
+    side = "level with" if abs(y.engine - y.other) < 5e-5 else \
+        "ahead of" if y.engine > y.other else "behind"
+    return (f"- **{side.capitalize()}** {y.label}: engine {_pct(y.engine)}, "
+            f"other {_pct(y.other)}. {how_sure(y)}")
+
+
 def plain_answer(rep: Report) -> list[str]:
     if not rep.yardsticks:
         return ["Too early to say. The record needs at least two trading days."]
     lines = [f"{rep.engine_days} trading days, {rep.engine_trades} trades so far."]
     if not rep.engine_trades:
         lines.append("The engine has not traded yet, so there is nothing to judge.")
-    for y in rep.yardsticks:
-        side = "level with" if abs(y.engine - y.other) < 5e-5 else \
-            "ahead of" if y.engine > y.other else "behind"
-        lines.append(f"- **{side.capitalize()}** {y.label}: engine {_pct(y.engine)}, "
-                     f"other {_pct(y.other)}. {how_sure(y)}")
-    return lines
+    return [*lines, *[_compare(y) for y in rep.yardsticks]]
 
 
 def years_needed(sharpe: float) -> float:
@@ -248,7 +279,8 @@ def build(engine: Engine, calendar: MarketCalendar | None = None) -> Report:
                   missed, len(book.late), tuple(sorted(book.sources)),
                   yardsticks(records, book, calendar),
                   champion.trades if champion else 0,
-                  len(champion.curve) - 1 if champion else 0)
+                  len(champion.curve) - 1 if champion else 0,
+                  pound_yardsticks(records, book))
 
 
 def _pct(x: float) -> str:
@@ -267,7 +299,12 @@ def markdown(rep: Report) -> str:
         lines += [f"**AUDIT CHAIN BROKEN: {rep.chain.summary()}** Do not trust these numbers.", ""]
     if not rep.scores:
         return "\n".join([*lines, "Nothing recorded yet."])
-    lines += ["## Is the engine ahead?", "", *plain_answer(rep), "", "## Details", ""]
+    lines += ["## Is the engine ahead?", "", *plain_answer(rep), ""]
+    if rep.pounds:
+        lines += ["## In pounds", "",
+                  "The account is in dollars, so these include the exchange rate.", "",
+                  *[_compare(y) for y in rep.pounds], ""]
+    lines += ["## Details", ""]
     lines += [f"{rep.first} to {rep.last}. Sessions with no record: {rep.missed}. "
               f"Records written too late (orders ignored): {rep.late}. "
               f"Prices: {', '.join(rep.sources)}.",

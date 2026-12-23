@@ -345,7 +345,19 @@ class Supervisor:
         output = (result.stdout + result.stderr).strip()[-500:]
         if result.returncode != 0:
             logger.warning(f"Forward record not written, will retry: {output}")
+        else:
+            self.write_forward_report()
         return result.returncode == 0
+
+    def write_forward_report(self) -> None:
+        """Leave the plain-words report in data/ for the owner to open."""
+        cmd = [sys.executable, str(ROOT / "scripts" / "forward_report.py"),
+               "report", "--out", str(ROOT / "data" / "forward_report.md")]
+        try:
+            subprocess.run(cmd, env={**os.environ, "PYTHONUTF8": "1"}, capture_output=True,
+                           timeout=600)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning(f"Forward report not written: {exc}")
 
     # ── market scan ─────────────────────────────────────────
 

@@ -29,13 +29,16 @@ class DayRecord:
     shortlist: tuple[str, ...] = ()          # the market scan's picks known that day
     pool: tuple[str, ...] = ()               # names the random pickers may draw from
     seed: int = 0
+    gbpusd: float | None = None              # dollars per pound at this close
+    uk_rate: float | None = None             # Bank Rate then, a fraction a year
 
     @classmethod
     def from_entry(cls, entry: dict[str, Any]) -> DayRecord:
         d = entry["detail"]
         return cls(date.fromisoformat(entry["target"]), entry["at"], d["arms"], d["bars"],
                    d.get("source", ""), tuple(d.get("shortlist", ())),
-                   tuple(d.get("pool", ())), int(d.get("seed", 0)))
+                   tuple(d.get("pool", ())), int(d.get("seed", 0)),
+                   d.get("gbpusd"), d.get("uk_rate"))
 
 
 @dataclass
