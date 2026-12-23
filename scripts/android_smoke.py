@@ -35,8 +35,8 @@ PIN = "1234"
 
 
 def adb(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["adb", *args], capture_output=True, text=True, errors="replace",
-                          timeout=180)
+    done = subprocess.run(["adb", *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=180)
     if check and done.returncode:
         raise RuntimeError(f"adb {' '.join(args)}: {done.stdout}{done.stderr}")
     return done.stdout
@@ -93,7 +93,7 @@ def make_certificates(folder: Path) -> tuple[Path, Path, Path]:
     """A one-day CA and a certificate for the host's address signed by it."""
     def openssl(*args: str) -> str:
         return subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True,
-                              text=True).stdout
+                              text=True, encoding="utf-8").stdout
 
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", "ca.key",
             "-out", "ca.pem", "-subj", "/CN=Smoke test CA",
@@ -176,7 +176,7 @@ def start_engine(folder: Path) -> tuple[subprocess.Popen[bytes], dict[str, str],
             time.sleep(1)
     engine.kill()
     raise RuntimeError("the server did not start:\n"
-                       + (folder / "engine.log").read_text(errors="replace")[-3000:])
+                       + (folder / "engine.log").read_text(encoding="utf-8", errors="replace")[-3000:])
 
 
 def pairing_link(folder: Path, env: dict[str, str]) -> str:
@@ -184,7 +184,7 @@ def pairing_link(folder: Path, env: dict[str, str]) -> str:
         ["trading-ai", "pair", "--name", "smoke", "--scopes", "read,control",
          "--url", f"https://{HOST_FROM_EMULATOR}:{TLS_PORT}"],
         cwd=folder, env={**env, "NO_COLOR": "1", "COLUMNS": "200"},
-        capture_output=True, text=True, check=True).stdout
+        capture_output=True, text=True, encoding="utf-8", check=True).stdout
     found = re.search(r"Code\s*:\s*([0-9A-Z]{5}-?[0-9A-Z]{5})", out)
     if not found:
         raise RuntimeError(f"no pairing code in:\n{out}")
@@ -263,7 +263,8 @@ def main() -> int:
             crashes = adb("logcat", "-d", "AndroidRuntime:E", "*:S", check=False)
             print(f"--- crashes ---\n{crashes[-4000:]}", file=sys.stderr)
             print("--- server ---\n"
-                  + (folder / "engine.log").read_text(errors="replace")[-2000:], file=sys.stderr)
+                  + (folder / "engine.log").read_text(encoding="utf-8",
+                                                     errors="replace")[-2000:], file=sys.stderr)
             raise
         finally:
             engine.terminate()
