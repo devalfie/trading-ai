@@ -58,6 +58,8 @@ def screen() -> list[tuple[str, int, int]]:
         bounds = re.findall(r"\d+", node.get("bounds", ""))
         if text and len(bounds) == 4:
             x1, y1, x2, y2 = map(int, bounds)
+            if x2 <= x1 or y2 <= y1:
+                continue  # listed but not laid out yet: tapping it would hit the screen corner
             found.append((text, (x1 + x2) // 2, (y1 + y2) // 2))
     return found
 
@@ -75,7 +77,14 @@ def wait_for(pattern: str, timeout: float = 60) -> list[tuple[str, int, int]]:
             if text == "Wait":
                 adb("shell", "input", "tap", str(x), str(y))
         time.sleep(1)
-    raise RuntimeError(f"never saw {pattern!r}; on screen: {[n[0] for n in seen]}")
+    raise RuntimeError(f"never saw {pattern!r}; on screen: {[n[0] for n in seen]}\n"
+                       f"{raw_nodes('Positions|Overview')}")
+
+
+def raw_nodes(pattern: str) -> list[str]:
+    """What the screen dump says about the nodes with this text, for a failure report."""
+    xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+    return [node for node in re.findall(r"<node[^>]*>", xml) if re.search(pattern, node)]
 
 
 def tap(pattern: str, *, last: bool = False) -> None:
@@ -91,10 +100,11 @@ def open_tab(tab: str, expected: str) -> None:
             wait_for(expected, timeout=20)
             return
         except RuntimeError:
-            x, y = next((x, y) for text, x, y in screen() if text == tab)
-            print(f"NOT OK  tap {attempt} on {tab} at {x},{y} of "
+            where = [(x, y) for text, x, y in screen() if text == tab]
+            print(f"NOT OK  tap {attempt} on {tab} at {where} of "
                   f"{adb('shell', 'wm', 'size').strip()} did nothing", flush=True)
-    raise RuntimeError(f"the {tab} tab never opened")
+    focus = adb("shell", "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", check=False)
+    raise RuntimeError(f"the {tab} tab never opened\n{focus}\n{raw_nodes(chr(34) + tab + chr(34))}")
 
 
 def step(message: str) -> None:
