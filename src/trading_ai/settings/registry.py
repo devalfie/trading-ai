@@ -143,7 +143,7 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_SLEEVE_FUNDS", "portfolio", "SPY:0.6,AGG:0.4",
        "The funds in the mix and their weights."),
     _V("TRADING_MAX_ETF_POSITION_PCT", "risk", "",
-       "Cap per broad fund (default: the per-position cap; never above 0.30)."),
+       "Cap per broad fund, for signal trades too (default: the per-position cap; at most 0.30)."),
     # cash sweep (paper only)
     _V("TRADING_SWEEP_ENABLED", "portfolio", "true",
        "Built-in paper account only: idle cash earns a T-bill ETF's total return."),

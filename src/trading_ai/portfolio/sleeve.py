@@ -9,7 +9,8 @@ clipped to the per-position cap.
 
 Each holding has a stop-loss ``stop_pct`` below the price, moved up (never
 down) at each monthly rebalance. A fund sold by its stop or by the kill switch
-is not bought back until the next month.
+is not bought back until the next month, also while another fund's order is
+still being retried.
 """
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ class Sleeve:
     ----------
     engine     : the DecisionEngine that owns the account
     config     : funds, share and stop distance
-    state_path : JSON file remembering the month last rebalanced (None = memory only)
+    state_path : JSON file remembering this month's progress (None = memory only)
     """
 
     def __init__(self, engine: Any, config: SleeveConfig | None = None,
@@ -60,7 +61,9 @@ class Sleeve:
         self.engine = engine
         self.config = config or SleeveConfig()
         self.state_path = state_path
-        self.done = ""           # "2027-01": rebalanced
+        self.month = ""                  # "2027-01": the month the two sets are about
+        self.done: set[str] = set()      # rebalanced this month: left alone until the next
+        self.held: set[str] = set()      # held at a try: once gone, not bought back
         self._tried = ""         # "2027-01-04": blocked, try again another day
         self._warned: set[str] = set()
         self._load()
@@ -71,9 +74,11 @@ class Sleeve:
             bars: Callable[[str], Any]) -> bool:
         """Rebalance if this month's has not happened yet. True if it did now."""
         month, day = now.strftime("%Y-%m"), now.date().isoformat()
-        if self.done == month or self._tried == day or self.engine.is_paused:
+        if self.month != month:
+            self.month, self.done, self.held = month, set(), set()
+        if self._tried == day or self.engine.is_paused:
             return False
-        funds = self._funds()
+        funds = [s for s in self._funds() if s not in self.done]
         if not funds or not all(is_open(s, now) for s in funds):
             return False
         prices: dict[str, float] = {}
@@ -97,11 +102,18 @@ class Sleeve:
             weight = min(self.config.share * self.config.weights[sym], engine.position_cap(sym))
             position = engine.broker.get_position(sym)
             held = position.quantity if position is not None else 0.0
+            if held:
+                self.held.add(sym)
+            elif sym in self.held:       # sold since the last try: wait for next month
+                self.done.add(sym)
+                continue
             gap = weight * equity - held * prices[sym]
             if abs(gap) >= self.config.min_trade_pct * equity:
                 orders.append((gap / prices[sym], sym))
-            elif held:
-                engine.raise_stop(sym, prices[sym] * (1 - self.config.stop_pct))
+            else:
+                if held:
+                    engine.raise_stop(sym, prices[sym] * (1 - self.config.stop_pct))
+                self.done.add(sym)
 
         blocked = False
         for quantity, sym in sorted(orders):     # sales first: they free the cash
@@ -110,12 +122,15 @@ class Sleeve:
             if why:
                 blocked = True
                 logger.warning(f"Sleeve: {sym} not rebalanced: {why}")
+            if not why or why == "outcome unknown":     # an unknown order may have filled
+                self.done.add(sym)
+                if quantity > 0:
+                    self.held.add(sym)
+            self._save()
         if blocked:
             self._tried = day
-            return False
-        self.done = month
         self._save()
-        return True
+        return not blocked
 
     def _funds(self) -> list[str]:
         """The sleeve's funds, leaving out any the signals also trade."""
@@ -129,7 +144,10 @@ class Sleeve:
         if self.state_path is None or not self.state_path.exists():
             return
         try:
-            self.done = str(json.loads(self.state_path.read_text(encoding="utf-8"))["done"])
+            state = json.loads(self.state_path.read_text(encoding="utf-8"))
+            self.month = str(state["month"])
+            self.done = {str(s) for s in state["done"]}
+            self.held = {str(s) for s in state["held"]}
         except (OSError, ValueError, KeyError, TypeError) as exc:
             logger.warning(f"Sleeve: unreadable state, starting fresh: {exc}")
 
@@ -139,7 +157,8 @@ class Sleeve:
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"done": self.done}), encoding="utf-8")
+            tmp.write_text(json.dumps({"month": self.month, "done": sorted(self.done),
+                                       "held": sorted(self.held)}), encoding="utf-8")
             tmp.replace(self.state_path)
         except OSError as exc:
             logger.warning(f"Sleeve: could not save state: {exc}")

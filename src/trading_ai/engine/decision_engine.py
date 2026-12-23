@@ -579,7 +579,12 @@ class DecisionEngine:
         Buy (``quantity`` > 0) or sell part of a sleeve fund, through the same
         limits as a signal. Returns why nothing was done, or None.
         """
-        if self._paused:
+        with self._close_lock:     # the kill switch and stop exits wait their turn
+            return self._trade_sleeve(symbol, quantity, price, stop, bars)
+
+    def _trade_sleeve(self, symbol: str, quantity: float, price: float, stop: float,
+                      bars: pd.DataFrame | None) -> str | None:
+        if self._paused or self._risk.is_halted:
             return "paused"
         if not self._config.trading_enabled:
             return "trading disabled"
@@ -776,13 +781,14 @@ class DecisionEngine:
         self._risk.emergency_stop(reason)
         logger.critical(f"Emergency stop — closing all positions: {reason}")
         failure = ""
-        try:
-            for order in self._broker.close_all_positions():
-                self._bus.publish(OrderEvent(order=order, action="created"))
-        except Exception as exc:
-            failure = str(exc)
-            logger.error(f"Failed to close positions during emergency stop: {exc}")
-        self._report_still_open(failure)
+        with self._close_lock:     # not between a sleeve trade's read and its order
+            try:
+                for order in self._broker.close_all_positions():
+                    self._bus.publish(OrderEvent(order=order, action="created"))
+            except Exception as exc:
+                failure = str(exc)
+                logger.error(f"Failed to close positions during emergency stop: {exc}")
+            self._report_still_open(failure)
 
     def _report_still_open(self, failure: str) -> None:
         """A kill that leaves something open must reach the phone, not only the log."""

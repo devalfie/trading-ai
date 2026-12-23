@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -11,9 +12,11 @@ import pytest
 
 from trading_ai.analytics import performance as perf
 from trading_ai.brokers.paper import PaperBroker
+from trading_ai.core.models import Order, OrderSide
 from trading_ai.engine.decision_engine import DecisionEngine
 from trading_ai.engine.exits import Quote
 from trading_ai.portfolio.sleeve import Sleeve, SleeveConfig, config_from_env
+from trading_ai.risk.limits import TradingLimits
 from trading_ai.runtime.calendar import MarketCalendar, NyseTable
 from trading_ai.runtime.service import TradingService
 from trading_ai.storage import TradeRecorder, TradingStore
@@ -164,3 +167,44 @@ def test_the_service_runs_it_once_with_finished_daily_bars() -> None:
     service.run_cycle(now=NOW)
     assert sorted(p.symbol for p in engine.broker.get_positions()) == ["AGG", "SPY"]
     assert engine.exits.levels("SPY") is not None
+
+
+def test_a_refused_fund_does_not_get_a_stopped_one_bought_back(tmp_path: Path) -> None:
+    engine = _engine(limits=TradingLimits(allowed_symbols=frozenset({"SPY"})))
+    state = tmp_path / "sleeve.json"
+    assert not _run(Sleeve(engine, state_path=state))          # AGG is refused
+    assert engine.broker.get_position("SPY") is not None
+    for seconds in (0, 60):
+        at = NOW + timedelta(seconds=seconds)
+        engine.check_exits_between_bars({"SPY": Quote(455.0, at)}, at)
+    assert engine.broker.get_position("SPY") is None
+    next_day = NOW + timedelta(days=1)
+    assert not _run(Sleeve(engine, state_path=state), next_day, {"SPY": 455.0, "AGG": 100.0})
+    assert engine.broker.get_position("SPY") is None
+
+
+def test_the_kill_switch_waits_for_a_sleeve_order_and_then_sells_it() -> None:
+    engine = _engine(max_etf_position_pct=0.12)
+    submit, started, release = engine.broker.submit_order, threading.Event(), threading.Event()
+
+    def slow(order: Order) -> Order:
+        if order.side == OrderSide.BUY:
+            started.set()
+            release.wait(5)
+        return submit(order)
+
+    engine.broker.submit_order = slow  # type: ignore[method-assign]
+    engine.broker.set_price("SPY", 500.0)  # type: ignore[attr-defined]
+    buy = threading.Thread(target=engine.trade_sleeve,
+                           args=("SPY", 10.0, 500.0, 460.0, _bars("SPY")))
+    buy.start()
+    assert started.wait(5)
+    kill = threading.Thread(target=engine.emergency_stop, args=("test",))
+    kill.start()
+    kill.join(0.2)
+    assert kill.is_alive()            # held until the order is in
+    release.set()
+    buy.join(5)
+    kill.join(5)
+    assert engine.broker.get_positions() == []
+    assert engine.trade_sleeve("SPY", 10.0, 500.0, 460.0, _bars("SPY")) == "paused"
