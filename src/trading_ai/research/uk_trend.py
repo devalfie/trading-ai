@@ -28,7 +28,8 @@ FUNDS: dict[str, str] = {
 MONTHS = 10
 WEIGHT = 0.10          # per fund: today's ceiling for a fund outside risk.policy.BROAD_ETFS
 COST = 0.0010          # spread and slippage on every pound traded
-STALE = pd.Timedelta(days=7)
+STALE = pd.Timedelta(days=4)     # a month end after a long weekend
+BAD_PRINT = 0.12                 # a one-day move too large to act on unchecked
 BACKTEST_END = pd.Timestamp("2022-12-31")
 
 # Bank of England Bank Rate changes, per cent (bankofengland.co.uk/boeapps/database/Bank-Rate.asp).
@@ -55,7 +56,7 @@ def clean(close: pd.Series) -> pd.Series:
     s = s[s > 0].dropna()
     move = s.pct_change()
     back = s.shift(-1) / s - 1
-    s = s[~((move.abs() > 0.12) & (back.abs() > 0.12) & (move * back < 0))]
+    s = s[~((move.abs() > BAD_PRINT) & (back.abs() > BAD_PRINT) & (move * back < 0))]
     jumps = s.pct_change().abs()
     if (jumps > 0.5).any():
         raise ValueError(f"price jumps over 50% on {jumps.idxmax():%Y-%m-%d}: check the units")
@@ -79,7 +80,9 @@ def target_weights(closes: Mapping[str, pd.Series], asof: pd.Timestamp,
     The share of the account each fund should have during ``asof``'s month.
 
     Raises ``ValueError`` if a fund's prices are missing or stop more than a
-    week before the month end: a signal from old prices is worse than none.
+    few days before the month end, or if the latest one jumped by more than
+    12% (nothing after it can yet show whether it is a bad print): no signal is
+    better than a wrong one.
     """
     asof = pd.Timestamp(asof)
     month_start = asof.normalize().replace(day=1)
@@ -91,6 +94,8 @@ def target_weights(closes: Mapping[str, pd.Series], asof: pd.Timestamp,
         s = s[s.index < month_start]
         if s.empty or month_start - s.index[-1] > STALE:
             raise ValueError(f"prices for {fund} stop before the last month end")
+        if len(s) > 1 and abs(s.iloc[-1] / s.iloc[-2] - 1) > BAD_PRINT:
+            raise ValueError(f"the last price for {fund} moved over {BAD_PRINT:.0%}: check it")
         monthly = month_end_closes(s, asof).tail(MONTHS)
         if len(monthly) < MONTHS:
             raise ValueError(f"{fund} has under {MONTHS} months of prices")

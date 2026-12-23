@@ -92,6 +92,10 @@ class ConsolidatedHistory:
     def balances(self, since: datetime | None = None) -> list[dict[str, Any]]:
         return self.reader.consolidated_balances(since, limit=self.max_rows)
 
+    def sleeve_symbols(self) -> set[str]:
+        return {sym for b in self.reader.book_names()
+                for sym in self.reader.store.sleeve_symbols(b)}
+
     def trades(self, since: datetime | None = None) -> list[dict[str, Any]]:
         return self.reader.consolidated_trades(since, limit=self.max_rows)
 

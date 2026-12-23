@@ -19,7 +19,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -37,6 +37,7 @@ from trading_ai.core.events import (
 from trading_ai.core.exceptions import OrderOutcomeUnknownError
 from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
+    MarketRegime,
     Order,
     OrderSide,
     OrderStatus,
@@ -272,6 +273,7 @@ class DecisionEngine:
         exits:             ExitManager | None           = None,
         clock:             Callable[[], datetime] | None = None,
         portfolio_overlay: Any = None,
+        max_etf_position_pct: float | None = None,
     ) -> None:
         # Portfolio-level limits (weights, sectors, correlation, vol target);
         # None = off. See trading_ai.portfolio.overlay.
@@ -285,7 +287,8 @@ class DecisionEngine:
         self._generators = signal_generators
         self._bus       = event_bus or EventBus()
         self._config    = config or EngineConfig()
-        self._risk      = RiskManager(params=risk_params, event_bus=self._bus)
+        self._risk      = RiskManager(params=risk_params, event_bus=self._bus,
+                                      max_etf_position_pct=max_etf_position_pct)
         self._explainer = TradeExplainer()
         self._portfolio = _PortfolioTracker(initial_capital, now=lambda: self._now())
         self._limits    = limits or TradingLimits()
@@ -525,6 +528,11 @@ class DecisionEngine:
         if self._explanations is not None:
             self._explanations.save(signal, order, d.risk_result)   # never raises
 
+        self._submit(symbol, order, signal)
+        return signal
+
+    def _submit(self, symbol: str, order: Order, signal: Signal) -> str | None:
+        """Send an approved order and protect what it buys. Returns why it failed."""
         self._exits.intend(symbol, order.side, signal.entry_price,
                            order.stop_loss, order.take_profit)
         try:
@@ -537,11 +545,11 @@ class DecisionEngine:
             if order.status == OrderStatus.PENDING and order.client_id:
                 self._awaiting[order.client_id] = (order, signal)
                 self._note_submission(symbol, signal)
-            return signal
+            return "outcome unknown"
         except Exception as exc:
             logger.error(f"Order submission failed: {exc}")
             self._exits.forget_intent(symbol)    # definitely not at the broker
-            return signal
+            return str(exc) or "submit failed"
 
         if submitted.status == OrderStatus.REJECTED:
             self._exits.forget_intent(symbol)
@@ -549,7 +557,84 @@ class DecisionEngine:
         # raise, so a filled position always has its stop and cooldown.
         self._note_submission(symbol, signal)
         self._protect_and_publish(submitted, order, signal)
-        return signal
+        return "rejected" if submitted.status == OrderStatus.REJECTED else None
+
+    # ── Fund sleeve (portfolio/sleeve.py) ────────────────────
+
+    def position_cap(self, symbol: str) -> float:
+        return self._risk.position_cap(symbol)
+
+    def raise_stop(self, symbol: str, stop: float) -> None:
+        """Move a held long's stop up to ``stop``; never down."""
+        level = self._exits.levels(symbol)
+        if level is None:
+            self._exits.set_levels(symbol, OrderSide.BUY, None, stop, None)
+        elif level.stop_loss is None or stop > level.stop_loss:
+            self._exits.set_levels(symbol, OrderSide.BUY, level.best_price, stop,
+                                   level.take_profit, broker_managed=level.broker_managed)
+
+    def trade_sleeve(self, symbol: str, quantity: float, price: float, stop: float,
+                     bars: pd.DataFrame | None) -> str | None:
+        """
+        Buy (``quantity`` > 0) or sell part of a sleeve fund, through the same
+        limits as a signal. Returns why nothing was done, or None.
+        """
+        with self._close_lock:     # the kill switch and stop exits wait their turn
+            return self._trade_sleeve(symbol, quantity, price, stop, bars)
+
+    def _trade_sleeve(self, symbol: str, quantity: float, price: float, stop: float,
+                      bars: pd.DataFrame | None) -> str | None:
+        if self._paused or self._risk.is_halted:
+            return "paused"
+        if not self._config.trading_enabled:
+            return "trading disabled"
+        portfolio = self._portfolio.snapshot(self._broker)
+        if portfolio.equity <= 0:
+            return "account unavailable"
+        held = next((p for p in portfolio.positions if p.symbol == symbol), None)
+        signal = Signal(
+            symbol=symbol, direction=SignalDirection.LONG, confidence=1.0, components=(),
+            regime=MarketRegime.UNKNOWN, timestamp=self._now(), risk_reward=None,
+            stop_loss=stop, take_profit=None, entry_price=price,
+            metadata={"strategy_id": "sleeve"})
+        if quantity < 0:      # selling what is held only lowers risk
+            if held is None:
+                return None
+            order = Order(symbol=symbol, side=OrderSide.SELL,
+                          quantity=min(-quantity, held.quantity), order_type=OrderType.MARKET,
+                          strategy_id="sleeve", notes="sleeve rebalance")
+            order.client_id = new_client_id()
+            try:
+                self._bus.publish(OrderEvent(order=self._broker.submit_order(order),
+                                             action="created"))
+            except Exception as exc:
+                logger.error(f"Sleeve sale of {symbol} failed: {exc}")
+                return str(exc) or "submit failed"
+            self.raise_stop(symbol, stop)
+            return None
+        level = self._exits.levels(symbol)
+        if held is not None and level is not None and level.stop_loss is not None:
+            stop = max(stop, level.stop_loss)
+            if stop >= price:
+                return "its stop is about to sell it"
+            signal = replace(signal, stop_loss=stop)
+        result = self._risk.evaluate(
+            signal=signal, portfolio=portfolio, market_data=bars, price=price,
+            quantity=quantity,
+            stops={s: lv["effective_stop"] for s, lv in self._exits.all_levels().items()
+                   if lv["effective_stop"] is not None})
+        if not result.approved or result.order is None:
+            return result.reason or "refused"
+        order = result.order
+        order.take_profit = None     # the monthly rebalance takes gains, not a target
+        order.notes = "sleeve rebalance"
+        if self._check_breaker(portfolio):
+            return "circuit breaker"
+        decision = self._gate.check(order, price, portfolio)
+        if not decision.allowed:
+            return decision.reason
+        order.client_id = new_client_id()
+        return self._submit(symbol, order, signal)
 
     def _note_submission(self, symbol: str, signal: Signal) -> None:
         self._gate.record_submission()
@@ -696,13 +781,14 @@ class DecisionEngine:
         self._risk.emergency_stop(reason)
         logger.critical(f"Emergency stop — closing all positions: {reason}")
         failure = ""
-        try:
-            for order in self._broker.close_all_positions():
-                self._bus.publish(OrderEvent(order=order, action="created"))
-        except Exception as exc:
-            failure = str(exc)
-            logger.error(f"Failed to close positions during emergency stop: {exc}")
-        self._report_still_open(failure)
+        with self._close_lock:     # not between a sleeve trade's read and its order
+            try:
+                for order in self._broker.close_all_positions():
+                    self._bus.publish(OrderEvent(order=order, action="created"))
+            except Exception as exc:
+                failure = str(exc)
+                logger.error(f"Failed to close positions during emergency stop: {exc}")
+            self._report_still_open(failure)
 
     def _report_still_open(self, failure: str) -> None:
         """A kill that leaves something open must reach the phone, not only the log."""

@@ -411,7 +411,8 @@ def create_app(
         trades = _db(lambda: h.trades(since), "trades")
         flows = _db(lambda: h.flows(since), "flows")
         interest = _db(lambda: h.interest(since), "income")
-        summary = perf.performance_summary(rows, trades, flows, interest)
+        sleeve = _db(h.sleeve_symbols, "fills")
+        summary = perf.performance_summary(rows, trades, flows, interest, sleeve)
         if _own(book):
             acct = _broker_call(engine.broker.get_account, "account")
             pos = _broker_call(engine.broker.get_positions, "positions")

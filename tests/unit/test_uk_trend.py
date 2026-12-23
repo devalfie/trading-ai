@@ -40,6 +40,21 @@ def test_signal_refuses_stale_or_missing_prices():
         uk.target_weights(closes, pd.Timestamp("2022-06-15"))
 
 
+def test_signal_refuses_a_jump_in_the_last_price():
+    closes = {f: rising().loc[:"2022-05-31"] for f in uk.FUNDS}
+    closes["IGUS.L"].iloc[-1] *= 1.3
+    with pytest.raises(ValueError, match="moved over"):
+        uk.target_weights(closes, pd.Timestamp("2022-06-15"))
+
+
+def test_signal_accepts_a_long_weekend_but_not_a_mid_month_close():
+    closes = {f: rising().loc[:"2022-05-27"] for f in uk.FUNDS}
+    assert uk.target_weights(closes, pd.Timestamp("2022-06-15"))["IGUS.L"] == uk.WEIGHT
+    closes = {f: rising().loc[:"2022-05-26"] for f in uk.FUNDS}
+    with pytest.raises(ValueError, match="stop before"):
+        uk.target_weights(closes, pd.Timestamp("2022-06-15"))
+
+
 def test_clean_drops_a_one_day_glitch_and_refuses_a_unit_switch():
     s = rising()
     s.iloc[50] *= 0.85

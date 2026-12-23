@@ -570,3 +570,10 @@ at the same average size).
 
 **Against cash today (4%).** The rule's past returns (1-3%) were earned while cash paid about
 0.5%. The margin over cash was 1.5 points a year at 10% each; nothing says it carries to 4%.
+
+## A-02 — Published timing rules, and order costs and timing, 2026-12-23
+
+Full tables and method: research/real_records/README.md. 41 timing-rule variants on 2006-08 and
+2020-22 SPY; one candidate (turn of month, last 4 + first 2 days) failed its single holdout run
+(2009-13 +4.9% a year against SPY +14.5%; 2013-17 +2.9% against +14.3%). Dropping commission adds
+about 0.2% a year; limit orders add nothing measurable. **Verdict: nothing to change in the engine.**
