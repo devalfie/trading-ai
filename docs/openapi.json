@@ -912,6 +912,167 @@
         "title": "ExposureOut",
         "type": "object"
       },
+      "ForwardComparisonOut": {
+        "properties": {
+          "engine": {
+            "title": "Engine",
+            "type": "number"
+          },
+          "gap_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap High"
+          },
+          "gap_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Low"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "other": {
+            "title": "Other",
+            "type": "number"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "engine",
+          "other",
+          "state",
+          "sentence"
+        ],
+        "title": "ForwardComparisonOut",
+        "type": "object"
+      },
+      "ForwardOut": {
+        "properties": {
+          "as_of": {
+            "title": "As Of"
+          },
+          "chain_ok": {
+            "title": "Chain Ok"
+          },
+          "comparisons": {
+            "title": "Comparisons"
+          },
+          "days": {
+            "title": "Days"
+          },
+          "detail": {
+            "title": "Detail"
+          },
+          "first": {
+            "title": "First"
+          },
+          "headline": {
+            "title": "Headline"
+          },
+          "last": {
+            "title": "Last"
+          },
+          "late": {
+            "title": "Late"
+          },
+          "min_days": {
+            "title": "Min Days"
+          },
+          "missed": {
+            "title": "Missed"
+          },
+          "points": {
+            "title": "Points"
+          },
+          "proof_days": {
+            "title": "Proof Days"
+          },
+          "sources": {
+            "title": "Sources"
+          },
+          "status": {
+            "title": "Status"
+          },
+          "trades": {
+            "title": "Trades"
+          }
+        },
+        "required": [
+          "status",
+          "headline",
+          "detail",
+          "days",
+          "min_days",
+          "proof_days",
+          "trades",
+          "missed",
+          "late",
+          "chain_ok",
+          "as_of"
+        ],
+        "title": "ForwardOut",
+        "type": "object"
+      },
+      "ForwardPointOut": {
+        "properties": {
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "number"
+          },
+          "fund": {
+            "title": "Fund",
+            "type": "number"
+          },
+          "mix": {
+            "title": "Mix",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "engine",
+          "cash",
+          "fund",
+          "mix"
+        ],
+        "title": "ForwardPointOut",
+        "type": "object"
+      },
       "FundingSummaryOut": {
         "properties": {
           "accounts": {
@@ -3376,6 +3537,27 @@
         "summary": "Export",
         "tags": [
           "reports"
+        ]
+      }
+    },
+    "/api/v1/forward": {
+      "get": {
+        "operationId": "forward_api_v1_forward_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForwardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Forward",
+        "tags": [
+          "forward"
         ]
       }
     },

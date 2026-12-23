@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import numpy as np
 import pandas as pd
@@ -130,7 +130,7 @@ def score(book: Book, names: Sequence[str] | None = None) -> list[ArmScore]:
     return out
 
 
-def _against(label: str, mine: pd.Series, other: pd.Series) -> Yardstick:
+def against(label: str, mine: pd.Series, other: pd.Series) -> Yardstick:
     other = other.reindex(mine.index).fillna(0.0)
     y = Yardstick(label, len(mine), float((1 + mine).prod() - 1),
                   float((1 + other).prod() - 1))
@@ -158,41 +158,56 @@ def yardsticks(records: Sequence[DayRecord], book: Book,
     if cash is not None and "spy" in returns:
         index = returns["spy"].reindex(mine.index).fillna(0.0)
         weight, mix = index_and_cash(index, cash, worst_fall(mine.to_numpy()))
-        out.append(_against(f"an index fund plus cash with the same worst drop "
+        out.append(against(f"an index fund plus cash with the same worst drop "
                             f"({weight:.0%} in the index)", mine, mix))
     if "trend_200" in returns:
-        out.append(_against("holding the index only above its 200-day average",
+        out.append(against("holding the index only above its 200-day average",
                             mine, returns["trend_200"]))
     pickers = random_pickers(records, calendar, ENGINE, PICKERS)
     curves = pd.DataFrame({n: pd.Series(dict(a.curve)) for n, a in pickers.accounts.items()})
     if not curves.empty and book.accounts[ENGINE].trades:
         drawn = curves.pct_change().iloc[1:].reindex(mine.index).fillna(0.0)
-        y = _against("random picks (same days and sizes, other large stocks)",
+        y = against("random picks (same days and sizes, other large stocks)",
                      mine, drawn.median(axis=1))
         totals = (1 + drawn).prod() - 1
         y.beat = (int((totals < y.engine - 1e-12).sum()), len(totals))
         y.gap_ci = None                       # the count of pickers beaten is the test
         out.append(y)
     if cash is not None:
-        out.append(_against("leaving the money in T-bills", mine, cash))
+        out.append(against("leaving the money in T-bills", mine, cash))
     return out
 
 
-def pound_yardsticks(records: Sequence[DayRecord], book: Book) -> list[Yardstick]:
+@dataclass(frozen=True)
+class PoundSeries:
+    """Daily returns in pounds over the same dates, one row per recorded day."""
+
+    start: date                    # the day the first return is measured from
+    engine: pd.Series
+    fund: pd.Series                # the index alone, in pounds
+    cash: pd.Series                # Bank Rate
+    mix: pd.Series                 # fund plus cash with the engine's worst fall
+    fund_weight: float             # share of the mix held in the fund
+
+
+def pound_series(records: Sequence[DayRecord], book: Book,
+                 since: date | None = None) -> PoundSeries | None:
     """
     The champion as a UK saver sees it: its dollar equity turned into pounds,
-    against cash at Bank Rate and against the index (also in pounds) mixed with
-    that cash to the same worst fall. Empty until two days carry a pound rate.
+    beside cash at Bank Rate and the index (also in pounds). ``since`` starts the
+    comparison at that day's close. None until two days carry a pound rate.
     """
     rates = {r.asof: r.gbpusd for r in records if r.gbpusd}
     if ENGINE not in book.accounts or "spy" not in book.accounts or len(rates) < 2:
-        return []
+        return None
     mine = pd.Series(dict(book.accounts[ENGINE].curve))
     index = pd.Series(dict(book.accounts["spy"].curve)).reindex(mine.index).ffill()
     fx = pd.Series(rates).reindex(mine.index.union(pd.Index(rates))).sort_index().ffill()
     fx = fx.reindex(mine.index).dropna()
+    if since is not None:
+        fx = fx[fx.index >= since]
     if len(fx) < 2:
-        return []
+        return None
     mine_gbp = (mine.reindex(fx.index) / fx).pct_change().dropna()
     index_gbp = (index.reindex(fx.index) / fx).pct_change().dropna()
     bank = pd.Series({r.asof: r.uk_rate for r in records if r.uk_rate is not None})
@@ -201,9 +216,18 @@ def pound_yardsticks(records: Sequence[DayRecord], book: Book) -> list[Yardstick
     cash = pd.Series({day: float(bank.get(before, 0.0)) * (day - before).days / 365
                       for before, day in zip(days, days[1:], strict=False)})
     weight, mix = index_and_cash(index_gbp, cash, worst_fall(mine_gbp.to_numpy()))
-    return [_against("cash in a UK account at Bank Rate", mine_gbp, cash),
-            _against(f"an S&P 500 fund in pounds plus that cash, with the same worst drop "
-                     f"({weight:.0%} in the fund)", mine_gbp, mix)]
+    return PoundSeries(days[0], mine_gbp, index_gbp, cash, mix, weight)
+
+
+def pound_yardsticks(records: Sequence[DayRecord], book: Book) -> list[Yardstick]:
+    """The champion in pounds against cash at Bank Rate, then against the index
+    mixed with that cash to the same worst fall."""
+    s = pound_series(records, book)
+    if s is None:
+        return []
+    return [against("cash in a UK account at Bank Rate", s.engine, s.cash),
+            against(f"an S&P 500 fund in pounds plus that cash, with the same worst drop "
+                    f"({s.fund_weight:.0%} in the fund)", s.engine, s.mix)]
 
 
 def how_sure(y: Yardstick) -> str:
@@ -261,6 +285,19 @@ def verdict(s: ArmScore) -> str:
     return f"{s.name}: does not show skill yet.{need}"
 
 
+def missed_sessions(days: Sequence[date], calendar: MarketCalendar) -> int:
+    """Market days between the first and last of ``days`` that are not among them."""
+    if not days:
+        return 0
+    missed, day = 0, days[0]
+    have = set(days)
+    while day < days[-1]:
+        day += timedelta(days=1)
+        if day not in have and calendar.session_at(datetime.combine(day, time(17), tzinfo=UTC)) is not None:
+            missed += 1
+    return missed
+
+
 def build(engine: Engine, calendar: MarketCalendar | None = None) -> Report:
     calendar = calendar or MarketCalendar()
     chain = verify_audit_log(engine)
@@ -268,15 +305,9 @@ def build(engine: Engine, calendar: MarketCalendar | None = None) -> Report:
     book = replay(records, calendar)
     if not book.days:
         return Report(chain, [])
-    missed, day = 0, book.days[0]
-    have = set(book.days)
-    while day < book.days[-1]:
-        day += timedelta(days=1)
-        if day not in have and calendar.session_at(datetime.combine(day, time(17), tzinfo=UTC)) is not None:
-            missed += 1
     champion = book.accounts.get(ENGINE)
     return Report(chain, score(book), book.days[0].isoformat(), book.days[-1].isoformat(),
-                  missed, len(book.late), tuple(sorted(book.sources)),
+                  missed_sessions(book.days, calendar), len(book.late), tuple(sorted(book.sources)),
                   yardsticks(records, book, calendar),
                   champion.trades if champion else 0,
                   len(champion.curve) - 1 if champion else 0,

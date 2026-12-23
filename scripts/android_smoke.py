@@ -276,6 +276,9 @@ def check_app(apk: str, link: str, token: str) -> None:
     tap(r"^Pair$")
     wait_for(r"^Equity$")
     step("paired from the link and loaded the account over HTTPS")
+    wait_for(r"^Beating cash or a share fund\?$")
+    wait_for(r"^No record yet$")      # a new server: it must say so, not show figures
+    step("asked the server how it compares with cash and a share fund")
 
     for tab, expected in (("Positions", r"No open positions|Entry"),
                           ("History", r"No closed trades|Trades|In / out"),

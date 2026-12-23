@@ -319,6 +319,36 @@ Also additive.
   `sleeve_realised_pnl`; the other trade figures leave them out.
 * `GET /positions` adds `sleeve`: true when the monthly fund mix bought that holding.
 
+## Against cash and a share fund
+
+### `GET /api/v1/forward`
+
+Read scope; needs a database (404 without one). "Is the engine making more than cash or a share
+fund would, in pounds?" It follows the forward record: the engine's orders written down before
+the outcome, filled at the next open with modelled costs. It is not the account's balance, and
+idle cash earns nothing on the engine's side.
+
+`status` is `no_record`, `untrusted` (the stored history was altered, so no figures), `too_early`
+(under `min_days` market days), `no_trades`, `unclear`, `ahead` or `behind`. Show `headline` and
+`detail` as they are. `ahead` and `behind` need `proof_days` days and a gap beyond the noise.
+Returns are fractions (0.01 = 1%) in pounds since `first`. `comparisons` are `cash` (Bank Rate),
+`fund` (S&P 500) and `mix` (fund plus cash with the engine's worst fall); `fund` is shown but
+does not decide the status.
+
+```json
+{
+  "status": "too_early", "headline": "Too early to tell", "detail": "12 of the 40 market days needed.",
+  "days": 12, "min_days": 40, "proof_days": 252, "trades": 3, "missed": 0, "late": 0,
+  "chain_ok": true, "first": "2027-01-04", "last": "2027-01-20", "sources": ["yfinance"],
+  "comparisons": [
+    {"key": "cash", "label": "Cash at Bank Rate", "engine": 0.001, "other": 0.0018,
+     "gap_low": null, "gap_high": null, "state": "too_early", "sentence": "Too early to say."}
+  ],
+  "points": [{"day": "2027-01-04", "engine": 0.0, "cash": 0.0, "fund": 0.0, "mix": 0.0}],
+  "as_of": "2027-01-20T22:00:00Z"
+}
+```
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

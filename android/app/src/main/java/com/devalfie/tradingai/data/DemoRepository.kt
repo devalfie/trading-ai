@@ -192,6 +192,31 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
     override suspend fun activity(afterId: Long?, limit: Int): List<ActivityEntry> =
         activity.filter { afterId == null || it.id > afterId }.take(limit)
 
+    /** A young record, so the demo shows the "too early" answer with a line to draw. */
+    private fun demoForward(today: LocalDate, now: Instant): ForwardDto {
+        val days = 25
+        val points = (0..days).map { i ->
+            val wave = kotlin.math.sin(i / 3.0)
+            ForwardPointDto(today.minusDays((days - i).toLong()).toString(), 0.00008 * i + 0.002 * wave, 0.00011 * i, 0.0005 * i + 0.012 * wave, 0.00018 * i + 0.002 * wave)
+        }
+        val last = points.last()
+        fun row(key: String, label: String, other: Double) =
+            ForwardComparisonDto(key, label, last.engine, other, state = "too_early", sentence = "Too early to say.")
+        return ForwardDto(
+            status = "too_early",
+            headline = "Too early to tell",
+            detail = "$days of the 40 market days needed before any judgement. Calling it ahead or behind takes about a year (252 days).",
+            days = days, trades = 6, first = points.first().day, last = last.day,
+            comparisons = listOf(
+                row("cash", "Cash at Bank Rate", last.cash),
+                row("fund", "S&P 500 fund", last.fund),
+                row("mix", "12% fund, rest cash (same risk)", last.mix),
+            ),
+            points = points,
+            asOf = now.toString(),
+        )
+    }
+
     private fun demoAccounts(now: Instant) = com.devalfie.tradingai.accounts.AccountsDto(
         defaultBook = "paper:demo",
         books = listOf(
@@ -249,6 +274,7 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
             DailyPnl(today.minusDays(d.toLong()).toString(), 101_200.0, 101_200.0 + pnl, 0.0, pnl, pnl / 101_200.0, pnl * 0.7, d % 4, interest = 2.1)
         }
         return Snapshot(
+            forward = demoForward(today, now),
             account = AccountSummary(
                 accountId = "demo", cash = 61_250.40, equity = 104_870.15, buyingPower = 122_500.80,
                 totalPnl = 4_870.15, dailyPnl = -312.60, weeklyPnl = 1_045.20, unrealisedPnl = 358.50,
