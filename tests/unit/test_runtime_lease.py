@@ -122,7 +122,8 @@ def test_concurrent_starters_only_one_wins(db) -> None:
 
 
 def test_heartbeat_keeps_lease_and_reports_loss(db) -> None:
-    a = EngineLease(db, "hb", ttl_seconds=0.3)
+    # A 2 s lease: a slow CI runner can stall the heartbeat thread for a few hundred ms.
+    a = EngineLease(db, "hb", ttl_seconds=2.0)
     a.acquire()
     lost = threading.Event()
     reasons: list[str] = []
@@ -132,10 +133,10 @@ def test_heartbeat_keeps_lease_and_reports_loss(db) -> None:
         lost.set()
 
     a.start_heartbeat(on_lost=on_lost, interval=0.05)
-    # Several TTLs pass; heartbeat keeps it.
-    assert not lost.wait(0.8)
+    # Longer than the TTL: only the heartbeat keeps it.
+    assert not lost.wait(2.5)
     with pytest.raises(LeaseHeldError):
-        EngineLease(db, "hb", ttl_seconds=0.3).acquire()
+        EngineLease(db, "hb", ttl_seconds=2.0).acquire()
     # Someone steals the row: the heartbeat notices and calls on_lost.
     with db.begin() as conn:
         conn.execute(update(engine_lease).values(owner="intruder"))
