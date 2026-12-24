@@ -14,6 +14,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -154,19 +158,17 @@ private fun EquityCard(curve: EquityCurve, currency: String, range: String, onRa
 
 @Composable
 private fun PerformanceCard(p: Performance, c: String) {
-    SectionCard("Performance (all time)") {
+    var more by rememberSaveable { mutableStateOf(false) }
+    SectionCard("Results so far") {
         LabelValue("Return", Format.percent(p.totalReturn), pnlColor(p.totalReturn))
-        LabelValue("Trading P&L (excl. deposits)", Format.signedMoney(p.totalPnl, c), pnlColor(p.totalPnl))
+        LabelValue("Made by trading (deposits left out)", Format.signedMoney(p.totalPnl, c), pnlColor(p.totalPnl))
         if (p.interest != 0.0) {
-            LabelValue("Interest on idle cash (not in P&L)", Format.signedMoney(p.interest, c), pnlColor(p.interest))
+            LabelValue("Interest on idle cash (counted apart)", Format.signedMoney(p.interest, c), pnlColor(p.interest))
         }
-        LabelValue("Net deposits", Format.money(p.netDeposits, c))
-        LabelValue("Closed trades", p.trades.toString())
-        if (p.trades > 0) {
-            LabelValue("Win rate", Format.plainPercent(p.winRate))
-            LabelValue("Average win / loss", "${Format.money(p.avgWin, c)} / ${Format.money(p.avgLoss, c)}")
-            LabelValue("Expectancy per trade", Format.signedMoney(p.expectancy, c), pnlColor(p.expectancy))
-        }
+        LabelValue("Paid in, less taken out", Format.money(p.netDeposits, c))
+        LabelValue("Finished trades", p.trades.toString())
+        if (p.trades > 0) LabelValue("Trades that made money", Format.plainPercent(p.winRate))
+        LabelValue("Worst fall from a high", Format.percent(-p.maxDrawdown))
         if (p.sleeveTrades > 0) {
             LabelValue(
                 "Fund mix sales (counted apart)",
@@ -174,16 +176,22 @@ private fun PerformanceCard(p: Performance, c: String) {
                 pnlColor(p.sleeveRealisedPnl),
             )
         }
-        p.profitFactor?.let { LabelValue("Profit factor", Format.ratio(it)) }
-        p.bestTrade?.let { LabelValue("Best trade", Format.signedMoney(it, c), pnlColor(it)) }
-        p.worstTrade?.let { LabelValue("Worst trade", Format.signedMoney(it, c), pnlColor(it)) }
-        LabelValue("Max drawdown", Format.percent(-p.maxDrawdown))
-        p.sharpe?.let { LabelValue("Sharpe", Format.ratio(it)) }
-        p.sortino?.let { LabelValue("Sortino", Format.ratio(it)) }
+        if (more) {
+            if (p.trades > 0) {
+                LabelValue("Average win / loss", "${Format.money(p.avgWin, c)} / ${Format.money(p.avgLoss, c)}")
+                LabelValue("Average per trade", Format.signedMoney(p.expectancy, c), pnlColor(p.expectancy))
+            }
+            p.profitFactor?.let { LabelValue("Won for each 1 lost", Format.ratio(it)) }
+            p.bestTrade?.let { LabelValue("Best trade", Format.signedMoney(it, c), pnlColor(it)) }
+            p.worstTrade?.let { LabelValue("Worst trade", Format.signedMoney(it, c), pnlColor(it)) }
+            p.sharpe?.let { LabelValue("Sharpe ratio (return for the ups and downs)", Format.ratio(it)) }
+            p.sortino?.let { LabelValue("Sortino ratio (return for the falls)", Format.ratio(it)) }
+        }
         if (p.exposure.isNotEmpty()) {
-            Text("Exposure", style = MaterialTheme.typography.labelLarge)
+            Text("Where the money is", style = MaterialTheme.typography.labelLarge)
             p.exposure.forEach { e -> LabelValue(e.symbol, "${Format.money(e.marketValue, c)} · ${Format.plainPercent(e.pctOfEquity)}") }
         }
+        TextButton(onClick = { more = !more }) { Text(if (more) "Fewer results" else "More results") }
     }
 }
 

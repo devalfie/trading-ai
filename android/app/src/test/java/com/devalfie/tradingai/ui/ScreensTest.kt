@@ -129,10 +129,10 @@ class ScreensTest {
     @Test fun `positions history activity and money tabs render`() {
         start()
         tab("Positions")
-        rule.onAllNodesWithText("Long", substring = true).onFirst().assertIsDisplayed()
+        rule.onAllNodesWithText(" held", substring = true).onFirst().assertIsDisplayed()
         tab("History")
         rule.onNodeWithText("Trades").assertIsDisplayed()
-        rule.onNodeWithText("Daily P&L").performClick()
+        rule.onNodeWithText("Day by day").performClick()
         settle()
         tab("Activity")
         rule.onAllNodesWithText("Why?").onFirst().assertExists()
