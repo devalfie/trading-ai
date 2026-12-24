@@ -181,13 +181,13 @@ def test_bracket_env_flag(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_fractional_short_is_rejected() -> None:
     api = FakeTradingClient()
     with pytest.raises(OrderRejectedError):
-        _broker(api).submit_order(Order("AAPL", OrderSide.SELL, 0.5))
+        _broker(api, allow_short=True).submit_order(Order("AAPL", OrderSide.SELL, 0.5))
     assert api.sent == []
 
 
 def test_short_quantity_rounded_down_to_whole_shares() -> None:
     api = FakeTradingClient()
-    o = _broker(api).submit_order(Order("AAPL", OrderSide.SELL, 2.7))
+    o = _broker(api, allow_short=True).submit_order(Order("AAPL", OrderSide.SELL, 2.7))
     assert o.quantity == 2.0 and api.sent[0].qty == 2.0
 
 

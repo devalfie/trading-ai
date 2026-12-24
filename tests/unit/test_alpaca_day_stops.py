@@ -173,6 +173,51 @@ def test_recorder_follows_a_stop_filled_while_the_engine_was_off(tmp_path: Any) 
     assert paused == []
 
 
+def test_a_stop_filling_during_the_sync_is_not_replaced() -> None:
+    api, broker = held("2")
+    broker.sync_protective_stops({"AAPL": 95})
+    listed = api.get_orders
+
+    def fill_after_the_first_read(filter: Any = None) -> list[SimpleNamespace]:  # noqa: A002
+        out = [SimpleNamespace(**vars(o)) for o in listed(filter)]
+        for o in api.resting.values():
+            o.status = aenums.OrderStatus.FILLED
+        api.positions.clear()
+        return out
+
+    api.get_orders = fill_after_the_first_read  # type: ignore[method-assign]
+    assert broker.sync_protective_stops({"AAPL": 97}) == 0
+    assert api.log == ["stop AAPL", "cancel"]
+
+
+@pytest.mark.parametrize(("qty", "left"), [(2.0, None), (2.0, "1"), (0.5, None)])
+def test_no_sale_of_shares_alpaca_no_longer_holds(qty: float, left: str | None) -> None:
+    api, broker = held(str(qty))
+    broker.sync_protective_stops({"AAPL": 95})
+    (stop,) = api.resting.values()                 # fills after the engine read 'held'
+    stop.status = aenums.OrderStatus.FILLED
+    if left is None:
+        api.positions.clear()
+    else:
+        api.positions["AAPL"] = _position("AAPL", left, "long")
+    with pytest.raises(OrderRejectedError):
+        broker.submit_order(Order("AAPL", OrderSide.SELL, qty))
+    assert api.log == ["stop AAPL"]
+
+
+def test_stop_filling_between_the_close_and_the_sale_sells_nothing() -> None:
+    api, broker = held("2")                        # the path the kill switch takes
+    read = api.get_open_position
+
+    def read_then_gone(symbol: str) -> SimpleNamespace:
+        out = read(symbol)
+        api.positions.clear()
+        return out
+
+    api.get_open_position = read_then_gone  # type: ignore[method-assign]
+    assert broker.close_all_positions() == [] and api.sent == []
+
+
 # ── review findings on PRs 125-127 ──────────────────────────
 
 def test_stop_sync_on_another_thread_cannot_slip_into_a_close() -> None:
