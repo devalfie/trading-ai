@@ -664,6 +664,7 @@ The engine adds nothing over holding a little of a share fund with the rest in c
 Engine rows before 2026-12-24 elsewhere in this log used close-only stops and were not re-run.
 
 
+<<<<<<< HEAD
 ## C-01 — Several strategies side by side, and sizing by normal movement, 2026-12-24
 
 Tuning years only (arena suites tech4 and etf, five windows: 2001-08, 2006-08 and
@@ -728,3 +729,68 @@ and $35 for an international wire out. Converting in and out at 1.5% is about $3
 on $1,000, more than the engine has made in a year in these tests (about $14 on
 tech4, less elsewhere). The replay charges neither, and Alpaca's own trading
 commission is zero where the replay charges 5 bps.
+=======
+## H8 — A learned filter that skips weak buys (meta-labelling), 2026-12-24
+
+- Question: can a small model trained on past buy signals tell which ones are worth taking?
+- Data: tuning years only (2001-08, 2006-08 and 2020-22; no 2009-17, no 2023-26). 226 price
+  series (tech-4, SPX, COMP, 10 ETFs and the 100 most traded point-in-time S&P stocks per window),
+  11,384 buy signals at or above the 55% floor. Label: did it make money after 7 bps a side, out on
+  its stop (day's low), its target (close) or a sell signal. 18 inputs known at the signal's close.
+- Walk-forward by year, training only on trades closed 30+ days before the year starts. 9 variants:
+  logistic regression, ridge on return per unit of risk, shallow random forest, each keeping the
+  best 80%, 60% or 40%.
+- Offline: logistic and ridge do no better than chance (mean AUC 0.52 and 0.50). The forest is a
+  little better (AUC 0.53; keeping 60%, -0.07% a trade against -0.20% for all, p 0.007 against the
+  same choices slid in time, about 0.06 after allowing for 9 tries). Signal-day rows overlap, so
+  this is weaker evidence than the trade count suggests.
+- In the engine (forest, 3 keep levels, tech-4, etf and crisis windows), against skipping the same
+  share of signals at random (20 seeds, a symbol's month at a time):
+
+| mean over 9 windows | Sharpe | worst-fall average | random: Sharpe (share of seeds at least as good) |
+|---|---|---|---|
+| take everything | 0.11 | -3.9% | |
+| keep 80% | 0.14 | -3.5% | 0.18 (75%) |
+| keep 60% | 0.15 | -3.7% | 0.20 (50%) |
+| keep 40% | 0.13 | -3.6% | 0.19 (65%) |
+
+- **Verdict: nothing beat it; not built, no holdout run.** Random skipping does as well or better
+  and falls less deeply at 60% and 40% kept. The offline edge does not survive the engine's limits
+  and ordering. The best arm (keep 80%) moves tech-4 2001-08 from 0.61 to 0.65, inside the noise,
+  and still earns about 1.5% a year in pounds, well under Bank Rate then (3.5% or more).
+- Replays used signals computed once per bar (tech-4 take-everything 0.61 against the bench's
+  0.64), on main before PR 188. Scripts: project files `research/meta_label/`.
+>>>>>>> origin/main
+
+## C-03 — Today's engine on markets it was never tuned on, 2026-12-24
+
+`scripts/foreign_markets_study.py`: the composite unchanged, one market per
+account, in pounds (uninvested money at Bank Rate, unhedged). The pass rule was
+written to the holdout log first: at least two of the FTSE 100, DAX and Nikkei
+must, before 2009, both beat holding the same index at the same worst fall and
+beat 95% of random timings. **It failed: none of the three did.**
+
+| market | years | engine £/yr | cash | that market + cash, same fall | beats random dates | trades |
+|---|---|---:|---:|---:|---:|---:|
+| FTSE 100 | 1993-2008 | +5.38% | 5.48% | +5.46% | 19% | 52 |
+| DAX | 1993-2008 | +5.71% | 5.48% | +5.63% | 90% | 76 |
+| Nikkei 225 | 1993-2008 | +5.24% | 5.48% | +5.34% | 2% | 33 |
+| FTSE 100 | 2019-22 | +0.53% | 0.63% | +0.66% | 4% | 3 |
+| DAX | 2019-22 | +0.54% | 0.64% | +0.74% | 11% | 4 |
+| Nikkei 225 | 2019-22 | +0.52% | 0.64% | +0.81% | 25% | 6 |
+| ISF.L (UK shares) | 2019-22 | +0.60% | 0.63% | +0.66% | 14% | 1 |
+| EXS1.DE (German shares) | 2019-22 | +0.68% | 0.64% | +0.70% | 84% | 4 |
+| 1321.T (Japanese shares) | 2019-22 | +0.50% | 0.64% | +0.81% | 12% | 6 |
+| IGLT.L (gilts) | 2019-22 | +0.55% | 0.63% | +0.53% | 32% | 7 |
+| IGLS.L (short gilts) | 2019-22 | +0.64% | 0.63% | +0.59% | 95% | 2 |
+| IUKP.L (UK property) | 2019-22 | +0.45% | 0.63% | +0.59% | 31% | 7 |
+| GBSP.L (gold) | 2019-22 | +0.20% | 0.63% | +1.26% | 63% | 8 |
+
+Ten of 13 ended below cash; the other three were ahead by less than 0.25% a year.
+One result at 95% in 13 tries is what chance gives.
+
+Limits: the engine had 0.2% to 2% of the account invested, so these gaps are
+small in money and a single market gives few trades, especially in 2019-22. The
+FTSE and Nikkei series leave out dividends (for the engine and the holding
+comparison alike). German prices before 1999 carry no currency move. Costs are
+the usual 5 bps commission and 2 bps slippage.
