@@ -831,3 +831,35 @@ small in money and a single market gives few trades, especially in 2019-22. The
 FTSE and Nikkei series leave out dividends (for the engine and the holding
 comparison alike). German prices before 1999 carry no currency move. Costs are
 the usual 5 bps commission and 2 bps slippage.
+
+## C-04 — A year on $1,000 with its costs, and how big an account would pay them, 2026-12-24
+
+`scripts/small_account_study.py`. Today's composite, the five tuning windows, no
+commission, 2 bps of spread and slippage a side, sell-side regulatory fees rounded
+up to the cent. 15 full account-years.
+
+| a year on $1,000 | 2 bps a side | 10 bps | 25 bps |
+|---|---:|---:|---:|
+| mean | +0.53% | | |
+| median | +0.73% | | |
+| best / worst | +7.63% / -6.48% | | |
+| mean without the year the breaker stopped one account | +0.87% | +0.61% | +0.18% |
+
+Regulatory fees are about $0.20 a year and do not matter. Spreads matter: at
+25 bps a side most of the return is gone. In those same years a dollar moved
+between -11% and +36% against the pound, and the whole account is in dollars, so
+the currency decides what a UK holder ends up with, not the engine.
+
+**How big would the account have to be?** Against cash at Bank Rate (about 4%),
+no size: the engine earns less than cash. Against leaving the money doing
+nothing, with 1.5% currency conversion each way and an assumed $35 a year to run
+an always-on laptop:
+
+| money left in for | at the mean of all windows (+0.53%) | at the best window, tech4 (+1.66%) |
+|---|---|---|
+| 1 year | no size | no size |
+| 3 years | no size | $5,275 |
+| 5 years | no size | $3,291 |
+| 10 years | $15,244 | $2,567 |
+
+tech4 is four shares chosen with hindsight, so its column is the generous one.
