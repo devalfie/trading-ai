@@ -129,7 +129,7 @@ def test_changing_the_future_does_not_change_the_past(baseline, tape) -> None:  
     assert not equity2[equity2.index > cut].equals(equity[equity.index > cut])
 
 
-def test_fills_are_the_next_open_with_slippage_and_commission(baseline, tape) -> None:  # type: ignore[no-untyped-def]
+def test_fills_are_the_next_open_or_the_stop_with_costs(baseline, tape) -> None:  # type: ignore[no-untyped-def]
     spec, orders, _equity = baseline
     slip = FixedSlippage(bps=SLIPPAGE_BPS).bps / 10_000
     for o in orders:
@@ -139,9 +139,16 @@ def test_fills_are_the_next_open_with_slippage_and_commission(baseline, tape) ->
         nxt = df.index.searchsorted(o.time, side="right")
         assert nxt < len(df), f"{o}: filled after the last bar"
         assert df.index[nxt] > o.time
-        open_ = float(df["open"].iloc[nxt])
-        expected = open_ * (1 + slip) if o.side == "buy" else open_ * (1 - slip)
-        assert o.price == pytest.approx(expected, rel=1e-9), (spec.id, o, open_)
+        side = 1 + slip if o.side == "buy" else 1 - slip
+        expected = float(df["open"].iloc[nxt]) * side
+        if o.price != pytest.approx(expected, rel=1e-9):
+            # A stop hit during bar o.time, as the live loop would sell it: at
+            # the level, or at the open when the price gapped past it.
+            assert o.side == "sell" and o.notes.startswith("stop-loss"), (spec.id, o)
+            bar, level = df.loc[o.time], float(o.notes.split()[1])
+            assert float(bar["low"]) <= level + 1e-4, (spec.id, o)
+            touched = min(level, float(bar["open"]))
+            assert o.price == pytest.approx(touched * side, rel=1e-5), (spec.id, o)
         assert o.commission == pytest.approx(o.price * o.quantity * COMMISSION_BPS / 10_000,
                                              rel=1e-9, abs=1e-7), o
 

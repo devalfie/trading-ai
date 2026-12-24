@@ -4,7 +4,7 @@
 # same way. Extra arguments are passed through to `trading-ai run`.
 #
 #   TRADING_AI_SYMBOLS     default AAPL,MSFT
-#   TRADING_AI_TIMEFRAME   default 1h          (15m | 1h | 4h | 1d)
+#   TRADING_AI_TIMEFRAME   default 1d          (15m | 1h | 4h | 1d)
 #   TRADING_AI_BROKER      default paper       (paper | alpaca)
 #   TRADING_AI_MODE        default paper       (paper | live; live also needs
 #                          TRADING_AI_CONFIRM_LIVE=I_UNDERSTAND_REAL_MONEY)
@@ -14,7 +14,7 @@
 set -eu
 
 symbols="${TRADING_AI_SYMBOLS:-AAPL,MSFT}"
-timeframe="${TRADING_AI_TIMEFRAME:-1h}"
+timeframe="${TRADING_AI_TIMEFRAME:-1d}"
 broker="${TRADING_AI_BROKER:-paper}"
 mode="${TRADING_AI_MODE:-paper}"
 book="${TRADING_AI_PAPER_BOOK:-main}"

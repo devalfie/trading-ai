@@ -54,7 +54,7 @@ Then set what the engine should trade. These are read by
 
 ```dotenv
 TRADING_AI_SYMBOLS=AAPL,MSFT,NVDA
-TRADING_AI_TIMEFRAME=1h            # 15m | 1h | 4h | 1d
+TRADING_AI_TIMEFRAME=1d            # 15m | 1h | 4h | 1d
 TRADING_AI_BROKER=paper            # paper | alpaca
 TRADING_AI_MODE=paper              # paper | live
 TRADING_AI_PAPER_BOOK=main         # persistent paper account; "none" = fresh each start

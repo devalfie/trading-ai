@@ -212,8 +212,8 @@ def test_intraday_history_matches_what_replays_use():
     # 400 bars at 7 a session is 58 sessions, about 12 weeks plus holidays.
     assert hourly.bar_history().days >= 90
     assert hourly.bar_limit() == ServiceConfig(timeframe=TimeFrame.M1).bar_limit() == 400
-    # Daily is unchanged, and a replay that sets its own window is not cut.
-    assert ServiceConfig(timeframe=TimeFrame.D1).bar_limit() is None
+    # Daily too; a replay that sets its own window is not cut.
+    assert ServiceConfig(timeframe=TimeFrame.D1).bar_limit() == 400
     assert ServiceConfig(timeframe=TimeFrame.H1, history_days=800).bar_limit() is None
 
 
