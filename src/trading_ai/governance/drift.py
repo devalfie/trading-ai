@@ -58,28 +58,34 @@ def compare(db: Engine, book: str) -> list[Day]:
     records = load_records(db)
     if not records:
         return []
-    calendar, current = MarketCalendar(), BUILTINS[ARM].config_hash()
-    late = set(replay(records, calendar).late)
+    current = BUILTINS[ARM].config_hash()
+
+    # One pass over the record, noting the tested engine and the closes at each day.
+    tested_at: dict[date, tuple[float, dict[str, float]]] = {}
+    closes_at: dict[date, dict[str, float]] = {}
+    latest: dict[str, float] = {}
+
+    def note(rec: Any, book_: Any) -> None:
+        latest.update({s: rows[-1][3] for s, rows in rec.bars.items() if rows})
+        closes_at[rec.asof] = dict(latest)
+        account = book_.accounts.get(ARM)
+        if account is not None and len(account.curve) > 1 and account.curve[-1][0] == rec.asof:
+            tested_at[rec.asof] = (account.curve[-1][1] / account.curve[-2][1] - 1,
+                                   {s: v / account.equity for s, v in account.holdings.items()})
+
+    late = set(replay(records, MarketCalendar(), note).late)
+    counted = [r for r in records if r.asof in closes_at]   # the first record of a day wins
     paper = _Paper.load(db, book)
 
-    def tested_at(i: int) -> tuple[float, dict[str, float]] | None:
-        """The tested engine's result and weights at the close of record ``i``."""
-        account = replay(records[: i + 1], calendar).accounts.get(ARM)
-        if account is None or len(account.curve) < 2 or account.curve[-1][0] != records[i].asof:
-            return None
-        return (account.curve[-1][1] / account.curve[-2][1] - 1,
-                {s: v / account.equity for s, v in account.holdings.items()})
-
     out: list[Day] = []
-    for i in range(1, len(records)):
-        before, today = records[i - 1], records[i]
+    for i in range(1, len(counted)):
+        before, today = counted[i - 1], counted[i]
         if before.asof in late or today.arms.get(ARM, {}).get("config") != current \
                 or before.arms.get(ARM, {}).get("config") != current:
             continue
-        closes = {s: rows[-1][3] for r in records[: i + 1] for s, rows in r.bars.items() if rows}
-        then = {s: rows[-1][3] for r in records[:i] for s, rows in r.bars.items() if rows}
-        now_value, then_value = paper.value(today.asof, closes), paper.value(before.asof, then)
-        expected = tested_at(i)
+        now_value = paper.value(today.asof, closes_at[today.asof])
+        then_value = paper.value(before.asof, closes_at[before.asof])
+        expected = tested_at.get(today.asof)
         if now_value is None or then_value is None or expected is None \
                 or paper.moved_cash(before.asof, today.asof):
             continue
@@ -89,8 +95,8 @@ def compare(db: Engine, book: str) -> list[Day]:
         problems = _problems(weights, wanted, made, tested)
         # The engine trades just before the close; the replay fills at the next
         # open. So the account may rightly be one day ahead of the test.
-        if problems and i + 1 < len(records) and today.asof not in late:
-            ahead = tested_at(i + 1)
+        if problems and i + 1 < len(counted) and today.asof not in late:
+            ahead = tested_at.get(counted[i + 1].asof)
             if ahead is not None and not _problems(weights, ahead[1], made, tested):
                 problems = ()
         out.append(Day(today.asof, made, tested, problems))

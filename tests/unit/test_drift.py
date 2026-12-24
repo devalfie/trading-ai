@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 from sqlalchemy import insert
 
-from trading_ai.governance import drift, evaluate
+from trading_ai.governance import Stage, drift, evaluate, load_policy
 from trading_ai.governance.record import FillsRecordSource
+from trading_ai.governance.service import breach_reason
 from trading_ai.storage import schema as s
 from trading_ai.storage.store import TradingStore
 
@@ -124,3 +125,28 @@ def test_nothing_to_compare_fails(url: str) -> None:
     assert matched is None and "0 of the" in (reason or "")
     assert drift.tracking(db, BOOK, "ma_cross_20_50", since(), NOW)[0] is None
     assert drift.check_and_alert(db, lambda *a: pytest.fail("nothing to say")) is None
+
+
+def test_the_engine_loop_never_pays_for_the_comparison(
+        url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The paper stage is checked every cycle and has no tracking rule."""
+    db = build(url, monkeypatch)
+    calls: list[int] = []
+    real = drift.compare
+    monkeypatch.setattr(drift, "compare", lambda *a: calls.append(1) or real(*a))
+    record = FillsRecordSource(db, BOOK, lambda _: 1000.0).record("composite", since(), NOW)
+    assert breach_reason(record, load_policy().demotion[Stage.PAPER]) is None and not calls
+    record.tracking_error()
+    record.tracking_error()
+    assert len(calls) == 1 and record.unmatched is None
+
+
+def test_the_record_is_replayed_once(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trading_ai.research.forward import book as forward_book
+
+    db = build(url, monkeypatch)
+    passes: list[int] = []
+    real = forward_book.replay
+    monkeypatch.setattr(forward_book, "replay",
+                        lambda *a: passes.append(1) or real(*a))
+    assert len(drift.compare(db, BOOK)) == DAYS - 1 and len(passes) == 1

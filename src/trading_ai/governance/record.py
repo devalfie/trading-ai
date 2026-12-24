@@ -22,6 +22,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import cache, partial
 
 from sqlalchemy.engine import Engine
 
@@ -30,6 +31,8 @@ from trading_ai.governance.ledger import ZERO, Book, Fill, latest_marks, load_fi
 
 # (strategy_id, first day, last day) -> {day: daily return}, or None when there is no sim record
 SimReturns = Callable[[str, date, date], Mapping[date, float] | None]
+# ({day: (paper account, tested engine)}, None), or (None, why not)
+Matched = tuple[Mapping[date, tuple[float, float]] | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -43,9 +46,13 @@ class StrategyRecord:
     notional: float = 0.0
     net_pnl: float = 0.0
     sim: Mapping[date, float] | None = field(default=None)
-    # {day: (paper account, tested engine)} from governance/drift.py, or why not
-    matched: Mapping[date, tuple[float, float]] | None = field(default=None)
-    unmatched: str | None = None
+    # Asks governance/drift.py, only when a rule needs the answer (it reads the whole record).
+    match: Callable[[], Matched] | None = field(default=None, compare=False)
+
+    @property
+    def unmatched(self) -> str | None:
+        """Why the paper account has no comparison, if it was asked and had none."""
+        return None if self.sim is not None or self.match is None else self.match()[1]
 
     @property
     def returns(self) -> list[float]:
@@ -73,10 +80,11 @@ class StrategyRecord:
         """Annualised std of (paper - sim) daily returns over days both have. None = no sim record."""
         if self.sim is not None:
             diffs = [r - self.sim[d] for d, r in self.daily if d in self.sim]
-        elif self.matched is not None:
-            diffs = [paper - tested for paper, tested in self.matched.values()]
         else:
-            return None
+            matched = self.match()[0] if self.match is not None else None
+            if matched is None:
+                return None
+            diffs = [paper - tested for paper, tested in matched.values()]
         if len(diffs) < 2:
             return None
         mean = sum(diffs) / len(diffs)
@@ -150,5 +158,5 @@ class FillsRecordSource:
                               marks_now=latest_marks(self.engine, self.book), sim=self.sim)
         if self.sim is not None:
             return record
-        matched, why = tracking(self.engine, self.book, strategy_id, since, now)
-        return replace(record, matched=matched, unmatched=why)
+        return replace(record, match=cache(
+            partial(tracking, self.engine, self.book, strategy_id, since, now)))
