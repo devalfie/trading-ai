@@ -102,8 +102,8 @@ class GeneratorConfig:
     trend_filter_period:     int            = 200
     # Volume confirmation: no new longs while the last 5 bars traded less than
     # the last 50 did on average. Data without volume passes. Sells are never
-    # held back (docs/research-log.md, R9-08).
-    volume_confirm:          bool           = True
+    # held back. Off: not shown to beat random skipping (docs/research-log.md, R9-08).
+    volume_confirm:          bool           = False
     # Anti-churn: after a signal, ignore OPPOSITE-direction signals for this many
     # bars (same-direction signals still pass). 0 = off. Cuts whipsaw trades
     # that pay spread and commission twice for no edge.

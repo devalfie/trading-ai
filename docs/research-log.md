@@ -675,17 +675,22 @@ half by 126-day or 63-day return, more volume on up days than down days, and 5-d
 its 50-day average. Then four other volume windows (3/50, 10/50, 5/20, 5/100) and six gates that
 skip the same share of days at random. 17 variants.
 
+**Correction, same night.** The first version of the test script let one period's gate leak into the
+next, so the nine-period figures first written here were wrong. The volume runs were redone cleanly:
+
 | mean Sharpe over the nine periods | |
 |---|---|
-| no gate | 0.02 |
-| volume 5/50 | 0.07, worst fall no deeper in any period |
-| other volume windows | 0.02 to 0.14 |
-| random skipping, six draws | -0.13 to 0.11 |
-| breadth, market trend, strength | -0.05 to 0.01 |
+| no gate | 0.15 |
+| volume 5/50 | 0.15, worst fall no deeper in any period |
+| other volume windows | -0.02 to 0.23, most with a deeper fall somewhere |
+| random skipping, six draws | about -0.04 to 0.33 |
 
-**Read.** Across all periods the volume gate sits inside the range of random skipping, so it is not
-proven. On tech-4 2001-08 all five volume windows (0.79 to 1.02) beat all six random draws (0.53 to
-0.78), against 0.63 with no gate. 5/50 was fixed before running and is kept, not the best window.
+**Read.** No gain over all periods and well inside random skipping. On tech-4 2001-08 all five volume
+windows (0.79 to 1.02) beat all six random draws (0.59 to 0.83), against 0.63 with no gate. On
+UK, German and Japanese prices the conductor found it better in 9 of 13 but barely apart from random
+blocking (7 of 20 random gates passed every mark). **Verdict: not the default.** Kept as
+`volume_confirm`, off.
+The breadth, strength and up/down-volume gates are being redone; their first figures are void.
 
 ## U-01 — Which markets to trade by default, 2026-12-24
 

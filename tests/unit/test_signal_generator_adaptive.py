@@ -151,12 +151,13 @@ def test_volume_confirm_holds_back_buys_on_thin_volume_only():
         signal = gen.generate(frame)
         return signal is not None and signal.direction == SignalDirection.LONG
 
-    assert buys(busy)
-    assert not buys(thin)
-    assert buys(thin, volume_confirm=False)
+    assert buys(busy, volume_confirm=True)
+    assert not buys(thin, volume_confirm=True)
+    assert buys(thin)                     # off by default
 
     down = make_trending_ohlcv(400, "down")
     down.iloc[-5:, down.columns.get_loc("volume")] *= 0.1
-    gen = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.01))
+    gen = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.01,
+                                                      volume_confirm=True))
     sell = gen.generate(down)
     assert sell is not None and sell.direction == SignalDirection.SHORT
