@@ -40,6 +40,10 @@ All but `check.ps1` need an administrator window.
 | `deploy\windows\update.ps1` | Newest version. Puts the old one back if it does not start |
 | `deploy\windows\rollback.ps1` | Back to the version before the last update |
 
+Install, update and rollback use exactly the library versions the tests run with
+(`requirements/deploy.lock`). If those cannot be downloaded they stop and say so,
+and `check.ps1` reports any library that differs.
+
 An update takes a backup first. If it changed the database format, going back
 also means restoring that backup: `rollback.ps1` says so and waits for
 `-RestoreDatabase`.
