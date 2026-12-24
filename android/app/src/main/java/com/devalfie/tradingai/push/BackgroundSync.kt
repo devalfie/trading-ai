@@ -47,7 +47,14 @@ class BackgroundSync(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 (Insights.newestActivityId(feed) ?: prefs.lastSeenId ?: newestId(api))?.let { prefs.lastSeenId = it }
             }
-            OfflineCache(ctx).save(api.snapshot("1d"))
+            val snapshot = api.snapshot("1d")
+            OfflineCache(ctx).save(snapshot)
+            if (prefs.enabled && Alerts.permitted(ctx)) {
+                AlertRules.dailySummary(snapshot, prefs.lastSummaryDay, java.time.Instant.now())?.let { (day, alert) ->
+                    Alerts.post(ctx, alert)
+                    prefs.lastSummaryDay = day
+                }
+            }
             WidgetUpdater.updateAll(ctx)
             checkOutage(ctx, prefs, ok = api.engineAlive())
             Result.success()
@@ -115,6 +122,11 @@ class AlertPrefs(context: Context) {
     var lastSeenId: Long?
         get() = prefs.getLong("last_seen_id", -1).takeIf { it >= 0 }
         set(v) = prefs.edit().apply { if (v == null) remove("last_seen_id") else putLong("last_seen_id", v) }.apply()
+
+    /** The US trading day the last daily summary was for. */
+    var lastSummaryDay: String?
+        get() = prefs.getString("summary_day", null)
+        set(v) = prefs.edit().putString("summary_day", v).apply()
 
     var outage: AlertRules.Outage
         get() = AlertRules.Outage(

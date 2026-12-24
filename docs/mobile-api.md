@@ -122,6 +122,9 @@ Newest first. Poll with the highest `id` seen as `after_id` to get only new entr
 ### `GET /api/v1/risk`
 Limits, `orders_last_minute`, `orders_today`, `gross_exposure`, `circuit_breaker`
 (`tripped`, `reason`, `daily_loss_pct`, `drawdown_pct`, …) and `recent_rejections`.
+`overnight_gap_loss` (money) and `overnight_gap_loss_pct` (share of equity) are what the
+current holdings would lose if every one opened `overnight_gap_drop` (0.2) lower: stops
+cannot sell while the market is shut. A scenario only; no limit uses it.
 
 ### `GET /api/v1/status` new fields
 `reconciliation_ok` (`true|false|null`) and `reconciliation_issues` (list of strings).

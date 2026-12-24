@@ -2,7 +2,6 @@ package com.devalfie.tradingai.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
@@ -42,7 +41,7 @@ fun LazyListScope.historyItems(snapshot: Snapshot, showDaily: Boolean, onToggle:
                     Text("Trades")
                 }
                 SegmentedButton(selected = showDaily, onClick = { onToggle(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
-                    Text("Daily P&L")
+                    Text("Day by day")
                 }
             }
         }
@@ -71,20 +70,23 @@ fun LazyListScope.activityItems(feed: List<ActivityEntry>, onWhy: (ActivityEntry
 @Composable
 private fun PositionRow(p: PositionDto, currency: String) {
     SectionCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${p.symbol} · ${if (p.side == "sell") "Short" else "Long"} ${Format.quantity(p.quantity)}", fontWeight = FontWeight.SemiBold)
+        SpreadRow {
+            Text(
+                "${p.symbol} · ${Format.quantity(p.quantity)}" + if (p.side == "sell") " sold short" else " held",
+                fontWeight = FontWeight.SemiBold,
+            )
             Text(
                 Format.signedMoney(p.unrealisedPnl, currency) + (p.unrealisedPnlPct?.let { " (${Format.percent(it)})" } ?: ""),
                 color = pnlColor(p.unrealisedPnl),
             )
         }
-        LabelValue("Entry", Format.money(p.avgEntryPrice, currency))
-        p.lastPrice?.let { LabelValue("Last", Format.money(it, currency)) }
-        LabelValue("Value", Format.money(p.marketValue, currency))
+        LabelValue(if (p.side == "sell") "Sold at" else "Bought at", Format.money(p.avgEntryPrice, currency))
+        p.lastPrice?.let { LabelValue("Price now", Format.money(it, currency)) }
+        LabelValue("Worth", Format.money(p.marketValue, currency))
         if (p.sleeve) LabelValue("Held by", "Monthly fund mix")
-        LabelValue("Stop loss", p.stopLoss?.let { Format.money(it, currency) } ?: "None")
+        LabelValue("Gets out at a loss at", p.stopLoss?.let { Format.money(it, currency) } ?: "None")
         if (p.brokerStop) LabelValue("Stop held at broker", "Yes")
-        LabelValue("Take profit", p.takeProfit?.let { Format.money(it, currency) } ?: "None")
+        LabelValue("Takes the profit at", p.takeProfit?.let { Format.money(it, currency) } ?: "None")
         p.openedAt?.let { LabelValue("Opened", Format.timestamp(it)) }
     }
 }
@@ -92,7 +94,7 @@ private fun PositionRow(p: PositionDto, currency: String) {
 @Composable
 private fun TradeRow(t: TradeDto, currency: String, onWhy: (TradeDto) -> Unit) {
     SectionCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        SpreadRow {
             Text("${t.symbol} · ${if (t.side == "sell") "Short" else "Long"} ${Format.quantity(t.quantity)}", fontWeight = FontWeight.SemiBold)
             Text("${Format.signedMoney(t.netPnl, currency)} (${Format.percent(t.pnlPct)})", color = pnlColor(t.netPnl))
         }
@@ -107,7 +109,7 @@ private fun TradeRow(t: TradeDto, currency: String, onWhy: (TradeDto) -> Unit) {
 private fun DailyRow(d: DailyPnl, currency: String) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SpreadRow {
                 Text(Format.date(d.date), fontWeight = FontWeight.SemiBold)
                 Text("${Format.signedMoney(d.pnl, currency)} (${Format.percent(d.pnlPct)})", color = pnlColor(d.pnl))
             }
@@ -131,7 +133,7 @@ private fun ActivityRow(a: ActivityEntry, onWhy: (ActivityEntry) -> Unit) {
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SpreadRow {
                 Text(Format.activityKind(a.kind), fontWeight = FontWeight.SemiBold, color = color)
                 Text(Format.timestamp(a.at), style = MaterialTheme.typography.bodySmall)
             }

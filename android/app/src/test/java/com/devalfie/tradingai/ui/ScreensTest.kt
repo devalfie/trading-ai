@@ -92,6 +92,8 @@ class ScreensTest {
     @Test fun `first run shows setup and enters demo mode`() {
         start(demo = false)
         rule.onNodeWithText("Connect to your server").assertIsDisplayed()
+        rule.onNodeWithText("Type a server address and token instead").performClick()
+        settle()
         rule.onNodeWithText("Connect").assertIsNotEnabled() // nothing typed yet
         rule.onNodeWithText("Try with demo data").performClick()
         settle()
@@ -127,10 +129,10 @@ class ScreensTest {
     @Test fun `positions history activity and money tabs render`() {
         start()
         tab("Positions")
-        rule.onAllNodesWithText("Long", substring = true).onFirst().assertIsDisplayed()
+        rule.onAllNodesWithText(" held", substring = true).onFirst().assertIsDisplayed()
         tab("History")
         rule.onNodeWithText("Trades").assertIsDisplayed()
-        rule.onNodeWithText("Daily P&L").performClick()
+        rule.onNodeWithText("Day by day").performClick()
         settle()
         tab("Activity")
         rule.onAllNodesWithText("Why?").onFirst().assertExists()
