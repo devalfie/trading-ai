@@ -274,7 +274,7 @@ def check_app(apk: str, link: str, token: str) -> None:
     adb("shell", f"am start -a android.intent.action.VIEW -d '{link}' {PACKAGE}")
     wait_for(r"Pair with this server\?")
     tap(r"^Pair$")
-    wait_for(r"^Equity$")
+    wait_for(r"^What you have$")
     step("paired from the link and loaded the account over HTTPS")
     wait_for(r"^Beating cash or a share fund\?$")
     wait_for(r"^No record yet$")      # a new server: it must say so, not show figures
@@ -283,7 +283,7 @@ def check_app(apk: str, link: str, token: str) -> None:
     for tab, expected in (("Positions", r"No open positions|Entry"),
                           ("History", r"No closed trades|Trades|In / out"),
                           ("Activity", r"Live: new entries"),
-                          ("Overview", r"^Equity$")):
+                          ("Overview", r"^What you have$")):
         open_tab(tab, expected)
         errors = [t for t, _, _ in screen() if "didn't load" in t or "Try again" in t]
         if errors:
