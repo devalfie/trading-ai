@@ -193,6 +193,22 @@ class TestTradeRecorder:
         profits = [t["net_pnl"] for f in store.fills_for_book("b") for t in again.apply(f)]
         assert profits == [pytest.approx(50.0), pytest.approx(100.0)]
 
+    def test_cash_matches_stored_fills_on_huge_cheap_orders(self, store):
+        broker = PaperBroker(initial_capital=1_000_000.0,
+                             commission=CommissionModel(),
+                             slippage=SlippageModel(max_bps=0.0))
+        broker.connect()
+        rec = TradeRecorder(store, broker_name="paper", mode="paper", book="b")
+        for _ in range(40):
+            for side, price in ((OrderSide.BUY, 0.016123454), (OrderSide.SELL, 0.016123456)):
+                broker.set_price("AAPL", price)
+                rec.record_order(broker.submit_order(Order("AAPL", side, 272_738)))
+        cash = 1_000_000.0
+        for f in store.fills_for_book("b"):
+            sign = -1 if f["side"] == "buy" else 1
+            cash += sign * f["quantity"] * f["price"] - f["commission"]
+        assert broker.get_account().cash == pytest.approx(cash, abs=1e-4)
+
     def test_open_lot_survives_restart(self, db_url):
         st1 = TradingStore(db_url)
         rec1 = TradeRecorder(st1, broker_name="alpaca", mode="paper", book="alpaca:acct1")
