@@ -246,6 +246,11 @@ class RiskOut(_UtcModel):
     orders_last_minute: int
     orders_today: int
     gross_exposure: float
+    # What a sudden overnight fall of ``overnight_gap_drop`` would cost the current
+    # holdings: stops cannot sell while the market is shut.
+    overnight_gap_drop: float
+    overnight_gap_loss: float
+    overnight_gap_loss_pct: float
     circuit_breaker: BreakerOut
     recent_rejections: list[RejectionOut]
     as_of: datetime

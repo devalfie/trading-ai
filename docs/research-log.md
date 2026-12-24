@@ -831,3 +831,74 @@ small in money and a single market gives few trades, especially in 2019-22. The
 FTSE and Nikkei series leave out dividends (for the engine and the holding
 comparison alike). German prices before 1999 carry no currency move. Costs are
 the usual 5 bps commission and 2 bps slippage.
+
+## X-04 — Stop-losses re-tested with daytime stops, and a far day stop, 2026-12-24
+
+Earlier exit studies ignored stops hit during the day (L-01), so they were run
+again. 34 variants on five tuning sets (tech 2001-08; ETFs and 20 S&P 500
+stocks in 2006-08 and 2020-22), through the engine as `scripts/benchmark.py`
+builds it.
+
+**Candidate:** a long's stop placed 4x further away (watched during the day, held
+at the broker, used for sizing), with the signal's own stop acted on only at the
+closing price. Positions were sized on the far stop, so no approved order risked
+more than the 1% ceiling. The circuit breaker is switched off below for today's
+exits: left on, their 2020-22 stock replay stays paused from 2020-02-25, which
+flatters anything that trades less.
+
+| set | Sharpe today | Sharpe 4x | max fall today | max fall 4x |
+|---|---:|---:|---:|---:|
+| tech 2001-08 | 0.63 | 0.64 | -4.4% | -2.6% |
+| ETF 2006-08 | 0.01 | -0.23 | -3.1% | -3.0% |
+| ETF 2020-22 | 0.10 | 0.65 | -3.8% | -2.2% |
+| stocks 2006-08 | -0.17 | 0.37 | -9.8% | -3.6% |
+| stocks 2020-22 | 0.13 | 0.41 | -10.2% | -5.2% |
+
+**Unseen markets (UK, German and Japanese, pass mark fixed beforehand): failed.**
+Better in 6 cases, worse in 6, median Sharpe change 0.000, median worst fall
+deeper, and one fund (GBSP) 1.02 points deeper. Not merged, and no HOLDOUT run.
+The code is at commit `a004bee` (branch history of PR 200). Before any revival:
+it also set a close stop on fund-sleeve positions and restored intents that were
+never widened.
+
+Other findings on the tuning sets, none taken further:
+
+* Stops at closing prices only scored like the candidate but fell deeper than it
+  in most sets.
+* Waiting 5, 10 or 20 bars to buy back after a stop, or waiting for the price to
+  recover, did not give a dependable gain; 5 and 10 bars never helped.
+* Trailing stops, a move to break-even and a different profit target did not
+  pass (Sharpe up and fall no deeper in at least four of five sets).
+* A floor set from each stock's usual daily range changed almost nothing.
+
+**Today's stops under gaps and worse fills** (measurement only, same five sets,
+circuit breaker off for the replay):
+
+* 342 stop sales. 54 filled more than 0.2% below the stop level, 29 more than 1%,
+  7 more than 3%; the worst 6.8% (BRCM, 2007-10-24). Median shortfall 0.02%.
+* No closed trade lost more than 0.95% of equity, inside the 1% ceiling, though
+  not by much.
+* Costs matter more than the exit rule. Mean Sharpe over the five sets was 0.14
+  at 2 bps slippage, 0.03 at 10 bps and -0.10 at 25 bps; mean yearly return
+  +0.25%, -0.15% and -0.48%.
+
+**Stops at recent lows** (3 more variants, 37 in all): the stop at the lowest low
+of the last 10, 20 or 50 bars, never closer than half today's distance, circuit
+breaker off on both sides. Pass mark set first: mean Sharpe up by 0.05, up in at
+least four of five sets and no deeper fall in four. None passed: up in 2, 3 and
+at most 2 sets (mean Sharpe 0.17, 0.13, 0.18 against 0.14).
+
+**What trading costs, and whether any of it is waste** (same five sets, today's
+settings):
+
+* Paper fills cannot yet check the assumption. The Alpaca tests made about 30
+  orders and the project kept no quote to compare each fill with, apart from one
+  forced trade that bought and sold AAPL at the same price.
+* The replay charges 5 bps commission plus 2 bps slippage a side. Alpaca charges
+  no commission (small regulatory fees apply), so the commission part is on the
+  careful side and is left as it is.
+* 572 closed trades, median 14 days held, 2 to 9 times the account traded a
+  year. Median order about $7,500 of $100,000. About 220 buys came within a week
+  of selling the same symbol, but waiting before buying back did not help (above).
+* Order type and fill timing were studied before (`research/real_records/`): no
+  gain found. No change made.

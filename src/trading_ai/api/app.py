@@ -44,7 +44,7 @@ from trading_ai.analytics import performance as perf
 from trading_ai.api.config import ApiSettings
 from trading_ai.api.devices import Authorizer, DeviceRegistry, devices_router
 from trading_ai.api.history import HistorySource
-from trading_ai.api.safety_view import SafetyView
+from trading_ai.api.safety_view import OVERNIGHT_GAP, SafetyView, overnight_gap_loss
 from trading_ai.api.schemas import (
     AccountOut,
     ActivityOut,
@@ -338,7 +338,11 @@ def create_app(
     def risk() -> RiskOut:
         snap = _broker_call(engine.portfolio_snapshot, "portfolio")
         usage = engine.gate.usage()
+        gap = overnight_gap_loss(snap.positions)
         return RiskOut(
+            overnight_gap_drop=OVERNIGHT_GAP,
+            overnight_gap_loss=gap,
+            overnight_gap_loss_pct=gap / snap.equity if snap.equity > 0 else 0.0,
             limits=engine.limits.as_dict(),
             orders_last_minute=usage["orders_last_minute"],
             orders_today=usage["orders_today"],

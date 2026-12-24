@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-20T03:26:44Z",
+  "as_of": "2026-12-24T04:24:34Z",
   "circuit_breaker": {
     "daily_loss_pct": 0.0,
     "day_start_equity": null,
@@ -9,7 +9,7 @@
     "tripped": false,
     "tripped_at": null
   },
-  "gross_exposure": 0.02022525188235572,
+  "gross_exposure": 0.020225249047832298,
   "limits": {
     "allowed_symbols": null,
     "daily_loss_limit_pct": 0.03,
@@ -23,9 +23,12 @@
   },
   "orders_last_minute": 0,
   "orders_today": 0,
+  "overnight_gap_drop": 0.2,
+  "overnight_gap_loss": 405.0,
+  "overnight_gap_loss_pct": 0.004045049809566459,
   "recent_rejections": [
     {
-      "at": "2026-12-20T03:26:44Z",
+      "at": "2026-12-24T04:24:33Z",
       "check": "max_order_value",
       "quantity": 1000.0,
       "reason": "order value 405,000.00 exceeds 50,000.00",
