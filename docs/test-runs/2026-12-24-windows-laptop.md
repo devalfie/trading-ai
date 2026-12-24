@@ -51,7 +51,30 @@ and no errors.
 | 15 | `--allow-short --smart-exec` | 586 | 39 | 182 | 5 | 221 s | 44 ms |
 
 Each used up to 0.28 GB. The whole machine peaked at 95.5% processor use, with at least 1.43 GB
-free. These runs lasted minutes, so they do not show how it behaves over many hours.
+free. 
+
+### Longer runs
+
+`--cycles 40000 --restart-every 250` on `a921ee3`, side by side:
+
+| Seed | Option | Result | Restarts | Price shocks | Kills | Time | Memory |
+|---|---|---|---|---|---|---|---|
+| 21 | none | passed | 159 | 2008 | 90 | 2755 s | 230 to 413 MB |
+| 22 | `--allow-short` | failed the cash check | 159 | 1985 | 75 | 2407 s | 230 to 432 MB |
+| 23 | `--smart-exec` | stopped early to free memory, no faults in 12,000 cycles | | | | 614 s | |
+
+* **Cash check:** the practice broker used unrounded prices and fees while the database keeps 8
+  decimals. An invented price fell to about $0.016, orders reached 272,738 shares, and the two
+  drifted apart by up to 2.65 cents. `PaperBroker` now rounds the same way. The replay figures
+  below did not change at the precision shown.
+  Seed 22 repeated with the fix (`4c3e321`, 40,000 cycles, 2418 s) passed, with no drift at any
+  snapshot and no two fills of a symbol at the same time. It was not an exact repeat: the practice
+  broker's slippage is random and `--seed` does not control it.
+* **Memory:** use levelled off within about half an hour. On Linux it stayed flat when the test's
+  simulated restarts were turned off and grew faster with more of them. A real restart is a new
+  process. These runs do not cover days of running.
+* **Trades at the same instant** do happen in full runs: 48 of 1999 fills for seed 22, 26 of 791
+  for seed 21. One pair in seed 23 was a buy and a sell of the same symbol.
 
 ## Trading replays on real past prices
 

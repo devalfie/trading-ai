@@ -292,7 +292,7 @@ def _print(rep: Report) -> None:
         return
     print("result      FAIL")
     for kind, n in sorted(rep.violations.items()):
-        print(f"  violation {kind}: {n} cycle(s)")
+        print(f"  violation {kind}: {n} failed check(s)")
     if rep.first_violation:
         print(f"  first     cycle {rep.first_violation['cycle']}: "
               f"{rep.first_violation['problem']}")
