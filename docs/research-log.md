@@ -698,6 +698,10 @@ both periods contain a commodity boom. It was also the best of 6 lists, so its f
 - No correlation limit applies by default (the portfolio overlay is off; `max_correlation` is unused).
 - UK: US-listed ETFs are generally not sold to UK retail investors (they need UCITS versions, listed
   in London, which the Alpaca adapter does not trade). An ETF list is paper-only as things stand.
+- Since 24 Dec the forward record follows the 8-fund list on trial (`spread`), stored apart from
+  the arms: it places no orders and is not scored or counted towards the real-money proof. It uses
+  the US funds, because Yahoo's history for the London equivalents (CSPX EXUS EIMI IDTM IDTL IGLN
+  IDUP ICOM) has holes and often lacks the newest day.
 
 ## H8 — A learned filter that skips weak buys (meta-labelling), 2026-12-24
 

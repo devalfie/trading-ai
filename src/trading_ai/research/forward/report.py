@@ -70,6 +70,7 @@ class Report:
     engine_trades: int = 0
     engine_days: int = 0
     pounds: list[Yardstick] = field(default_factory=list)
+    trials: list[str] = field(default_factory=list)     # one line per list on trial
 
 
 def _quantiles(values: np.ndarray) -> Interval:
@@ -298,6 +299,25 @@ def missed_sessions(days: Sequence[date], calendar: MarketCalendar) -> int:
     return missed
 
 
+def trial_lines(records: Sequence[DayRecord], book: Book) -> list[str]:
+    """Each list on trial beside the champion over the same days."""
+    champion = dict(book.accounts[ENGINE].curve) if ENGINE in book.accounts else {}
+    latest: dict[str, tuple[DayRecord, int]] = {}
+    for rec in records:
+        for name in rec.trials:
+            latest[name] = (rec, latest[name][1] + 1 if name in latest else 1)
+    lines = []
+    for name, (rec, count) in latest.items():
+        entry = rec.trials[name]
+        since = date.fromisoformat(entry["since"])
+        line = (f"- `{name}` ({', '.join(entry['symbols'])}): {_pct(entry['total'])} from "
+                f"{since} to {rec.asof}, {count} days recorded")
+        if since in champion and rec.asof in champion:
+            line += f". Champion over the same dates: {_pct(champion[rec.asof] / champion[since] - 1)}"
+        lines.append(line + ".")
+    return lines
+
+
 def build(engine: Engine, calendar: MarketCalendar | None = None) -> Report:
     calendar = calendar or MarketCalendar()
     chain = verify_audit_log(engine)
@@ -311,7 +331,7 @@ def build(engine: Engine, calendar: MarketCalendar | None = None) -> Report:
                   yardsticks(records, book, calendar),
                   champion.trades if champion else 0,
                   len(champion.curve) - 1 if champion else 0,
-                  pound_yardsticks(records, book))
+                  pound_yardsticks(records, book), trial_lines(records, book))
 
 
 def _pct(x: float) -> str:
@@ -335,6 +355,11 @@ def markdown(rep: Report) -> str:
         lines += ["## In pounds", "",
                   "The account is in dollars, so these include the exchange rate.", "",
                   *[_compare(y) for y in rep.pounds], ""]
+    if rep.trials:
+        lines += ["## Lists on trial", "",
+                  "Followed by the same engine, for the record only: never traded, not scored "
+                  "below and no part of the real-money proof. Dollar returns.", "",
+                  *rep.trials, ""]
     lines += ["## Details", ""]
     lines += [f"{rep.first} to {rep.last}. Sessions with no record: {rep.missed}. "
               f"Records written too late (orders ignored): {rep.late}. "

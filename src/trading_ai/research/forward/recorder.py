@@ -16,7 +16,7 @@ import math
 import os
 import subprocess
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -38,7 +38,7 @@ from trading_ai.research.arena.engine import (
     engine_factory,
     env_overrides,
 )
-from trading_ai.research.forward.arms import COST_BPS, SCAN, SEED, Benchmark, TrendRule
+from trading_ai.research.forward.arms import COST_BPS, SCAN, SEED, SPREAD, Benchmark, TrendRule
 from trading_ai.research.forward.book import ACTION, Book, DayRecord, next_open, replay
 from trading_ai.runtime.calendar import MarketCalendar
 from trading_ai.sim import FixedSlippage, SimRunner
@@ -62,6 +62,7 @@ class RecordResult:
     asof: date
     orders: dict[str, list[dict[str, Any]]]
     head: str                          # newest audit hash: keep a copy somewhere else
+    trials: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def completed_session(calendar: MarketCalendar, now: datetime) -> date:
@@ -131,9 +132,9 @@ class _Gated:
 
 def engine_intents(candidate: Candidate, tape: dict[str, pd.DataFrame], start: date,
                    asof: date, allowed: dict[date, set[str]] | None = None,
-                   ) -> tuple[list[dict[str, Any]], dict[str, float]]:
-    """Orders the engine sends on the ``asof`` bar, and its positions afterwards
-    as shares of equity."""
+                   ) -> tuple[list[dict[str, Any]], dict[str, float], pd.Series]:
+    """Orders the engine sends on the ``asof`` bar, its positions afterwards as
+    shares of equity, and the replay's equity by day."""
     index = sorted(set().union(*(df.index for df in tape.values())))
     warmup = sum(1 for t in index if t.date() < start)
     if warmup < WARMUP:
@@ -174,7 +175,9 @@ def engine_intents(candidate: Candidate, tape: dict[str, pd.DataFrame], start: d
         weights[pos.symbol] = sign * pos.quantity * close / equity
     sent = [{"symbol": o.symbol, "side": o.side, "quantity": o.quantity, "status": o.status}
             for o in result.orders if o.time.date() == asof]
-    return sent, weights
+    curve = result.equity.astype(float)
+    curve.index = pd.DatetimeIndex(curve.index).date
+    return sent, weights, curve
 
 
 def _commission() -> Any:
@@ -292,15 +295,38 @@ def _git_commit() -> str:
         return ""
 
 
+def trial_entry(candidate: Candidate, provider: Any, symbols: Sequence[str],
+                name: str, records: Sequence[DayRecord], asof: date) -> dict[str, Any]:
+    """One day of a list on trial: what it holds and how it has done. Only shares of
+    equity are kept, never prices, because the record may be published.
+
+    ``day`` is the return since the list's previous record, both ends taken from the
+    same replay, and ``total`` compounds those, so a later change to the code or to
+    adjusted prices cannot rewrite days already recorded."""
+    mine = [r for r in records if name in r.trials]
+    start = mine[0].asof if mine else asof
+    first = datetime.combine(start, datetime.min.time()) - LOOKBACK
+    tape = {s: fetch(provider, s, first, asof) for s in sorted(symbols)}
+    sent, weights, curve = engine_intents(candidate, tape, start, asof)
+    day = float(curve[asof] / curve[mine[-1].asof] - 1) if mine else 0.0
+    total = (1 + (mine[-1].trials[name]["total"] if mine else 0.0)) * (1 + day) - 1
+    return {"since": start.isoformat(), "day": round(day, 8), "total": round(total, 8),
+            "symbols": sorted(symbols), "config": candidate.config_hash(),
+            "weights": {s: round(w, 6) for s, w in sorted(weights.items())},
+            "sent": [{k: o[k] for k in ("symbol", "side", "status")} for o in sent]}
+
+
 def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
                candidates: Sequence[Candidate], benches: Sequence[Benchmark], *,
                trend: TrendRule | None = None, shortlist: Sequence[str] = (),
-               pool: Sequence[str] = (), calendar: MarketCalendar | None = None,
+               pool: Sequence[str] = (), spread: Sequence[str] = (),
+               calendar: MarketCalendar | None = None,
                now: datetime | None = None) -> RecordResult:
     """Write one row holding every arm, or nothing (:class:`NotRecordedError`).
 
     ``shortlist`` adds the ``scan`` arm and ``pool`` feeds the random-pick
-    control; neither can stop the row from being written."""
+    control; ``spread`` follows a trial list (stored apart from the arms). None of
+    them can stop the row from being written."""
     calendar = calendar or MarketCalendar()
     now = now or datetime.now(UTC)
     asof = completed_session(calendar, now)
@@ -335,7 +361,7 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
         # What the log says is held once yesterday's orders have filled.
         logged = {**acct.holdings, **acct.pending} if acct else {}
         logged = {s: v for s, v in logged.items() if v != 0}
-        sent, weights = engine_intents(cand, tape, starts[name], asof, allowed)
+        sent, weights, _ = engine_intents(cand, tape, starts[name], asof, allowed)
         arms[name] = {"kind": "engine", "cost_bps": COST_BPS, "config": cand.config_hash(),
                       "orders": _engine_orders(sent, weights, logged), "engine_orders": sent}
 
@@ -359,6 +385,13 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
         except Exception as exc:  # noqa: BLE001 - a log-only arm must not lose the day
             logger.warning(f"Forward record: no scan arm for {asof}: {exc}")
 
+    trials: dict[str, dict[str, Any]] = {}
+    if champion is not None and spread:
+        try:
+            trials[SPREAD] = trial_entry(champion, provider, spread, SPREAD, records, asof)
+        except Exception as exc:  # noqa: BLE001 - a trial must not lose the day
+            logger.warning(f"Forward record: no {SPREAD} trial for {asof}: {exc}")
+
     # Only what is needed to score: the replay's other names stay out of the row.
     keep = set(bars) | ((set(pool) | scan_held) & set(every))
     previous = records[-1].asof if records else None
@@ -370,7 +403,8 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
                 source=getattr(provider, "name", type(provider).__name__),
                 commit=_git_commit(), symbols=sorted(symbols), shortlist=picks,
                 pool=sorted(set(pool) & set(every)), seed=SEED,
-                gbpusd=pounds_rate(provider, asof), uk_rate=uk_bank_rate())
+                gbpusd=pounds_rate(provider, asof), uk_rate=uk_bank_rate(),
+                trials=trials)
     from trading_ai.storage.chain import verify_audit_log
     head = verify_audit_log(engine).head or ""
-    return RecordResult(asof, {n: a["orders"] for n, a in arms.items()}, head)
+    return RecordResult(asof, {n: a["orders"] for n, a in arms.items()}, head, trials)
