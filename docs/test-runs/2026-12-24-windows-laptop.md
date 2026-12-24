@@ -52,6 +52,7 @@ and no errors.
 
 Each used up to 0.28 GB. The whole machine peaked at 95.5% processor use, with at least 1.43 GB
 free. 
+
 ### Longer runs
 
 `--cycles 40000 --restart-every 250` on `a921ee3`, side by side:
@@ -66,6 +67,9 @@ free.
   decimals. An invented price fell to about $0.016, orders reached 272,738 shares, and the two
   drifted apart by up to 2.65 cents. `PaperBroker` now rounds the same way. The replay figures
   below did not change at the precision shown.
+  Seed 22 repeated with the fix (`4c3e321`, 40,000 cycles, 2418 s) passed, with no drift at any
+  snapshot and no two fills of a symbol at the same time. It was not an exact repeat: the practice
+  broker's slippage is random and `--seed` does not control it.
 * **Memory:** use levelled off within about half an hour. On Linux it stayed flat when the test's
   simulated restarts were turned off and grew faster with more of them. A real restart is a new
   process. These runs do not cover days of running.
