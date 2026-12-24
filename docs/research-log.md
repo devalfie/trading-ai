@@ -946,6 +946,71 @@ FTSE and Nikkei series leave out dividends (for the engine and the holding
 comparison alike). German prices before 1999 carry no currency move. Costs are
 the usual 5 bps commission and 2 bps slippage.
 
+## R-10 — Old choices, nearby settings and removable parts, on the corrected replay, 2026-12-24
+
+**Read first.** These replays ran on pandas 3.0.5, not the pinned 3.1.2. On the same commit TUNE gives
+Sharpe 0.51 (104 trades) with 3.0.5 and 0.63 (103 trades) with the pinned lock file. Compare rows with
+each other, not with `bench/main.json`; a re-run on the pinned versions has not finished.
+
+**Setup.** Real replays with stops counted during the day, main 0ab7025, the three arena tuning
+suites (tech4, etf, crisis: 9 windows). No HOLDOUT, HOLDOUT2 or 2023-26 run. 27 variants. Pass
+marks were written before the sensitivity and removal results: a setting is *fragile* if a nearby
+value moves mean Sharpe by more than 0.15 or the mean worst fall by more than 0.5 points; a part is
+*removable* if without it mean Sharpe is at least today's minus 0.02, no suite loses more than 0.10,
+the mean worst fall is no more than 0.2 points deeper and the single worst no more than 0.5.
+The re-check of old choices had no pass mark set in advance.
+
+**Today: mean Sharpe 0.14, mean worst fall -3.9%, worst -9.8%.** Most single changes move Sharpe by
+0.1 to 0.2 either way, which is as large as the thing being measured. Treat small gains as noise.
+
+Older choices:
+
+| choice | alternative: mean Sharpe / mean worst fall | holds? |
+|---|---|---|
+| no new short trades | shorts on: -0.14 / -6.1% | yes, clearly |
+| price action has no vote | weight 0.07: 0.09 / -3.8% | yes |
+| 7.5% cap per trade | 5%: 0.19 / -3.0% (shallower in 8 of 9, same mean yearly return) | open: Alfie's call |
+| 55% confidence floor | 50%: 0.18 / -3.9%; 60%: -0.07 / -3.8% | not settled |
+| 0.15 signal threshold | 0.10: 0.30 / -3.9%; 0.20: 0.06 / -3.8% (0.05: 0.14, 0.125: 0.26, older main) | not changed |
+
+**The cap, plainly.** At 7.5% a trade the engine earned the same average yearly return as at 5%
+(0.24%) and fell further (-3.9% against -3.0% on average, -9.8% against -7.6% at worst). Part of the
+Sharpe gap is one window (stocks 2020-22) where the loss breaker stops the 7.5% run; tech4 alone
+earns more at 7.5% (1.16% against 0.78% a year). Nothing was changed.
+
+A lower threshold also rescales confidence, so it lowers the bar to buy; not taken (conductor).
+
+Nearby settings (mean Sharpe / mean worst fall):
+
+| setting | lower | higher | verdict |
+|---|---|---|---|
+| stop distance x0.75, x1.25 | 0.06 / -3.6% | 0.12 / -3.2% | fragile on the fall |
+| target distance x0.75, x1.25 | 0.04 / -3.3% | 0.05 / -4.2% | fragile on the fall |
+| 12-month momentum lookback 189, 315 days | 0.14 / -3.5% | -0.04 / -3.9% | fragile |
+| threshold 0.10, 0.20 | 0.30 | 0.06 | fragile (just) |
+| confidence floor 50%, 60% | 0.18 | -0.07 | fragile |
+| hit-rate horizon 3, 10 days | 0.26 | 0.11 | holds |
+| hit-rate history 70, 200 days | 0.14 | 0.13 | does nothing |
+
+Parts removed one at a time (mean Sharpe / mean worst fall):
+
+| without | result | removable? |
+|---|---|---|
+| trend score | -0.04 / -4.3% | no |
+| 12-month momentum | -0.07 / -4.5% | no |
+| per-regime stop and target distances (one rule) | 0.10 / -4.5% | no |
+| source hit-rate weighting | 0.15 / -4.1% | no (tech4 -0.11) |
+| statistical edge | 0.14 / -4.0% | no (crisis -0.12) |
+| volume score | 0.27 / -3.8% | passes |
+| momentum score (RSI and friends) | 0.20 / -3.8% | passes |
+| agreement shrink | 0.15 / -3.8% | passes |
+| high-volatility veto | 0.14 / -3.9% (same trades) | passes: it did nothing here |
+
+**Verdict: nothing changed.** Trend and 12-month momentum carry what little there is. The volume
+score, momentum score, agreement shrink and volatility veto pass the removal mark one at a time;
+removing several together is untested. Scripts: project files `research/meta_label/` (re-check) and
+`research/robustness/`.
+
 ## U-06 — Is U-05 more than this one list? 2026-12-24
 
 Pass mark written before computing: the same comparison on the 24 random 8-fund lists of U-01
