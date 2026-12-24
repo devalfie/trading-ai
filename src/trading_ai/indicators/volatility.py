@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from trading_ai.core.exceptions import InsufficientDataError
+from trading_ai.indicators import arrays as ar
 from trading_ai.indicators.cache import memoize
 
 
@@ -34,13 +35,8 @@ def atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     ATR = Wilder EMA of TR over period bars.
     """
     _require_bars(df, period + 1, f"ATR({period})")
-    tr = pd.concat([
-        df["high"] - df["low"],
-        (df["high"] - df["close"].shift()).abs(),
-        (df["low"]  - df["close"].shift()).abs(),
-    ], axis=1).max(axis=1)
-
-    return tr.ewm(alpha=1 / period, adjust=False).mean().rename(f"atr_{period}")
+    tr = ar.true_range(ar.values(df, "high"), ar.values(df, "low"), ar.values(df, "close"))
+    return pd.Series(ar.ewm_mean(tr, alpha=1 / period), index=df.index, name=f"atr_{period}")
 
 
 def atr_pct(df: pd.DataFrame, period: int = 14) -> pd.Series:
@@ -68,12 +64,14 @@ def bollinger_bands(
       bb_width: band width / mid (squeeze indicator)
     """
     _require_bars(df, period, f"BB({period},{std_dev})")
-    mid   = df[col].rolling(period).mean()
-    std   = df[col].rolling(period).std()
+    price = ar.values(df, col)
+    mid   = ar.rolling_mean(price, period)
+    std   = ar.rolling_std(price, period)
     upper = mid + std_dev * std
     lower = mid - std_dev * std
-    width = (upper - lower) / mid
-    pct_b = (df[col] - lower) / (upper - lower)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        width = (upper - lower) / mid
+        pct_b = (price - lower) / (upper - lower)
 
     return pd.DataFrame({
         "bb_upper": upper,
@@ -123,8 +121,8 @@ def keltner_channels(
     Returns columns: kc_upper, kc_mid, kc_lower
     """
     _require_bars(df, max(ema_period, atr_period) + 1, "KeltnerChannels")
-    mid   = df["close"].ewm(span=ema_period, adjust=False).mean()
-    a     = atr(df, atr_period)
+    mid   = ar.ewm_mean(ar.values(df, "close"), span=ema_period)
+    a     = atr(df, atr_period).to_numpy()
     return pd.DataFrame({
         "kc_upper": mid + multiplier * a,
         "kc_mid":   mid,
@@ -171,9 +169,11 @@ def historical_volatility(
     annualise_factor : 252 for daily bars, 52 for weekly, 365 for crypto
     """
     _require_bars(df, period + 1, f"HV({period})")
-    log_ret = np.log(df["close"] / df["close"].shift())
-    hv = log_ret.rolling(period).std() * np.sqrt(annualise_factor) * 100
-    return hv.rename(f"hv_{period}")
+    close = ar.values(df, "close")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        log_ret = np.log(close / ar.shift(close))
+    hv = ar.rolling_std(log_ret, period) * np.sqrt(annualise_factor) * 100
+    return pd.Series(hv, index=df.index, name=f"hv_{period}")
 
 
 def volatility_regime(df: pd.DataFrame, period: int = 20, z_window: int = 252) -> pd.Series:
@@ -216,17 +216,18 @@ def squeeze_momentum(
     bb = bollinger_bands(df, bb_period, bb_std)
     kc = keltner_channels(df, kc_period, kc_period, kc_mult)
 
-    squeeze = (bb["bb_upper"] < kc["kc_upper"]) & (bb["bb_lower"] > kc["kc_lower"])
+    squeeze = ((bb["bb_upper"].to_numpy() < kc["kc_upper"].to_numpy())
+               & (bb["bb_lower"].to_numpy() > kc["kc_lower"].to_numpy()))
 
     # Momentum oscillator (delta bars)
-    highest_high = df["high"].rolling(mom_period).max()
-    lowest_low   = df["low"].rolling(mom_period).min()
+    close        = ar.values(df, "close")
+    highest_high = ar.rolling_max(ar.values(df, "high"), mom_period)
+    lowest_low   = ar.rolling_min(ar.values(df, "low"), mom_period)
     mid_hl       = (highest_high + lowest_low) / 2
-    momentum_raw = df["close"] - (mid_hl + df["close"].ewm(span=mom_period, adjust=False).mean()) / 2
-    momentum_smooth = momentum_raw.ewm(span=mom_period, adjust=False).mean()
+    momentum_raw = close - (mid_hl + ar.ewm_mean(close, span=mom_period)) / 2
+    momentum_smooth = ar.ewm_mean(momentum_raw, span=mom_period)
 
-    mom_color = pd.Series(1, index=df.index)
-    mom_color[momentum_smooth < momentum_smooth.shift()] = -1
+    mom_color = np.where(momentum_smooth < ar.shift(momentum_smooth), -1, 1).astype(np.int64)
 
     return pd.DataFrame({
         "squeeze":   squeeze,

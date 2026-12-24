@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# A new push to a pull request replaces its older run, so it doesn't queue behind it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,10 +33,14 @@ jobs:
       - name: Type check with mypy (advisory until remaining errors are fixed)
         run: mypy src/
         continue-on-error: true
+      # Coverage slows the tests and only 3.12's is uploaded, so only 3.12 measures it.
       - name: Run tests
         env:
           TRADING_AI_DATA_PROVIDER: synthetic
-        run: pytest tests/ --cov=src/trading_ai --cov-report=xml
+          COVERAGE_CORE: ${{ matrix.python-version == '3.12' && 'sysmon' || 'ctrace' }}   # sysmon is much cheaper
+        run: >-
+          pytest tests/ -n auto
+          ${{ matrix.python-version == '3.12' && '--cov=src/trading_ai --cov-report=xml' || '--no-cov' }}
       - name: Upload coverage
         if: matrix.python-version == '3.12'
         uses: codecov/codecov-action@v4
@@ -58,7 +67,22 @@ jobs:
       - name: Run tests
         env:
           TRADING_AI_DATA_PROVIDER: synthetic
-        run: pytest tests/ --no-cov -q
+        run: pytest tests/ -n auto --no-cov -q
+
+  # Its own job so it runs beside the Windows tests instead of after them.
+  windows-install:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # the update test below needs real history
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       # The runner is an administrator, so the one-line installer can be run for real:
       # it builds .venv, registers the task and starts the engine.
       - name: Install, run and stop the scheduled task

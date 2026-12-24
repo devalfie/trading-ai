@@ -29,6 +29,7 @@ import pandas as pd
 from loguru import logger
 
 from trading_ai.core.models import MarketRegime
+from trading_ai.indicators import arrays as ar
 from trading_ai.indicators.trend import adx, ema
 from trading_ai.indicators.volatility import (
     historical_volatility,
@@ -121,8 +122,9 @@ class RuleBasedRegimeDetector(AbstractRegimeDetector):
 
         # ── Volatility ───────────────────────────────────────
         try:
-            hv = historical_volatility(df, 20)
-            hv_z = float(((hv - hv.rolling(252).mean()) / hv.rolling(252).std()).iloc[-1])
+            hv = historical_volatility(df, 20).to_numpy()
+            with np.errstate(divide="ignore", invalid="ignore"):
+                hv_z = float((hv[-1] - ar.rolling_mean(hv, 252)[-1]) / ar.rolling_std(hv, 252)[-1])
         except Exception:
             hv_z = 0.0
 

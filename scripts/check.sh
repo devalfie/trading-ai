@@ -160,7 +160,7 @@ SUITES=(tests/unit tests/e2e)
 # and the backtest integrity checks also cover a baseline strategy.
 [[ $FULL == 1 ]] && export TRADING_E2E_RUN_CYCLES="${TRADING_E2E_RUN_CYCLES:-300}" \
   TRADING_E2E_FULL_BACKTEST="${TRADING_E2E_FULL_BACKTEST:-1}"
-run "pytest (${SUITES[*]})" "$PY" -m pytest -q --no-cov --disable-warnings -p no:cacheprovider "${SUITES[@]}"
+run "pytest (${SUITES[*]})" "$PY" -m pytest -q -n auto --no-cov --disable-warnings -p no:cacheprovider "${SUITES[@]}"
 
 if [[ -f scripts/export_openapi.py ]]; then
   step "OpenAPI + Android contract snapshots current"
