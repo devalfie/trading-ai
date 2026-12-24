@@ -591,6 +591,33 @@ IBS unchanged on 12 fixed cells (US 1993-2004, FTSE, DAX, Nikkei, to 2022), in p
 Rate with a random-timing test. 3 of 12 worked; 8 were needed. **Verdict: dropped.** Table and the
 UK question in research/real_records/README.md.
 
+## R9-07 — Simpler composite scores, and source weights rebuilt from the bars, 2026-12-24
+
+**Round 1, fixed before running.** Source weights held fixed (adaptive weighting off), alone and
+with momentum, volume, stat_edge or tsmom removed, and trend + tsmom only, on the old close-only
+stop replay. Nine arena
+tuning periods, mean Sharpe (today 0.46): fixed 0.39, no momentum 0.34, no volume 0.43, no stat_edge
+0.31, no tsmom 0.31, trend + tsmom 0.20. **None kept.**
+
+**Flaw found.** The per-source hit-rates lived in memory, so a restarted engine weighed sources
+neutrally until it had seen weeks of new bars. On tech-4 2006-08, a just-restarted engine chose a
+different action from a long-running one on 66 of the 384 symbol-days where either wanted to buy.
+
+**Change.** The hit-rates are now rebuilt from the last 140 bars at every decision, so they depend
+on the bars alone. A restart, and a cooldown that skips a day, no longer change the answer.
+
+Measured on the replay with stops during the day (L-01):
+
+| mean Sharpe / worst fall | before | after |
+|---|---|---|
+| tech-4 2001-08 | 0.64 / -4.4% | 0.63 / -4.4% |
+| 10 ETFs and 20 stocks, 2006-08 and 2020-22 | -0.17 / -9.8% | -0.14 / -9.8% |
+| nine periods together | 0.13 | 0.15 |
+| one holdout run, 2009-13 | 0.79 / -2.6% | 0.82 / -2.6% |
+| same run, indexes 2013-17 | 0.05 / -2.3% | 0.02 / -2.3% |
+
+This is a reliability fix, not an edge: the differences are all noise.
+
 ## L-01 — Live against the replay: stops during the day, 2026-12-24
 
 The live loop sold on stops and targets touched at any minute; every replay sold only at the daily

@@ -75,9 +75,9 @@ def test_vol_target_sizes_inverse_to_volatility():
 def test_tsmom_component_sign_follows_trend():
     up, down = make_trending_ohlcv(400, "up"), make_trending_ohlcv(400, "down")
     gen = SignalGenerator("X")
-    assert gen._tsmom_score(up) > 0.5
-    assert gen._tsmom_score(down) < -0.5
-    assert gen._tsmom_score(up.tail(100)) is None
+    assert gen._tsmom_series(up).iloc[-1] > 0.5
+    assert gen._tsmom_series(down).iloc[-1] < -0.5
+    assert pd.isna(gen._tsmom_series(up.tail(100)).iloc[-1])
 
 
 def test_trend_filter_blocks_counter_trend_signals():
