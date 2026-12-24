@@ -914,3 +914,9 @@ small in money and a single market gives few trades, especially in 2019-22. The
 FTSE and Nikkei series leave out dividends (for the engine and the holding
 comparison alike). German prices before 1999 carry no currency move. Costs are
 the usual 5 bps commission and 2 bps slippage.
+
+## U-06 — Is U-05 more than this one list? 2026-12-24
+
+Pass mark written before computing: the same comparison on the 24 random 8-fund lists of U-01
+(already replayed, no new runs). The engine's timing counts as real only if it beats holding the
+list in both periods on at least 18 of the 24.
