@@ -762,6 +762,92 @@ both periods contain a commodity boom. It was also the best of 6 lists, so its f
 - Replays used signals computed once per bar (tech-4 take-everything 0.61 against the bench's
   0.64), on main before PR 188. Scripts: project files `research/meta_label/`.
 
+## U-02 — Only the strongest few of the eight funds, 2026-12-24
+
+Pass marks written before the first run (script `research/experiments/universe/strongest.py`).
+
+Change tried: the engine may open a fund only while it is among the K strongest of the list by
+its return over the last L days (held funds are still managed as usual). K = 2, 3, 4 and
+L = 126, 252: 6 variants, each on the 8 funds and on 7 without DBC, plus the 7 ungated: 13 new
+variants (21 counting U-01).
+
+A variant passes only if all hold, on 2006-03..2008-12 and 2020-02..2022-12:
+
+1. 8 funds: Sharpe above the ungated 8 funds in both periods.
+2. 8 funds: average Sharpe above at least 19 of 20 gates that pick the K at random.
+3. 7 funds (no DBC): Sharpe above AAPL, MSFT in both periods, and above Bank Rate in pounds.
+
+No 2009-17 or 2023-26 prices are traded.
+
+**Result: dropped.** No gate beat the ungated 8 funds in both periods (best: top 2 of 126 days,
+Sharpe 0.88 and 0.19 against 0.83 and 0.41), so mark 1 failed for all 6 and the random gates were
+not run. Without DBC the ungated list fell to 0.31 and -0.04, and all 6 gated versions were lower
+still or no better (0.10 to 0.38, then -0.65 to -0.15). The 8-fund lead in U-01 is mostly DBC.
+
+## U-03 — UK-listed stand-ins for the eight funds, 2026-12-24
+
+Data check only, no engine run. Marks set before looking: on Yahoo's daily history a London line is
+trustworthy if it (a) misses under 2% of London trading days over its whole history, (b) has monthly
+returns correlating over 0.95 with its US fund (0.90 where the index differs) and (c) has no unit
+glitch (a day over 20% that the US fund did not have).
+
+**Result.** US dollar lines that pass all three marks:
+
+| US fund | London line | History from | Monthly correlation |
+|---|---|---|---|
+| SPY | CSPX.L | 2010-09 | 0.965 |
+| EFA | EXUS.L (world ex US, so includes Canada) | 2024-03 | 0.978 |
+| EEM | EIMI.L | 2014-05 | 0.983 |
+| IEF | IDTM.L | 2009-01 | 0.973 |
+| TLT | IDTL.L | 2015-01 | 0.984 |
+| GLD | IGLN.L | 2011-04 | 0.987 |
+| VNQ | IDUP.L | 2009-01 | 0.960 |
+
+DBC has no passing stand-in: CMOD.L and ICOM.L correlate 0.886 and 0.887 (a different commodity
+index), and AIGC.L (0.924) hardly trades. Several pence-quoted lines have unit glitches (SGLN, IUSP,
+IBTM), so use the dollar lines. Caveat: mark (a) compared London lines with each other. Against
+NYSE days the last year shows 6 to 8 gaps per line: UK holidays, plus 18, 21 and 23 December, which
+are Yahoo's. So the history is good enough to study, and the newest days are not reliable enough to
+record from. London lines start in 2009 or later, so they cannot be used on the 2006-08 window.
+
+## U-04 — Calm stocks instead of the most traded, 2026-12-24
+
+Pass marks written before the first run (script `research/experiments/universe/calm.py`).
+
+One new variant (22 counting U-01 and U-02): of the 200 most traded S&P 500 members on each
+window's first day, trade the 20 whose daily returns varied least over the year before. Passes only
+if: Sharpe above AAPL, MSFT in both periods (0.39, 0.09); average Sharpe above at least 15 of 16
+random 20-stock picks from the same 200; deepest fall no worse than 4.2%. Membership is point in
+time; companies with no prices in the corpus are missing, which flatters all 17 lists alike.
+
+**Result: dropped.** The calm 20 made Sharpe -0.38 and -0.25 (falls -6.4% and -5.6%), 3.0 and 1.1
+points a year behind Bank Rate, and its average beat only 5 of the 16 random picks. All three
+marks failed. Large-stock lists have now lost to AAPL, MSFT however they were picked, but that
+pair was chosen with hindsight and most random 20-stock lists lost money too.
+
+## U-05 — The engine on the eight funds against just holding them, 2026-12-24
+
+Pass mark written before computing (script `research/experiments/universe/hold.py`). No engine
+run and no new list: the U-01 replay against equal weights of the same 8 funds, rebalanced
+daily, the rest in US cash, sized so its deepest fall equals the engine's. Passes only if the
+engine is ahead in both periods.
+
+**Result: ahead on this list, after two corrections made once first figures were seen.** (1) As
+first computed the engine lost in both periods: the basket's spare cash earned interest and the
+engine's none. (2) The next version said the paper engine earns no interest. That was wrong: the
+built-in paper account sweeps idle cash into T-bills by default (PR 156); Alpaca paper does not,
+and the replay used here does not credit it. So the figures below add the sweep to the replay,
+and give the held basket the same terms: 5% of equity never swept, T-bill rate less a 0.09% fund
+fee, 2 bps on each change.
+
+| Period | Engine: trading + interest | Held basket, same worst fall | Cash alone, all of it |
+|---|---|---|---|
+| 2006-08 | +4.6% a year (+1.9 trading, +2.7 interest) | +3.1% | +3.5% |
+| 2020-22 | +1.2% (+0.7 trading, +0.6 interest) | +0.9% | +0.8% |
+
+Without any interest the engine made +1.9% and +0.7%, less than cash alone in both periods. With
+it, it beat holding the eight funds by 1.5 points in 2006-08 and 0.3 in 2020-22.
+
 ## C-01 — Several strategies side by side, and sizing by normal movement, 2026-12-24
 
 Tuning years only (arena suites tech4 and etf, five windows: 2001-08, 2006-08 and
@@ -859,6 +945,28 @@ small in money and a single market gives few trades, especially in 2019-22. The
 FTSE and Nikkei series leave out dividends (for the engine and the holding
 comparison alike). German prices before 1999 carry no currency move. Costs are
 the usual 5 bps commission and 2 bps slippage.
+
+## U-06 — Is U-05 more than this one list? 2026-12-24
+
+Pass mark written before computing: the same comparison on the 24 random 8-fund lists of U-01
+(already replayed, no new runs). The engine's timing counts as real only if it beats holding the
+list in both periods on at least 18 of the 24.
+
+**Result: failed.** The engine beat holding the list in both periods on 6 of 24 random lists
+(mark: 18). By period it was ahead on 12 and 10, with a median of +0.1 and -0.3 points a year. So
+U-05 is a property of this list, not evidence that the engine times funds better than holding.
+
+## U-07 — Eight funds picked for moving differently, 2026-12-24
+
+Pass mark written before the run (script `research/experiments/universe/unlike.py`). One new
+variant: on each window's first day, from the ETFs with 200 days of earlier prices, start with the
+pair whose daily returns were least correlated over the year before, then add the fund with the
+lowest average absolute correlation with those chosen, up to 8. Passes only if: Sharpe above AAPL,
+MSFT in both periods, and average Sharpe above at least 22 of the 24 random lists of U-01.
+
+**Result: dropped.** 2006-08: AGG GLD LQD SHY VNQ XLE XLV XLY, Sharpe -0.49. 2020-22: DBC EEM SLV
+TIP USO VNQ XLP XLU, Sharpe 0.60, carried by oil, commodities and silver. The average, 0.06, beat
+8 of the 24 random lists (mark: 22).
 
 ## X-04 — Stop-losses re-tested with daytime stops, and a far day stop, 2026-12-24
 
