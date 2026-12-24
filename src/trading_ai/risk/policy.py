@@ -92,6 +92,22 @@ def clamp(name: str, value: float, ceiling: float) -> float:
     return value
 
 
+# Money and prices are floats, so a loss of exactly 2% can compute as
+# 0.019999999999999997. A limit that has been reached must count as reached.
+_ROUNDING = 1e-9
+
+
+def reached(value: float, limit: float) -> bool:
+    """``value >= limit``, with rounding going to the side that stops trading."""
+    return value >= limit - _ROUNDING
+
+
+def stop_crossed(long: bool, price: float, stop: float) -> bool:
+    """Whether ``price`` is at or through a protective stop (rounding sells)."""
+    slack = abs(stop) * 1e-12
+    return price <= stop + slack if long else price >= stop - slack
+
+
 def clamp_params(params: RiskParameters) -> RiskParameters:
     """RiskParameters with every value brought inside the envelope."""
     ceilings = {
