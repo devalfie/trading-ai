@@ -663,3 +663,43 @@ The engine adds nothing over holding a little of a share fund with the rest in c
 
 Engine rows before 2026-12-24 elsewhere in this log used close-only stops and were not re-run.
 
+
+## C-01 — Several strategies side by side, and sizing by normal movement, 2026-12-24
+
+Tuning years only (arena suites tech4 and etf, five windows: 2001-08, 2006-08 and
+2020-22). No holdout was read. 42 variants. **Nothing replaces today's engine.**
+
+**How related the strategies are** (average daily correlation of returns over
+cash): the composite moves with 12-1 momentum (0.51) and the 200-day average
+(0.54), much less with a 20/50 moving-average cross (0.21) and RSI dip buying
+(0.04). RSI lost in most windows, so being unrelated did not make it useful.
+
+**Separate pots** (30 weighted mixes of the five, worked out from their separate
+runs). Mixes holding the cross were steadier: composite plus cross, half each,
+had a mean Sharpe over cash of 0.15 against -0.10 for the composite alone. But on
+tech4, the bench TUNE years, it was 0.21 against 0.56. The engine also has no
+separate pots, so this is not something it can do today.
+
+**One account** (any strategy may open a trade), Sharpe without the cash charge:
+
+| live strategies | tech4 | mean of five | worst fall | invested |
+|---|---:|---:|---:|---:|
+| composite (today) | 0.64 | -0.01 | -9.7% | 10% |
+| + cross | 0.38 | 0.04 | -8.8% | 12% |
+| + cross + momentum | 0.58 | 0.15 | -13.5% | 22% |
+| momentum + cross | 0.40 | 0.10 | -12.1% | 21% |
+
+All score lower than today on tech4. The one with the best mean also falls
+further and holds twice as much. None is clearly above cash.
+
+**Sizing by normal movement.** Today's sizer is meant to do this, but its
+movement-based size only falls below the 7.5% cap when a share's daily range is
+about 7% of its price or more, so in practice nearly every trade is the flat
+cap. Making positions shrink from a 1.5%, 2% or 3% daily range down did no better
+than simply making every position smaller by a similar amount.
+
+**Read the 2020-22 stock window with care.** At full size the 3% daily-loss
+breaker trips early in 2020, stays latched and the run stops trading. Anything
+that trades a little smaller avoids the trip and looks much better for that
+reason alone. Without that window, smaller and movement-based sizes score about
+the same as today.
