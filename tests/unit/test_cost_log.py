@@ -146,10 +146,15 @@ def test_kill_and_lost_reply_sales_carry_the_last_mark() -> None:
     assert sent[-1] == ("sell", pytest.approx(101.0, rel=0.01))
 
     lost = Order("AAPL", OrderSide.SELL, 1)          # settled later, never priced
-    eng._close_marks = {"AAPL": 99.0}
+    eng._close_marks = {"AAPL": (99.0, time.monotonic())}
     broker.settle_unknown = lambda: [(lost, True)]  # type: ignore[attr-defined]
     eng.settle_unknown()
     assert sent[-1] == ("sell", 99.0)
+
+    eng._close_marks = {"AAPL": (42.0, time.monotonic() - 3600)}   # an earlier sale's
+    lost = Order("AAPL", OrderSide.SELL, 1)
+    eng.settle_unknown()
+    assert sent[-1] == ("sell", None)
 
 
 def test_kill_ignores_a_stale_mark() -> None:
