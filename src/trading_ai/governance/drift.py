@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -109,13 +109,13 @@ def _problems(paper: Mapping[str, float], tested: Mapping[str, float],
     for sym in sorted(set(paper) | set(tested)):
         have, want = paper.get(sym, 0.0), tested.get(sym, 0.0)
         if abs(want) >= HELD and abs(have) < ABSENT:
-            out.append(f"the tested engine holds {sym} ({want:.0%}) and the paper account does not")
+            out.append(f"the tested engine holds {sym} ({want:.0%}) and the account does not")
         elif abs(have) >= HELD and abs(want) < ABSENT:
-            out.append(f"the paper account holds {sym} ({have:.0%}) and the tested engine does not")
+            out.append(f"the account holds {sym} ({have:.0%}) and the tested engine does not")
         elif abs(have - want) > WEIGHT_GAP:
-            out.append(f"{sym} is {have:.0%} of the paper account but {want:.0%} in the test")
+            out.append(f"{sym} is {have:.0%} of the account but {want:.0%} in the test")
     if abs(made - expected) > RETURN_GAP:
-        out.append(f"the day's result was {made:+.1%} on paper and {expected:+.1%} in the test")
+        out.append(f"the day's result was {made:+.1%} in the account and {expected:+.1%} in the test")
     return tuple(out)
 
 
@@ -191,27 +191,44 @@ def trading_alone(strategy_id: str) -> bool:
     return [s.id for s in trading] == [strategy_id] and trading[0].capital_budget == 1.0
 
 
+@dataclass(frozen=True)
+class Tracking:
+    """What the comparison found. The gate and demotion read it differently: a gate
+    needs complete, undrifted evidence, demotion acts on whatever bad news there is."""
+
+    days: Mapping[date, tuple[float, float]] = field(default_factory=dict)   # (paper, tested)
+    drifted: int = 0
+    why_not: str | None = None          # why the gate gets no number
+
+    @property
+    def drifting(self) -> str | None:
+        """Said when enough compared days show drift to act on."""
+        if len(self.days) < MIN_MATCHED or self.drifted <= MAX_DRIFT_SHARE * len(self.days):
+            return None
+        return (f"The account drifted from the test on {self.drifted} of "
+                f"{len(self.days)} days.")
+
+
 def tracking(db: Engine, book: str, strategy_id: str, since: datetime,
-             now: datetime) -> tuple[dict[date, tuple[float, float]] | None, str | None]:
-    """({day: (paper, tested)}, None), or (None, why there is no number)."""
+             now: datetime) -> Tracking:
     try:
         if not trading_alone(strategy_id):
-            return None, "Only a strategy trading the whole account alone can be compared."
+            return Tracking(why_not="Only a strategy trading the whole account alone can be "
+                                    "compared.")
         days = [d for d in compare(db, book) if since.date() < d.day <= now.date()]
         expected = _market_days(since.date() + timedelta(days=1), now.date() - timedelta(days=1))
     except Exception as exc:  # noqa: BLE001 - unknown is not a pass
         logger.error(f"drift: cannot compare {strategy_id}: {exc}")
-        return None, "The paper account could not be compared with the test."
+        return Tracking(why_not="The paper account could not be compared with the test.")
+    found = Tracking({d.day: (d.paper, d.tested) for d in days},
+                     sum(bool(d.problems) for d in days))
+    why = None
     if len(days) < MIN_MATCHED:
-        return None, f"Only {len(days)} of the {MIN_MATCHED} days needed have been compared."
-    if len(days) < MIN_COVERAGE * expected:
-        return None, (f"Only {len(days)} of {expected} market days could be compared; "
-                      "the engine or the record was not running on the rest.")
-    drifted = sum(bool(d.problems) for d in days)
-    if drifted > MAX_DRIFT_SHARE * len(days):
-        return None, (f"The paper account drifted from the test on {drifted} of "
-                      f"{len(days)} days.")
-    return {d.day: (d.paper, d.tested) for d in days}, None
+        why = f"Only {len(days)} of the {MIN_MATCHED} days needed have been compared."
+    elif len(days) < MIN_COVERAGE * expected:
+        why = (f"Only {len(days)} of {expected} market days could be compared; "
+               "the engine or the record was not running on the rest.")
+    return replace(found, why_not=why or found.drifting)
 
 
 def _market_days(first: date, last: date) -> int:
@@ -225,11 +242,12 @@ def _market_days(first: date, last: date) -> int:
 
 
 # ── the alert ───────────────────────────────────────────────
-def latest_paper_book(db: Engine) -> str | None:
+def latest_book(db: Engine, mode: str) -> str | None:
+    """The book most recently saved by a ``paper`` or ``live`` run."""
     from trading_ai.storage import schema as s
     snaps, runs = s.balance_snapshots, s.runs
     query = (select(snaps.c.book).join(runs, runs.c.run_id == snaps.c.run_id)
-             .where(runs.c.mode == "paper").order_by(snaps.c.id.desc()).limit(1))
+             .where(runs.c.mode == mode).order_by(snaps.c.id.desc()).limit(1))
     with db.connect() as conn:
         row = conn.execute(query).first()
     return str(row.book) if row else None
@@ -237,17 +255,24 @@ def latest_paper_book(db: Engine) -> str | None:
 
 def check_and_alert(db: Engine, notify: Callable[[str, str], Any]) -> str | None:
     """
-    Alert when the newest compared days all drifted. Returns the message sent,
-    or None. One alert per run of drifting days.
+    Alert when the newest compared days of the paper or the live account all
+    drifted. Returns what was sent, or None. One alert per run of drifting days.
     """
+    sent = []
+    for mode in ("live", "paper"):
+        book = latest_book(db, mode)
+        message = _alert_for(db, book, mode, notify) if book else None
+        if message:
+            sent.append(message)
+    return "\n".join(sent) or None
+
+
+def _alert_for(db: Engine, book: str, mode: str,
+               notify: Callable[[str, str], Any]) -> str | None:
     from trading_ai.funding.store import FundingStore
 
-    book = latest_paper_book(db)
-    if book is None:
-        return None
-    days = compare(db, book)
     streak: list[Day] = []
-    for day in reversed(days):
+    for day in reversed(compare(db, book)):
         if not day.problems:
             break
         streak.insert(0, day)
@@ -256,11 +281,13 @@ def check_and_alert(db: Engine, notify: Callable[[str, str], Any]) -> str | None
     store, target = FundingStore(db), f"{book}:{streak[0].day.isoformat()}"
     if any(e["target"] == target for e in store.audit_entries(1000, ALERT_ACTION)):
         return None
-    message = (f"Since {streak[0].day:%d %b} the paper account has not done what the tested "
+    name = "real-money" if mode == "live" else "paper"
+    message = (f"Since {streak[0].day:%d %b} the {name} account has not done what the tested "
                f"engine would: {'; '.join(streak[-1].problems[:3])}. Price differences do not "
                "explain this.")
     logger.warning(message)
-    if notify("Paper trading has drifted from the test", message) is False:
+    title = f"{name.capitalize()} trading has drifted from the test"
+    if notify(title, message) is False:
         return None                 # not delivered: try again after the next record
     store.audit("engine", ALERT_ACTION, "ok", target=target, problems=list(streak[-1].problems))
     return message

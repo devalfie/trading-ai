@@ -31,6 +31,7 @@ def at(day: date, hour: int = 22) -> datetime:
 
 
 def build(url: str, monkeypatch: pytest.MonkeyPatch, *, stop_copying: int = DAYS,
+          mode: str = "paper",
           skip: set[int] = frozenset(), lead: int = 0) -> Any:  # type: ignore[assignment]
     """A record, and a paper account that holds exactly what the test holds until
     day ``stop_copying``, after which it sits in cash."""
@@ -43,7 +44,7 @@ def build(url: str, monkeypatch: pytest.MonkeyPatch, *, stop_copying: int = DAYS
     cash, qty, capital = 1000.0, 0.0, 1000.0
     with db.begin() as conn:
         conn.execute(insert(s.runs).values(
-            run_id="r", broker="paper", mode="paper", book=BOOK, symbols="AAPL,MSFT",
+            run_id="r", broker="paper", mode=mode, book=BOOK, symbols="AAPL,MSFT",
             initial_capital=capital, started_at=at(records[0].asof)))
         for i, rec in enumerate(records):
             ahead = min(i + lead, len(records) - 1)
@@ -115,15 +116,15 @@ def test_an_alert_that_was_not_delivered_is_tried_again(
 def test_missing_days_fail(url: str, monkeypatch: pytest.MonkeyPatch,
                            setup: dict[str, Any], why: str) -> None:
     db = build(url, monkeypatch, **setup)
-    matched, reason = drift.tracking(db, BOOK, "composite", since(), NOW)
-    assert matched is None and why in (reason or "")
+    found = drift.tracking(db, BOOK, "composite", since(), NOW)
+    assert why in (found.why_not or "")
 
 
 def test_nothing_to_compare_fails(url: str) -> None:
     db = TradingStore(url).engine
-    matched, reason = drift.tracking(db, BOOK, "composite", NOW - timedelta(days=60), NOW)
-    assert matched is None and "0 of the" in (reason or "")
-    assert drift.tracking(db, BOOK, "ma_cross_20_50", since(), NOW)[0] is None
+    found = drift.tracking(db, BOOK, "composite", NOW - timedelta(days=60), NOW)
+    assert not found.days and "0 of the" in (found.why_not or "")
+    assert drift.tracking(db, BOOK, "ma_cross_20_50", since(), NOW).why_not
     assert drift.check_and_alert(db, lambda *a: pytest.fail("nothing to say")) is None
 
 
@@ -150,3 +151,25 @@ def test_the_record_is_replayed_once(url: str, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(forward_book, "replay",
                         lambda *a: passes.append(1) or real(*a))
     assert len(drift.compare(db, BOOK)) == DAYS - 1 and len(passes) == 1
+
+
+def test_a_drifted_live_stage_is_demoted_though_the_gate_has_no_number(
+        url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    db = build(url, monkeypatch, stop_copying=30)
+    record = FillsRecordSource(db, BOOK, lambda _: 1000.0).record("composite", since(), NOW)
+    assert record.tracking_error() is None
+    reason = breach_reason(record, load_policy().demotion[Stage.LIVE_SMALL])
+    assert reason is not None and "drifted" in reason
+
+
+def test_a_faithful_live_stage_is_left_alone(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    db = build(url, monkeypatch)
+    record = FillsRecordSource(db, BOOK, lambda _: 1000.0).record("composite", since(), NOW)
+    assert record.drift_breach(0.10) is None
+
+
+def test_a_drifting_real_money_account_alerts(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    db = build(url, monkeypatch, stop_copying=30, mode="live")
+    sent: list[str] = []
+    assert drift.check_and_alert(db, lambda title, message: sent.append(title))
+    assert sent == ["Real-money trading has drifted from the test"]
