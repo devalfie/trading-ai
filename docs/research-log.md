@@ -733,3 +733,20 @@ both periods contain a commodity boom. It was also the best of 6 lists, so its f
   and still earns about 1.5% a year in pounds, well under Bank Rate then (3.5% or more).
 - Replays used signals computed once per bar (tech-4 take-everything 0.61 against the bench's
   0.64), on main before PR 188. Scripts: project files `research/meta_label/`.
+
+## U-02 — Only the strongest few of the eight funds, 2026-12-24
+
+Pass marks written before the first run (script `research/experiments/universe/strongest.py`).
+
+Change tried: the engine may open a fund only while it is among the K strongest of the list by
+its return over the last L days (held funds are still managed as usual). K = 2, 3, 4 and
+L = 126, 252: 6 variants, each on the 8 funds and on 7 without DBC, plus the 7 ungated: 13 new
+variants (21 counting U-01).
+
+A variant passes only if all hold, on 2006-03..2008-12 and 2020-02..2022-12:
+
+1. 8 funds: Sharpe above the ungated 8 funds in both periods.
+2. 8 funds: average Sharpe above at least 19 of 20 gates that pick the K at random.
+3. 7 funds (no DBC): Sharpe above AAPL, MSFT in both periods, and above Bank Rate in pounds.
+
+No 2009-17 or 2023-26 prices are traded.
