@@ -664,6 +664,34 @@ The engine adds nothing over holding a little of a share fund with the rest in c
 Engine rows before 2026-12-24 elsewhere in this log used close-only stops and were not re-run.
 
 
+## R9-08 — New information for the buy signal: breadth, strength between names, volume, 2026-12-24
+
+**Round 2 of simpler scores** (R9-07's seven, on the replay with stops during the day): none beat
+today's score without a deeper worst fall.
+
+**Buy gates, fixed before running** (buys only; sells untouched), nine tuning periods: share of
+names above their 200-day or 50-day average, the universe itself above its 200-day average, top
+half by 126-day or 63-day return, more volume on up days than down days, and 5-day volume at least
+its 50-day average. Then four other volume windows (3/50, 10/50, 5/20, 5/100) and six gates that
+skip the same share of days at random. 17 variants.
+
+**Correction, same night.** The first version of the test script let one period's gate leak into the
+next, so the nine-period figures first written here were wrong. The volume runs were redone cleanly:
+
+| mean Sharpe over the nine periods | |
+|---|---|
+| no gate | 0.15 |
+| volume 5/50 | 0.15, worst fall no deeper in any period |
+| other volume windows | -0.02 to 0.23, most with a deeper fall somewhere |
+| random skipping, six draws | about -0.04 to 0.33 |
+
+**Read.** No gain over all periods and well inside random skipping. On tech-4 2001-08 all five volume
+windows (0.79 to 1.02) beat all six random draws (0.59 to 0.83), against 0.63 with no gate. On
+UK, German and Japanese prices the conductor found it better in 9 of 13 but barely apart from random
+blocking (7 of 20 random gates passed every mark). **Verdict: not the default.** Kept as
+`volume_confirm`, off.
+The breadth, strength and up/down-volume gates are being redone; their first figures are void.
+
 ## U-01 — Which markets to trade by default, 2026-12-24
 
 Question: does a spread-out list serve the engine better than AAPL, MSFT, which were picked with
