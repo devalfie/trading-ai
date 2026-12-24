@@ -1000,6 +1000,9 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         accruals = [*accruals, fund_signal.FundSignal(
             notifier, Path("data") / "fund_signals.jsonl").tick]
 
+    from trading_ai.data.backup_feed import with_backup
+
+    provider = with_backup(provider, engine.activity.record)
     service = TradingService(
         engine, provider, config=ServiceConfig(timeframe=tf), symbols=symbol_list,
         recorder=recorder, funding=funding_service, matcher=matcher, lease=lease,
