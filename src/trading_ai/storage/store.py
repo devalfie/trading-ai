@@ -19,7 +19,7 @@ import os
 import sqlite3
 import uuid
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -184,10 +184,16 @@ class TradingStore:
     def start_run(self, run_id: str, broker: str, mode: str, book: str,
                   symbols: Iterable[str] = (), initial_capital: float | None = None) -> None:
         with self.engine.begin() as conn:
+            # Readers take the newest started_at as the current run. Windows clocks can
+            # give two quick starts the same time, so keep the later one strictly later.
+            started = _now()
+            while conn.execute(select(s.runs.c.run_id)
+                               .where(s.runs.c.started_at == started)).first():
+                started += timedelta(microseconds=1)
             conn.execute(insert(s.runs).values(
                 run_id=run_id, broker=broker, mode=mode, book=book,
                 symbols=",".join(symbols), initial_capital=initial_capital,
-                started_at=_now(),
+                started_at=started,
             ))
 
     def end_run(self, run_id: str) -> None:

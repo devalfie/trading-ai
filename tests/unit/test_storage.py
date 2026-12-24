@@ -142,6 +142,13 @@ class TestTradeRecorder:
         assert store.trade_summary(rec.book) == {
             "trades": 1, "winners": 1, "win_rate": 1.0, "realised_pnl": pytest.approx(50.0)}
 
+    def test_runs_started_in_the_same_instant_keep_their_order(self, store, monkeypatch):
+        instant = datetime(2026, 12, 24, 21, 0, tzinfo=UTC)
+        monkeypatch.setattr("trading_ai.storage.store._now", lambda: instant)
+        for run_id in ("r0", "r1", "r2"):
+            store.start_run(run_id, "paper", "paper", f"paper:{run_id}")
+        assert [r["run_id"] for r in store.recent_runs()] == ["r2", "r1", "r0"]
+
     def test_replaying_same_order_does_not_duplicate_fill(self, store):
         broker = _paper_broker()
         rec = TradeRecorder(store, broker_name="paper", mode="paper")
