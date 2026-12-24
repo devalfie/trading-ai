@@ -1,0 +1,56 @@
+"""The engine on a list against just holding that list at the same risk (research-log U-05).
+
+    TRADING_CORPUS_DIR=... python research/experiments/universe/hold.py --results study.json \
+        --irx IRX.pkl
+
+Needs the JSON that ``study.py`` wrote (its daily equity). Dollar returns over US cash.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[2] / "src")]
+
+import study  # noqa: E402
+
+from trading_ai.research.data import load  # noqa: E402
+from trading_ai.research.forward.controls import index_and_cash, worst_fall  # noqa: E402
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--results", required=True)
+    ap.add_argument("--irx", required=True)
+    a = ap.parse_args()
+    # Trusted input only: a pickle this project wrote from public ^IRX closes.
+    irx = pd.read_pickle(a.irx)["close"]
+    irx.index = irx.index.tz_localize(None).normalize()
+    groups = {p[0]: p[3] for p in study.PERIODS}
+    for row in json.loads(Path(a.results).read_text(encoding="utf-8")):
+        if row["variant"] != "multi8":
+            continue
+        days = pd.DatetimeIndex(row["daily"]["date"])
+        engine = pd.Series(row["daily"]["equity"], index=days).pct_change().dropna()
+        frames = load(f"etf_{groups[row['period']]}", study.LISTS["multi8"])
+        close = pd.DataFrame({s: df["close"].set_axis(df.index.tz_localize(None).normalize())
+                              for s, df in frames.items()})
+        held = close.pct_change(fill_method=None).reindex(engine.index).mean(axis=1)
+        gap = days.to_series().diff().dt.days.iloc[1:]
+        cash = (irx.reindex(days, method="ffill").iloc[1:] / 100 * gap / 365).set_axis(engine.index)
+        weight, mix = index_and_cash(held.fillna(0.0), cash, worst_fall(engine.to_numpy()))
+        years = (days[-1] - days[0]).days / 365.25
+        out = [float(np.prod(1 + x) ** (1 / years) - 1) for x in (engine, mix, cash)]
+        print(f"{row['period']}: engine {out[0]:+.2%} a year, {weight:.0%} held + cash "
+              f"{out[1]:+.2%}, cash alone {out[2]:+.2%}, worst fall {worst_fall(mix.to_numpy()):.1%}")
+
+
+if __name__ == "__main__":
+    main()

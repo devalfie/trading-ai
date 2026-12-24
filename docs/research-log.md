@@ -791,3 +791,15 @@ window's first day, trade the 20 whose daily returns varied least over the year 
 if: Sharpe above AAPL, MSFT in both periods (0.39, 0.09); average Sharpe above at least 15 of 16
 random 20-stock picks from the same 200; deepest fall no worse than 4.2%. Membership is point in
 time; companies with no prices in the corpus are missing, which flatters all 17 lists alike.
+
+**Result: dropped.** The calm 20 made Sharpe -0.38 and -0.25 (falls -6.4% and -5.6%), 3.0 and 1.1
+points a year behind Bank Rate, and its average beat only 5 of the 16 random picks. All three
+marks failed. Large-stock lists have now lost to AAPL, MSFT however they were picked, but that
+pair was chosen with hindsight and most random 20-stock lists lost money too.
+
+## U-05 — The engine on the eight funds against just holding them, 2026-12-24
+
+Pass mark written before computing (script `research/experiments/universe/hold.py`). No engine
+run and no new list: the U-01 replay against equal weights of the same 8 funds, rebalanced
+daily, the rest in US cash, sized so its deepest fall equals the engine's. Passes only if the
+engine is ahead in both periods.
