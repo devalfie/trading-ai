@@ -870,3 +870,14 @@ Other findings on the tuning sets, none taken further:
 * Trailing stops, a move to break-even and a different profit target did not
   pass (Sharpe up and fall no deeper in at least four of five sets).
 * A floor set from each stock's usual daily range changed almost nothing.
+
+**Today's stops under gaps and worse fills** (measurement only, same five sets,
+circuit breaker off for the replay):
+
+* 342 stop sales. 54 filled more than 0.2% below the stop level, 29 more than 1%,
+  7 more than 3%; the worst 6.8% (BRCM, 2007-10-24). Median shortfall 0.02%.
+* No closed trade lost more than 0.95% of equity, inside the 1% ceiling, though
+  not by much.
+* Costs matter more than the exit rule. Mean Sharpe over the five sets was 0.14
+  at 2 bps slippage, 0.03 at 10 bps and -0.10 at 25 bps; mean yearly return
+  +0.25%, -0.15% and -0.48%.
