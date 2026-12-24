@@ -1,0 +1,42 @@
+# The checks and the daily recording install the versions in requirements/*.lock.
+# This run installs the newest ones instead, to show early that an update would
+# break a test or change what the engine trades. It is separate from the pull
+# request checks on purpose: a red run here blocks nothing.
+name: Newest library versions
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"    # Mondays
+  workflow_dispatch:
+  pull_request:
+    paths: [pyproject.toml, "requirements/**", .github/workflows/newest-versions.yml]
+
+jobs:
+  newest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TRADING_AI_DATA_PROVIDER: synthetic
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the locked and the newest versions side by side
+        run: |
+          python -m venv "$RUNNER_TEMP/locked"
+          "$RUNNER_TEMP/locked/bin/pip" install -q -r requirements/dev.lock
+          "$RUNNER_TEMP/locked/bin/pip" install -q --no-deps -e .
+          python -m venv "$RUNNER_TEMP/newest"
+          "$RUNNER_TEMP/newest/bin/pip" install -q -e ".[dev]"
+      - name: Show which versions differ
+        run: |
+          diff <("$RUNNER_TEMP/locked/bin/pip" freeze) <("$RUNNER_TEMP/newest/bin/pip" freeze) || true
+      - name: Compare what the engine trades
+        run: |
+          "$RUNNER_TEMP/locked/bin/python" .github/scripts/replay_fingerprint.py "$RUNNER_TEMP/locked.json"
+          "$RUNNER_TEMP/newest/bin/python" .github/scripts/replay_fingerprint.py "$RUNNER_TEMP/newest.json"
+          python .github/scripts/replay_fingerprint.py --compare "$RUNNER_TEMP/locked.json" "$RUNNER_TEMP/newest.json"
+      - name: Run tests on the newest versions
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/newest/bin/python" -m pytest tests/ -n auto --no-cov -q'
