@@ -2,7 +2,6 @@ package com.devalfie.tradingai.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
@@ -71,7 +70,7 @@ fun LazyListScope.activityItems(feed: List<ActivityEntry>, onWhy: (ActivityEntry
 @Composable
 private fun PositionRow(p: PositionDto, currency: String) {
     SectionCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        SpreadRow {
             Text("${p.symbol} · ${if (p.side == "sell") "Short" else "Long"} ${Format.quantity(p.quantity)}", fontWeight = FontWeight.SemiBold)
             Text(
                 Format.signedMoney(p.unrealisedPnl, currency) + (p.unrealisedPnlPct?.let { " (${Format.percent(it)})" } ?: ""),
@@ -92,7 +91,7 @@ private fun PositionRow(p: PositionDto, currency: String) {
 @Composable
 private fun TradeRow(t: TradeDto, currency: String, onWhy: (TradeDto) -> Unit) {
     SectionCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        SpreadRow {
             Text("${t.symbol} · ${if (t.side == "sell") "Short" else "Long"} ${Format.quantity(t.quantity)}", fontWeight = FontWeight.SemiBold)
             Text("${Format.signedMoney(t.netPnl, currency)} (${Format.percent(t.pnlPct)})", color = pnlColor(t.netPnl))
         }
@@ -107,7 +106,7 @@ private fun TradeRow(t: TradeDto, currency: String, onWhy: (TradeDto) -> Unit) {
 private fun DailyRow(d: DailyPnl, currency: String) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SpreadRow {
                 Text(Format.date(d.date), fontWeight = FontWeight.SemiBold)
                 Text("${Format.signedMoney(d.pnl, currency)} (${Format.percent(d.pnlPct)})", color = pnlColor(d.pnl))
             }
@@ -131,7 +130,7 @@ private fun ActivityRow(a: ActivityEntry, onWhy: (ActivityEntry) -> Unit) {
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SpreadRow {
                 Text(Format.activityKind(a.kind), fontWeight = FontWeight.SemiBold, color = color)
                 Text(Format.timestamp(a.at), style = MaterialTheme.typography.bodySmall)
             }

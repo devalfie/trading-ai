@@ -92,6 +92,8 @@ class ScreensTest {
     @Test fun `first run shows setup and enters demo mode`() {
         start(demo = false)
         rule.onNodeWithText("Connect to your server").assertIsDisplayed()
+        rule.onNodeWithText("Type a server address and token instead").performClick()
+        settle()
         rule.onNodeWithText("Connect").assertIsNotEnabled() // nothing typed yet
         rule.onNodeWithText("Try with demo data").performClick()
         settle()
