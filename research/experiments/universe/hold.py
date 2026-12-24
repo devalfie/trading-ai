@@ -22,7 +22,27 @@ sys.path[:0] = [str(HERE), str(HERE.parents[2] / "src")]
 import study  # noqa: E402
 
 from trading_ai.research.data import load  # noqa: E402
-from trading_ai.research.forward.controls import index_and_cash, worst_fall  # noqa: E402
+from trading_ai.research.forward.controls import worst_fall  # noqa: E402
+
+# The paper account's T-bill sweep (portfolio/cash_sweep.py): 5% of equity is never swept,
+# 2 bps on each change of the swept amount; the fund's yearly fee is taken as 0.09%.
+RESERVE, COST, FEE = 0.05, 0.0002, 0.0009
+
+
+def sweep(invested: pd.Series, rate: pd.Series) -> pd.Series:
+    """Daily income on an account whose share ``invested`` was in the market the day before."""
+    swept = (1 - RESERVE - invested).clip(lower=0)
+    return swept * rate - swept.diff().abs().fillna(swept.iloc[0]) * COST
+
+
+def held_at_same_fall(held: pd.Series, rate: pd.Series, target: float) -> tuple[float, pd.Series]:
+    """The share of the basket, spare cash swept, whose deepest fall is ``target``."""
+    low, high = 0.0, 1.0
+    for _ in range(40):
+        mid = (low + high) / 2
+        x = mid * held + sweep(pd.Series(mid, index=held.index), rate)
+        low, high = (low, mid) if worst_fall(x.to_numpy()) < target else (mid, high)
+    return low, low * held + sweep(pd.Series(low, index=held.index), rate)
 
 
 def main() -> None:
@@ -49,17 +69,20 @@ def main() -> None:
         held = close.pct_change(fill_method=None).reindex(engine.index).mean(axis=1)
         gap = days.to_series().diff().dt.days.iloc[1:]
         cash = (irx.reindex(days, method="ffill").iloc[1:] / 100 * gap / 365).set_axis(engine.index)
-        # The basket's spare cash earns interest, so the engine's must too.
-        idle = 1 - pd.Series(row["daily"]["invested"], index=days).shift().iloc[1:]
-        engine = engine + idle * cash
-        weight, mix = index_and_cash(held.fillna(0.0), cash, worst_fall(engine.to_numpy()))
+        # Both accounts sweep their spare cash on the same terms.
+        rate = cash - (FEE * gap / 365).set_axis(engine.index)
+        invested = pd.Series(row["daily"]["invested"], index=days).shift().iloc[1:]
+        trading, engine = engine, engine + sweep(invested.set_axis(engine.index), rate)
+        weight, mix = held_at_same_fall(held.fillna(0.0), rate, worst_fall(engine.to_numpy()))
         years = (days[-1] - days[0]).days / 365.25
-        out = [float(np.prod(1 + x) ** (1 / years) - 1) for x in (engine, mix, cash)]
+        out = [float(np.prod(1 + x) ** (1 / years) - 1) for x in (engine, mix, cash, trading)]
         if a.all:
             ahead.setdefault(name, []).append(out[0] - out[1])
             continue
         print(f"{row['period']}: engine {out[0]:+.2%} a year, {weight:.0%} held + cash "
-              f"{out[1]:+.2%}, cash alone {out[2]:+.2%}, worst fall {worst_fall(mix.to_numpy()):.1%}")
+              f"{out[1]:+.2%}, cash alone {out[2]:+.2%}, worst fall {worst_fall(mix.to_numpy()):.1%}; "
+              f"engine without interest {out[3]:+.2%}, interest {out[0] - out[3]:+.2%}, "
+              f"invested {invested.mean():.0%}")
     if a.all:
         rnd = {n: v for n, v in ahead.items() if n.startswith("random")}
         print({n: [round(x * 100, 2) for x in v] for n, v in ahead.items() if n not in rnd})

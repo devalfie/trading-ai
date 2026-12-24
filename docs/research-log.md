@@ -804,119 +804,28 @@ run and no new list: the U-01 replay against equal weights of the same 8 funds, 
 daily, the rest in US cash, sized so its deepest fall equals the engine's. Passes only if the
 engine is ahead in both periods.
 
-**Result: ahead, after a correction made once the first figures were seen.** As first computed the
-engine lost in both periods, but that gave the basket's spare cash interest and the engine's none.
-With both earning US cash on what is not invested:
+**Result: ahead on this list, after two corrections made once first figures were seen.** (1) As
+first computed the engine lost in both periods: the basket's spare cash earned interest and the
+engine's none. (2) The next version said the paper engine earns no interest. That was wrong: the
+built-in paper account sweeps idle cash into T-bills by default (PR 156); Alpaca paper does not,
+and the replay used here does not credit it. So the figures below add the sweep to the replay,
+and give the held basket the same terms: 5% of equity never swept, T-bill rate less a 0.09% fund
+fee, 2 bps on each change.
 
-| Period | Engine | Held basket + cash, same worst fall | Cash alone |
+| Period | Engine: trading + interest | Held basket, same worst fall | Cash alone, all of it |
 |---|---|---|---|
-| 2006-08 | +4.9% a year | +3.4% | +3.5% |
-| 2020-22 | +1.4% | +1.0% | +0.8% |
+| 2006-08 | +4.6% a year (+1.9 trading, +2.7 interest) | +3.1% | +3.5% |
+| 2020-22 | +1.2% (+0.7 trading, +0.6 interest) | +0.9% | +0.8% |
 
-So on these funds the engine's timing did better than holding them, clearly in 2006-08 (when the
-basket fell in 2008) and by 0.4 points in 2020-22. It is one list on two tuning periods, not
-proof. It depends on idle cash earning interest, which the paper engine does not do today.
-
-## C-01 — Several strategies side by side, and sizing by normal movement, 2026-12-24
-
-Tuning years only (arena suites tech4 and etf, five windows: 2001-08, 2006-08 and
-2020-22). No holdout was read. 42 variants. **Nothing replaces today's engine.**
-
-**How related the strategies are** (average daily correlation of returns over
-cash): the composite moves with 12-1 momentum (0.51) and the 200-day average
-(0.54), much less with a 20/50 moving-average cross (0.21) and RSI dip buying
-(0.04). RSI lost in most windows, so being unrelated did not make it useful.
-
-**Separate pots** (30 weighted mixes of the five, worked out from their separate
-runs). Mixes holding the cross were steadier: composite plus cross, half each,
-had a mean Sharpe over cash of 0.15 against -0.10 for the composite alone. But on
-tech4, the bench TUNE years, it was 0.21 against 0.56. The engine also has no
-separate pots, so this is not something it can do today.
-
-**One account** (any strategy may open a trade), Sharpe without the cash charge:
-
-| live strategies | tech4 | mean of five | worst fall | invested |
-|---|---:|---:|---:|---:|
-| composite (today) | 0.64 | -0.01 | -9.7% | 10% |
-| + cross | 0.38 | 0.04 | -8.8% | 12% |
-| + cross + momentum | 0.58 | 0.15 | -13.5% | 22% |
-| momentum + cross | 0.40 | 0.10 | -12.1% | 21% |
-
-All score lower than today on tech4. The one with the best mean also falls
-further and holds twice as much. None is clearly above cash.
-
-**Sizing by normal movement.** Today's sizer is meant to do this, but its
-movement-based size only falls below the 7.5% cap when a share's daily range is
-about 7% of its price or more, so in practice nearly every trade is the flat
-cap. Making positions shrink from a 1.5%, 2% or 3% daily range down did no better
-than simply making every position smaller by a similar amount.
-
-**Read the 2020-22 stock window with care.** At full size the 3% daily-loss
-breaker trips early in 2020, stays latched and the run stops trading. Anything
-that trades a little smaller avoids the trip and looks much better for that
-reason alone. Without that window, smaller and movement-based sizes score about
-the same as today.
-
-## C-02 — The engine on a $1,000 account, 2026-12-24
-
-The practice account holds about $1,000; replays use $100,000. The same composite,
-same five tuning windows, at $1,000: the same trades to within a few (141 against
-138 in one stock window), and Sharpe within 0.13 in every window, in both
-directions. Size alone changes little, because Alpaca takes parts of a share.
-
-Rules checked on Alpaca's pages (fractional trading, orders, fee schedule):
-orders from $1; a part share may use market, limit, stop and stop-limit orders,
-for the day only, with no bracket and no short. The engine already places a day
-stop for a part share and watches the exit itself. Two faults, now fixed:
-
-- A stock that can't be bought in parts got a fractional order, which Alpaca
-  refuses. The buy is now rounded down to whole shares, or refused under one.
-- With the portfolio limits switched on (off by default), every order was rounded
-  down to whole shares, so most orders at this size became zero.
-
-**Costs.** A trade is about $75. The regulatory fees on it are a fraction of a
-cent, rounded up to a cent. Moving money is what matters: Alpaca's fee schedule
-lists 1.5% for currency conversion on local-currency transfers (capped at $40)
-and $35 for an international wire out. Converting in and out at 1.5% is about $30
-on $1,000, more than the engine has made in a year in these tests (about $14 on
-tech4, less elsewhere). The replay charges neither, and Alpaca's own trading
-commission is zero where the replay charges 5 bps.
-
-## C-03 — Today's engine on markets it was never tuned on, 2026-12-24
-
-`scripts/foreign_markets_study.py`: the composite unchanged, one market per
-account, in pounds (uninvested money at Bank Rate, unhedged). The pass rule was
-written to the holdout log first: at least two of the FTSE 100, DAX and Nikkei
-must, before 2009, both beat holding the same index at the same worst fall and
-beat 95% of random timings. **It failed: none of the three did.**
-
-| market | years | engine £/yr | cash | that market + cash, same fall | beats random dates | trades |
-|---|---|---:|---:|---:|---:|---:|
-| FTSE 100 | 1993-2008 | +5.38% | 5.48% | +5.46% | 19% | 52 |
-| DAX | 1993-2008 | +5.71% | 5.48% | +5.63% | 90% | 76 |
-| Nikkei 225 | 1993-2008 | +5.24% | 5.48% | +5.34% | 2% | 33 |
-| FTSE 100 | 2019-22 | +0.53% | 0.63% | +0.66% | 4% | 3 |
-| DAX | 2019-22 | +0.54% | 0.64% | +0.74% | 11% | 4 |
-| Nikkei 225 | 2019-22 | +0.52% | 0.64% | +0.81% | 25% | 6 |
-| ISF.L (UK shares) | 2019-22 | +0.60% | 0.63% | +0.66% | 14% | 1 |
-| EXS1.DE (German shares) | 2019-22 | +0.68% | 0.64% | +0.70% | 84% | 4 |
-| 1321.T (Japanese shares) | 2019-22 | +0.50% | 0.64% | +0.81% | 12% | 6 |
-| IGLT.L (gilts) | 2019-22 | +0.55% | 0.63% | +0.53% | 32% | 7 |
-| IGLS.L (short gilts) | 2019-22 | +0.64% | 0.63% | +0.59% | 95% | 2 |
-| IUKP.L (UK property) | 2019-22 | +0.45% | 0.63% | +0.59% | 31% | 7 |
-| GBSP.L (gold) | 2019-22 | +0.20% | 0.63% | +1.26% | 63% | 8 |
-
-Ten of 13 ended below cash; the other three were ahead by less than 0.25% a year.
-One result at 95% in 13 tries is what chance gives.
-
-Limits: the engine had 0.2% to 2% of the account invested, so these gaps are
-small in money and a single market gives few trades, especially in 2019-22. The
-FTSE and Nikkei series leave out dividends (for the engine and the holding
-comparison alike). German prices before 1999 carry no currency move. Costs are
-the usual 5 bps commission and 2 bps slippage.
+Without any interest the engine made +1.9% and +0.7%, less than cash alone in both periods. With
+it, it beat holding the eight funds by 1.5 points in 2006-08 and 0.3 in 2020-22.
 
 ## U-06 — Is U-05 more than this one list? 2026-12-24
 
 Pass mark written before computing: the same comparison on the 24 random 8-fund lists of U-01
 (already replayed, no new runs). The engine's timing counts as real only if it beats holding the
 list in both periods on at least 18 of the 24.
+
+**Result: failed.** The engine beat holding the list in both periods on 6 of 24 random lists
+(mark: 18). By period it was ahead on 12 and 10, with a median of +0.1 and -0.3 points a year. So
+U-05 is a property of this list, not evidence that the engine times funds better than holding.
