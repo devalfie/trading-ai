@@ -11,6 +11,6 @@ no row before the next open stays missed. `seed.db` is the first row, the close 
 
 ## Moving the record to the laptop
 
-Before the engine's first run there, download `forward.db` from the `forward-record` branch and
-save it as `data\trading.db`. The phone's "Beating cash or a share fund?" card reads that file.
-If the laptop already has a `trading.db`, do not overwrite it: the two cannot be merged.
+`setup.ps1` does this on a laptop that has no `data\trading.db` yet, before the engine first
+starts (`python scripts\forward_report.py adopt`). The phone's "Beating cash or a share fund?"
+card reads that file. A database already there is never overwritten: the two cannot be merged.

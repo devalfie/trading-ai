@@ -69,13 +69,14 @@ def compare(db: Engine, book: str) -> list[Day]:
         latest.update({s: rows[-1][3] for s, rows in rec.bars.items() if rows})
         closes_at[rec.asof] = dict(latest)
         account = book_.accounts.get(ARM)
-        if account is not None and len(account.curve) > 1 and account.curve[-1][0] == rec.asof:
-            tested_at[rec.asof] = (account.curve[-1][1] / account.curve[-2][1] - 1,
+        if account is not None and account.curve and account.curve[-1][0] == rec.asof:
+            tested_at[rec.asof] = (account.curve[-1][1],
                                    {s: v / account.equity for s, v in account.holdings.items()})
 
     late = set(replay(records, MarketCalendar(), note).late)
     counted = [r for r in records if r.asof in closes_at]   # the first record of a day wins
     paper = _Paper.load(db, book)
+    stops = _stops(db, book)
 
     out: list[Day] = []
     for i in range(1, len(counted)):
@@ -83,14 +84,18 @@ def compare(db: Engine, book: str) -> list[Day]:
         if before.asof in late or today.arms.get(ARM, {}).get("config") != current \
                 or before.arms.get(ARM, {}).get("config") != current:
             continue
+        if _stopped(stops, before.asof, today.asof):
+            continue        # the owner paused or used the kill switch: not the engine's doing
         now_value = paper.value(today.asof, closes_at[today.asof])
         then_value = paper.value(before.asof, closes_at[before.asof])
         expected = tested_at.get(today.asof)
         if now_value is None or then_value is None or expected is None \
-                or paper.moved_cash(before.asof, today.asof):
+                or before.asof not in tested_at or paper.moved_cash(before.asof, today.asof):
             continue
         equity, weights = now_value
-        tested, wanted = expected
+        value, wanted = expected
+        # Both over the same span: a day missing from the record makes it two days.
+        tested = value / tested_at[before.asof][0] - 1
         made = (equity - paper.income_on(before.asof, today.asof)) / then_value[0] - 1
         problems = _problems(weights, wanted, made, tested)
         # The engine trades just before the close; the replay fills at the next
@@ -101,6 +106,22 @@ def compare(db: Engine, book: str) -> list[Day]:
                 problems = ()
         out.append(Day(today.asof, made, tested, problems))
     return out
+
+
+def _stops(db: Engine, book: str) -> list[tuple[date, bool]]:
+    """(day, stopped) each time this book's pause or kill state changed, oldest first."""
+    from trading_ai.funding.store import FundingStore
+    from trading_ai.storage.engine_state import STATE_ACTION
+
+    entries = FundingStore(db).audit_entries(100_000, STATE_ACTION)
+    return [(e["at"].date(), bool(e["detail"].get("paused") or e["detail"].get("halted")))
+            for e in reversed(entries) if e["target"] == book]
+
+
+def _stopped(stops: list[tuple[date, bool]], after: date, upto: date) -> bool:
+    """Whether trading was stopped at any time from ``after`` to ``upto``."""
+    on_entry = next((stopped for day, stopped in reversed(stops) if day < after), False)
+    return on_entry or any(stopped for day, stopped in stops if after <= day <= upto)
 
 
 def _problems(paper: Mapping[str, float], tested: Mapping[str, float],
