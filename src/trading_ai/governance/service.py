@@ -314,9 +314,7 @@ def breach_reason(rec: StrategyRecord, rule: Any) -> str | None:
     if rule.max_daily_loss is not None and rec.worst_day() > rule.max_daily_loss:
         return f"daily loss {rec.worst_day():.1%} above {rule.max_daily_loss:.1%}"
     if rule.max_tracking_error is not None and len(rec.daily) >= rule.min_days_for_tracking:
-        te = rec.tracking_error()
-        if te is not None and te > rule.max_tracking_error:
-            return f"tracking error vs sim {te:.1%} above {rule.max_tracking_error:.1%}"
+        return rec.drift_breach(rule.max_tracking_error)
     return None
 
 

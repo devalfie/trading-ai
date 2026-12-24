@@ -26,13 +26,11 @@ from functools import cache, partial
 
 from sqlalchemy.engine import Engine
 
-from trading_ai.governance.drift import tracking
+from trading_ai.governance.drift import Tracking, tracking
 from trading_ai.governance.ledger import ZERO, Book, Fill, latest_marks, load_fills
 
 # (strategy_id, first day, last day) -> {day: daily return}, or None when there is no sim record
 SimReturns = Callable[[str, date, date], Mapping[date, float] | None]
-# ({day: (paper account, tested engine)}, None), or (None, why not)
-Matched = tuple[Mapping[date, tuple[float, float]] | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -47,12 +45,12 @@ class StrategyRecord:
     net_pnl: float = 0.0
     sim: Mapping[date, float] | None = field(default=None)
     # Asks governance/drift.py, only when a rule needs the answer (it reads the whole record).
-    match: Callable[[], Matched] | None = field(default=None, compare=False)
+    match: Callable[[], Tracking] | None = field(default=None, compare=False)
 
     @property
     def unmatched(self) -> str | None:
         """Why the paper account has no comparison, if it was asked and had none."""
-        return None if self.sim is not None or self.match is None else self.match()[1]
+        return None if self.sim is not None or self.match is None else self.match().why_not
 
     @property
     def returns(self) -> list[float]:
@@ -77,19 +75,36 @@ class StrategyRecord:
         return max([0.0] + [-r for r in self.returns])
 
     def tracking_error(self) -> float | None:
-        """Annualised std of (paper - sim) daily returns over days both have. None = no sim record."""
+        """Annualised std of (paper - sim) daily returns over days both have. None = no sim
+        record, or evidence too thin or too drifted for a gate (see ``unmatched``)."""
         if self.sim is not None:
             diffs = [r - self.sim[d] for d, r in self.daily if d in self.sim]
         else:
-            matched = self.match()[0] if self.match is not None else None
-            if matched is None:
+            if self.match is None or self.match().why_not is not None:
                 return None
-            diffs = [paper - tested for paper, tested in matched.values()]
-        if len(diffs) < 2:
-            return None
-        mean = sum(diffs) / len(diffs)
-        var = sum((x - mean) ** 2 for x in diffs) / (len(diffs) - 1)
-        return math.sqrt(var) * math.sqrt(252)
+            diffs = [paper - tested for paper, tested in self.match().days.values()]
+        return _annualised_std(diffs)
+
+    def drift_breach(self, limit: float) -> str | None:
+        """Why this record should be demoted for straying from the test, or None.
+        Uses every compared day, including those too drifted to pass a gate."""
+        if self.sim is not None or self.match is None:
+            error = self.tracking_error()
+            found = None
+        else:
+            found = self.match()
+            error = _annualised_std([p - t for p, t in found.days.values()])
+        if error is not None and error > limit:
+            return f"tracking error vs sim {error:.1%} above {limit:.1%}"
+        return found.drifting if found is not None else None
+
+
+def _annualised_std(diffs: list[float]) -> float | None:
+    if len(diffs) < 2:
+        return None
+    mean = sum(diffs) / len(diffs)
+    var = sum((x - mean) ** 2 for x in diffs) / (len(diffs) - 1)
+    return math.sqrt(var) * math.sqrt(252)
 
 
 def _days(start: date, end: date, active: set[date]) -> list[date]:

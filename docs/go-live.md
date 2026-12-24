@@ -76,7 +76,9 @@ strategy must be the only one trading. Otherwise it has no number and fails.
 **Drift** is a gap that prices cannot explain: one side holds a share the other does not (2% of the
 account or more), the same share differs by more than 5% of the account, or a day's results differ
 by more than 1%. Being one day ahead of the test is not drift: the engine trades just before the
-close, the test fills at the next open. After two such days in a row the phone gets one alert. The check runs with each
+close, the test fills at the next open. After two such days in a row the phone gets one alert,
+for the paper account and for a real-money one. A live stage is demoted for tracking error, or for
+drift on more than 5% of at least 20 compared days, even when the record is too poor to pass a gate. The check runs with each
 day's forward record; keep a named paper account (the Windows supervisor uses `main`), or a
 restart looks like a new account.
 
