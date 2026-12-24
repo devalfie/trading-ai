@@ -1183,3 +1183,39 @@ A list passes only if, in **both** periods, it (a) makes money, (b) has a Sharpe
 at least that of today's part-share AAPL,MSFT, (c) has a worst fall no more than
 1 point deeper than today's, (d) loses at most 1 buy in 10 to rounding, and its
 mean Sharpe over the two periods (e) beats at least 12 of the 16 random lists.
+
+**Result: neither cheap list passes. Nothing changes.**
+`research/experiments/universe/whole_shares.py`, 42 replays, no errors. Each cell
+is 2006-08 / 2020-22 on a $1,000 account.
+
+| list | shares | return a year | Sharpe | worst fall | closed trades | buy orders lost to rounding |
+|---|---|---:|---:|---:|---:|---:|
+| AAPL,MSFT (today) | part | +0.70% / +0.11% | 0.39 / 0.09 | -2.6% / -2.8% | 25 / 31 | none |
+| AAPL,MSFT | whole | +0.09% / 0.00% | 0.11 / 0.00 | -1.0% / 0.0% | 9 / 0 | 55 of 64 / 105 of 105 |
+| 8 at $75 or less | whole | +0.11% / +0.34% | 0.07 / 0.21 | -2.3% / -4.0% | 39 / 42 | 75 of 114 / 58 of 100 |
+| up to 8 at $37.50 or less | whole | +0.05% / -0.04% | 0.03 / -0.01 | -3.0% / -2.9% | 47 / 47 | 0 of 47 / 1 of 49 |
+| the $75 list | part | +0.52% / -1.91% | 0.20 / -0.57 | -4.5% / -6.2% | 62 / 63 | none |
+
+- The $75 list failed on Sharpe, worst fall (2020-22) and rounding, and beat 10 of
+  16 random lists (bar: 12). A $75 position holds one share only while the price
+  stays under $75, so a list chosen there soon outgrows it.
+- The $37.50 list kept nearly every order but failed on return and Sharpe, and
+  beat 7 of 16. It still spent only 82% / 76% of the money the engine asked for.
+  In 2020 only six of the 100 most traded qualified: BAC, PFE, GE, SLB, F, GM.
+- The 16 random lists had mean Sharpe from -0.53 to 0.45 (middle 0.05) and lost
+  about half their buy orders. Today's pair scored 0.24.
+- A lost order is counted each time the engine asked, so one missed entry can
+  count several times.
+- The typical order was 7.5% of the account, the position cap.
+
+**Apple and Microsoft in whole shares.** At the 23 December 2026 closes ($342.43
+and $460.21) one share fits a 7.5% position from about $4,600 and $6,100
+(about £3,600 and £4,800 at 1.277 dollars to the pound). At one share, rounding
+still loses much of each order. About five shares a position, roughly $23,000 and
+$31,000, keeps the loss near a tenth (arithmetic, not replayed).
+
+**Limits.** 23 of the 100 names in 2006 have no Yahoo history and were left out,
+mostly companies since bought or closed, which flatters the cheap lists. The
+replay checks stops daily for part and whole shares alike, so it does not measure
+what a stop left at the broker is worth with the laptop off. 2009-17 and the
+reserved years were not traded.
