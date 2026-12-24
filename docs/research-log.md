@@ -887,3 +887,18 @@ of the last 10, 20 or 50 bars, never closer than half today's distance, circuit
 breaker off on both sides. Pass mark set first: mean Sharpe up by 0.05, up in at
 least four of five sets and no deeper fall in four. None passed: up in 2, 3 and
 at most 2 sets (mean Sharpe 0.17, 0.13, 0.18 against 0.14).
+
+**What trading costs, and whether any of it is waste** (same five sets, today's
+settings):
+
+* Paper fills cannot yet check the assumption. The Alpaca tests made about 30
+  orders and the project kept no quote to compare each fill with, apart from one
+  forced trade that bought and sold AAPL at the same price.
+* The replay charges 5 bps commission plus 2 bps slippage a side. Alpaca charges
+  no commission (small regulatory fees apply), so the commission part is on the
+  careful side and is left as it is.
+* 572 closed trades, median 14 days held, 2 to 9 times the account traded a
+  year. Median order about $7,500 of $100,000. About 220 buys came within a week
+  of selling the same symbol, but waiting before buying back did not help (above).
+* Order type and fill timing were studied before (`research/real_records/`): no
+  gain found. No change made.
