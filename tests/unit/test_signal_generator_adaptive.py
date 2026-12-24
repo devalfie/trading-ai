@@ -9,14 +9,39 @@ from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 def test_adaptive_weights_learn_from_past_bars_only():
     df = make_trending_ohlcv(400, "up")
     gen = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.01,
-                                                      adaptive_eval_horizon_bars=5))
-    for end in range(250, 400):
-        gen.generate(df.iloc[:end])
+                                                      adaptive_eval_horizon_bars=5,
+                                                      adaptive_history_bars=100))
+    gen.generate(df)
     perf = gen.source_performance
     observed = {k: v for k, v in perf.items() if v["n_observed"] > 0}
     assert observed, "sources should have been scored"
-    # Nothing can be scored for the last `horizon` bars yet
-    assert all(v["n_observed"] <= 400 - 250 - 5 for v in observed.values())
+    assert all(v["n_observed"] <= 100 for v in observed.values())
+
+    # Bars after the decision bar can't change what was learned before it.
+    later = df.copy()
+    later.iloc[300:, later.columns.get_loc("close")] *= 0.5
+    for frame in (df, later):
+        gen.generate(frame.iloc[:300])
+        perf = gen.source_performance
+        if frame is df:
+            first = perf
+    assert perf == first
+
+
+def test_restarted_engine_weighs_sources_like_one_that_never_stopped():
+    df = make_ohlcv(400)
+    cfg = GeneratorConfig(min_composite_score=0.01)
+    running = SignalGenerator("T", config=cfg)
+    for end in range(300, 401):
+        kept = running.generate(df.iloc[:end])
+    restarted = SignalGenerator("T", config=cfg)
+    fresh = restarted.generate(df)
+
+    assert restarted.source_performance == running.source_performance
+    assert (fresh is None) == (kept is None)
+    if fresh is not None:
+        assert fresh.confidence == kept.confidence
+        assert fresh.metadata["composite"] == kept.metadata["composite"]
 
 
 def test_adaptive_disabled_keeps_base_weights():

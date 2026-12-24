@@ -19,7 +19,7 @@ from trading_ai.core.models import TimeFrame
 from trading_ai.strategies.base import Strategy, StrategyContext
 from trading_ai.strategies.registry import StrategySpec, default_registry
 
-LIVE_BARS = 300          # what the live loop loads
+LIVE_BARS = 400          # what the live loop loads (runtime.service.ENGINE_BARS)
 BARS = 900
 REGISTRY = default_registry()
 # Share of bars whose conviction or levels may differ by more than 1% (the
