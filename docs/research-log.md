@@ -664,6 +664,34 @@ The engine adds nothing over holding a little of a share fund with the rest in c
 Engine rows before 2026-12-24 elsewhere in this log used close-only stops and were not re-run.
 
 
+## R9-08 — New information for the buy signal: breadth, strength between names, volume, 2026-12-24
+
+**Round 2 of simpler scores** (R9-07's seven, on the replay with stops during the day): none beat
+today's score without a deeper worst fall.
+
+**Buy gates, fixed before running** (buys only; sells untouched), nine tuning periods: share of
+names above their 200-day or 50-day average, the universe itself above its 200-day average, top
+half by 126-day or 63-day return, more volume on up days than down days, and 5-day volume at least
+its 50-day average. Then four other volume windows (3/50, 10/50, 5/20, 5/100) and six gates that
+skip the same share of days at random. 17 variants.
+
+**Correction, same night.** The first version of the test script let one period's gate leak into the
+next, so the nine-period figures first written here were wrong. The volume runs were redone cleanly:
+
+| mean Sharpe over the nine periods | |
+|---|---|
+| no gate | 0.15 |
+| volume 5/50 | 0.15, worst fall no deeper in any period |
+| other volume windows | -0.02 to 0.23, most with a deeper fall somewhere |
+| random skipping, six draws | about -0.04 to 0.33 |
+
+**Read.** No gain over all periods and well inside random skipping. On tech-4 2001-08 all five volume
+windows (0.79 to 1.02) beat all six random draws (0.59 to 0.83), against 0.63 with no gate. On
+UK, German and Japanese prices the conductor found it better in 9 of 13 but barely apart from random
+blocking (7 of 20 random gates passed every mark). **Verdict: not the default.** Kept as
+`volume_confirm`, off.
+The breadth, strength and up/down-volume gates are being redone; their first figures are void.
+
 ## U-01 — Which markets to trade by default, 2026-12-24
 
 Question: does a spread-out list serve the engine better than AAPL, MSFT, which were picked with
@@ -733,6 +761,92 @@ both periods contain a commodity boom. It was also the best of 6 lists, so its f
   and still earns about 1.5% a year in pounds, well under Bank Rate then (3.5% or more).
 - Replays used signals computed once per bar (tech-4 take-everything 0.61 against the bench's
   0.64), on main before PR 188. Scripts: project files `research/meta_label/`.
+
+## U-02 — Only the strongest few of the eight funds, 2026-12-24
+
+Pass marks written before the first run (script `research/experiments/universe/strongest.py`).
+
+Change tried: the engine may open a fund only while it is among the K strongest of the list by
+its return over the last L days (held funds are still managed as usual). K = 2, 3, 4 and
+L = 126, 252: 6 variants, each on the 8 funds and on 7 without DBC, plus the 7 ungated: 13 new
+variants (21 counting U-01).
+
+A variant passes only if all hold, on 2006-03..2008-12 and 2020-02..2022-12:
+
+1. 8 funds: Sharpe above the ungated 8 funds in both periods.
+2. 8 funds: average Sharpe above at least 19 of 20 gates that pick the K at random.
+3. 7 funds (no DBC): Sharpe above AAPL, MSFT in both periods, and above Bank Rate in pounds.
+
+No 2009-17 or 2023-26 prices are traded.
+
+**Result: dropped.** No gate beat the ungated 8 funds in both periods (best: top 2 of 126 days,
+Sharpe 0.88 and 0.19 against 0.83 and 0.41), so mark 1 failed for all 6 and the random gates were
+not run. Without DBC the ungated list fell to 0.31 and -0.04, and all 6 gated versions were lower
+still or no better (0.10 to 0.38, then -0.65 to -0.15). The 8-fund lead in U-01 is mostly DBC.
+
+## U-03 — UK-listed stand-ins for the eight funds, 2026-12-24
+
+Data check only, no engine run. Marks set before looking: on Yahoo's daily history a London line is
+trustworthy if it (a) misses under 2% of London trading days over its whole history, (b) has monthly
+returns correlating over 0.95 with its US fund (0.90 where the index differs) and (c) has no unit
+glitch (a day over 20% that the US fund did not have).
+
+**Result.** US dollar lines that pass all three marks:
+
+| US fund | London line | History from | Monthly correlation |
+|---|---|---|---|
+| SPY | CSPX.L | 2010-09 | 0.965 |
+| EFA | EXUS.L (world ex US, so includes Canada) | 2024-03 | 0.978 |
+| EEM | EIMI.L | 2014-05 | 0.983 |
+| IEF | IDTM.L | 2009-01 | 0.973 |
+| TLT | IDTL.L | 2015-01 | 0.984 |
+| GLD | IGLN.L | 2011-04 | 0.987 |
+| VNQ | IDUP.L | 2009-01 | 0.960 |
+
+DBC has no passing stand-in: CMOD.L and ICOM.L correlate 0.886 and 0.887 (a different commodity
+index), and AIGC.L (0.924) hardly trades. Several pence-quoted lines have unit glitches (SGLN, IUSP,
+IBTM), so use the dollar lines. Caveat: mark (a) compared London lines with each other. Against
+NYSE days the last year shows 6 to 8 gaps per line: UK holidays, plus 18, 21 and 23 December, which
+are Yahoo's. So the history is good enough to study, and the newest days are not reliable enough to
+record from. London lines start in 2009 or later, so they cannot be used on the 2006-08 window.
+
+## U-04 — Calm stocks instead of the most traded, 2026-12-24
+
+Pass marks written before the first run (script `research/experiments/universe/calm.py`).
+
+One new variant (22 counting U-01 and U-02): of the 200 most traded S&P 500 members on each
+window's first day, trade the 20 whose daily returns varied least over the year before. Passes only
+if: Sharpe above AAPL, MSFT in both periods (0.39, 0.09); average Sharpe above at least 15 of 16
+random 20-stock picks from the same 200; deepest fall no worse than 4.2%. Membership is point in
+time; companies with no prices in the corpus are missing, which flatters all 17 lists alike.
+
+**Result: dropped.** The calm 20 made Sharpe -0.38 and -0.25 (falls -6.4% and -5.6%), 3.0 and 1.1
+points a year behind Bank Rate, and its average beat only 5 of the 16 random picks. All three
+marks failed. Large-stock lists have now lost to AAPL, MSFT however they were picked, but that
+pair was chosen with hindsight and most random 20-stock lists lost money too.
+
+## U-05 — The engine on the eight funds against just holding them, 2026-12-24
+
+Pass mark written before computing (script `research/experiments/universe/hold.py`). No engine
+run and no new list: the U-01 replay against equal weights of the same 8 funds, rebalanced
+daily, the rest in US cash, sized so its deepest fall equals the engine's. Passes only if the
+engine is ahead in both periods.
+
+**Result: ahead on this list, after two corrections made once first figures were seen.** (1) As
+first computed the engine lost in both periods: the basket's spare cash earned interest and the
+engine's none. (2) The next version said the paper engine earns no interest. That was wrong: the
+built-in paper account sweeps idle cash into T-bills by default (PR 156); Alpaca paper does not,
+and the replay used here does not credit it. So the figures below add the sweep to the replay,
+and give the held basket the same terms: 5% of equity never swept, T-bill rate less a 0.09% fund
+fee, 2 bps on each change.
+
+| Period | Engine: trading + interest | Held basket, same worst fall | Cash alone, all of it |
+|---|---|---|---|
+| 2006-08 | +4.6% a year (+1.9 trading, +2.7 interest) | +3.1% | +3.5% |
+| 2020-22 | +1.2% (+0.7 trading, +0.6 interest) | +0.9% | +0.8% |
+
+Without any interest the engine made +1.9% and +0.7%, less than cash alone in both periods. With
+it, it beat holding the eight funds by 1.5 points in 2006-08 and 0.3 in 2020-22.
 
 ## C-01 — Several strategies side by side, and sizing by normal movement, 2026-12-24
 
@@ -896,3 +1010,128 @@ Parts removed one at a time (mean Sharpe / mean worst fall):
 score, momentum score, agreement shrink and volatility veto pass the removal mark one at a time;
 removing several together is untested. Scripts: project files `research/meta_label/` (re-check) and
 `research/robustness/`.
+
+## U-06 — Is U-05 more than this one list? 2026-12-24
+
+Pass mark written before computing: the same comparison on the 24 random 8-fund lists of U-01
+(already replayed, no new runs). The engine's timing counts as real only if it beats holding the
+list in both periods on at least 18 of the 24.
+
+**Result: failed.** The engine beat holding the list in both periods on 6 of 24 random lists
+(mark: 18). By period it was ahead on 12 and 10, with a median of +0.1 and -0.3 points a year. So
+U-05 is a property of this list, not evidence that the engine times funds better than holding.
+
+## U-07 — Eight funds picked for moving differently, 2026-12-24
+
+Pass mark written before the run (script `research/experiments/universe/unlike.py`). One new
+variant: on each window's first day, from the ETFs with 200 days of earlier prices, start with the
+pair whose daily returns were least correlated over the year before, then add the fund with the
+lowest average absolute correlation with those chosen, up to 8. Passes only if: Sharpe above AAPL,
+MSFT in both periods, and average Sharpe above at least 22 of the 24 random lists of U-01.
+
+**Result: dropped.** 2006-08: AGG GLD LQD SHY VNQ XLE XLV XLY, Sharpe -0.49. 2020-22: DBC EEM SLV
+TIP USO VNQ XLP XLU, Sharpe 0.60, carried by oil, commodities and silver. The average, 0.06, beat
+8 of the 24 random lists (mark: 22).
+
+## X-04 — Stop-losses re-tested with daytime stops, and a far day stop, 2026-12-24
+
+Earlier exit studies ignored stops hit during the day (L-01), so they were run
+again. 34 variants on five tuning sets (tech 2001-08; ETFs and 20 S&P 500
+stocks in 2006-08 and 2020-22), through the engine as `scripts/benchmark.py`
+builds it.
+
+**Candidate:** a long's stop placed 4x further away (watched during the day, held
+at the broker, used for sizing), with the signal's own stop acted on only at the
+closing price. Positions were sized on the far stop, so no approved order risked
+more than the 1% ceiling. The circuit breaker is switched off below for today's
+exits: left on, their 2020-22 stock replay stays paused from 2020-02-25, which
+flatters anything that trades less.
+
+| set | Sharpe today | Sharpe 4x | max fall today | max fall 4x |
+|---|---:|---:|---:|---:|
+| tech 2001-08 | 0.63 | 0.64 | -4.4% | -2.6% |
+| ETF 2006-08 | 0.01 | -0.23 | -3.1% | -3.0% |
+| ETF 2020-22 | 0.10 | 0.65 | -3.8% | -2.2% |
+| stocks 2006-08 | -0.17 | 0.37 | -9.8% | -3.6% |
+| stocks 2020-22 | 0.13 | 0.41 | -10.2% | -5.2% |
+
+**Unseen markets (UK, German and Japanese, pass mark fixed beforehand): failed.**
+Better in 6 cases, worse in 6, median Sharpe change 0.000, median worst fall
+deeper, and one fund (GBSP) 1.02 points deeper. Not merged, and no HOLDOUT run.
+The code is at commit `a004bee` (branch history of PR 200). Before any revival:
+it also set a close stop on fund-sleeve positions and restored intents that were
+never widened.
+
+Other findings on the tuning sets, none taken further:
+
+* Stops at closing prices only scored like the candidate but fell deeper than it
+  in most sets.
+* Waiting 5, 10 or 20 bars to buy back after a stop, or waiting for the price to
+  recover, did not give a dependable gain; 5 and 10 bars never helped.
+* Trailing stops, a move to break-even and a different profit target did not
+  pass (Sharpe up and fall no deeper in at least four of five sets).
+* A floor set from each stock's usual daily range changed almost nothing.
+
+**Today's stops under gaps and worse fills** (measurement only, same five sets,
+circuit breaker off for the replay):
+
+* 342 stop sales. 54 filled more than 0.2% below the stop level, 29 more than 1%,
+  7 more than 3%; the worst 6.8% (BRCM, 2007-10-24). Median shortfall 0.02%.
+* No closed trade lost more than 0.95% of equity, inside the 1% ceiling, though
+  not by much.
+* Costs matter more than the exit rule. Mean Sharpe over the five sets was 0.14
+  at 2 bps slippage, 0.03 at 10 bps and -0.10 at 25 bps; mean yearly return
+  +0.25%, -0.15% and -0.48%.
+
+**Stops at recent lows** (3 more variants, 37 in all): the stop at the lowest low
+of the last 10, 20 or 50 bars, never closer than half today's distance, circuit
+breaker off on both sides. Pass mark set first: mean Sharpe up by 0.05, up in at
+least four of five sets and no deeper fall in four. None passed: up in 2, 3 and
+at most 2 sets (mean Sharpe 0.17, 0.13, 0.18 against 0.14).
+
+**What trading costs, and whether any of it is waste** (same five sets, today's
+settings):
+
+* Paper fills cannot yet check the assumption. The Alpaca tests made about 30
+  orders and the project kept no quote to compare each fill with, apart from one
+  forced trade that bought and sold AAPL at the same price.
+* The replay charges 5 bps commission plus 2 bps slippage a side. Alpaca charges
+  no commission (small regulatory fees apply), so the commission part is on the
+  careful side and is left as it is.
+* 572 closed trades, median 14 days held, 2 to 9 times the account traded a
+  year. Median order about $7,500 of $100,000. About 220 buys came within a week
+  of selling the same symbol, but waiting before buying back did not help (above).
+* Order type and fill timing were studied before (`research/real_records/`): no
+  gain found. No change made.
+
+## C-04 — A year on $1,000 with its costs, and how big an account would pay them, 2026-12-24
+
+`scripts/small_account_study.py`. Today's composite, the five tuning windows, no
+commission, 2 bps of spread and slippage a side, sell-side regulatory fees rounded
+up to the cent. 15 full account-years.
+
+| a year on $1,000 | 2 bps a side | 10 bps | 25 bps |
+|---|---:|---:|---:|
+| mean | +0.53% | | |
+| median | +0.73% | | |
+| best / worst | +7.63% / -6.48% | | |
+| mean without the year the breaker stopped one account | +0.87% | +0.61% | +0.18% |
+
+Regulatory fees are about $0.20 a year and do not matter. Spreads matter: at
+25 bps a side most of the return is gone. In those same years a dollar moved
+between -11% and +36% against the pound, and the whole account is in dollars, so
+the currency decides what a UK holder ends up with, not the engine.
+
+**How big would the account have to be?** Against cash at Bank Rate (about 4%),
+no size: the engine earns less than cash. Against leaving the money doing
+nothing, with 1.5% currency conversion each way and an assumed $35 a year to run
+an always-on laptop:
+
+| money left in for | at the mean of all windows (+0.53%) | at the best window, tech4 (+1.66%) |
+|---|---|---|
+| 1 year | no size | no size |
+| 3 years | no size | $5,275 |
+| 5 years | no size | $3,291 |
+| 10 years | $15,244 | $2,567 |
+
+tech4 is four shares chosen with hindsight, so its column is the generous one.

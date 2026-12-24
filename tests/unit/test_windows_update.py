@@ -181,3 +181,26 @@ def test_settings_come_from_dotenv_and_the_environment_wins(tmp_path: Path) -> N
     environ = {"A": "set"}
     up.load_env(env, environ)
     assert environ == {"A": "set", "TRADING_API_PORT": "9000", "TRADING_AI_BACKUP_DIR": "E:\\b"}
+
+
+def test_a_new_lock_file_means_reinstalling(tmp_path: Path) -> None:
+    m = Machine(tmp_path)
+    (m.origin / "requirements").mkdir()
+    (m.origin / up.LOCK).write_text("pandas==2.0\n", encoding="utf-8")
+    release(m.origin, "v2", packages=False)
+    up.update(m.app)
+    assert m.events == ["stop", "install v2", "start"]
+
+
+def test_only_the_locked_versions_are_ever_installed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[list[str]] = []
+
+    def refuse(args: list[str], cwd: Path) -> str:
+        ran.append(args)
+        raise up.UpdateError("pip: no network")
+
+    monkeypatch.setattr(up, "_command", refuse)
+    with pytest.raises(up.UpdateError, match="tested library versions could not be installed"):
+        up.real_appliance(tmp_path).install()
+    assert len(ran) == 1 and "--require-hashes" in ran[0]

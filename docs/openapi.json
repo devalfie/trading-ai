@@ -2881,6 +2881,15 @@
           "orders_today": {
             "title": "Orders Today"
           },
+          "overnight_gap_drop": {
+            "title": "Overnight Gap Drop"
+          },
+          "overnight_gap_loss": {
+            "title": "Overnight Gap Loss"
+          },
+          "overnight_gap_loss_pct": {
+            "title": "Overnight Gap Loss Pct"
+          },
           "recent_rejections": {
             "title": "Recent Rejections"
           }
@@ -2890,6 +2899,9 @@
           "orders_last_minute",
           "orders_today",
           "gross_exposure",
+          "overnight_gap_drop",
+          "overnight_gap_loss",
+          "overnight_gap_loss_pct",
           "circuit_breaker",
           "recent_rejections",
           "as_of"

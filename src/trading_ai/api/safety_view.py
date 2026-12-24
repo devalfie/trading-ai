@@ -1,26 +1,39 @@
 """
 trading_ai.api.safety_view
 ==========================
-What the phone is told about two safety rails: the fixed floor below the account's
-high, and which positions have a stop resting at the broker. Read only.
+What the phone is told about safety: the fixed floor below the account's high,
+which positions have a stop resting at the broker, and what an overnight gap
+would cost (stops cannot act while the market is shut). Read only.
 
-Both need a broker call, and the phone polls, so answers are cached briefly.
+The first two need a broker call, and the phone polls, so answers are cached briefly.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from loguru import logger
 
 from trading_ai.brokers.alpaca import STOP_PREFIX
-from trading_ai.core.models import OrderSide
+from trading_ai.core.models import OrderSide, Position
 from trading_ai.risk import policy
 
 CACHE_SECONDS = 60.0
+# A scenario for the risk report, not a limit: nothing is sized or blocked by it.
+OVERNIGHT_GAP = 0.20
+
+
+def overnight_gap_loss(positions: Iterable[Position]) -> float:
+    """
+    Money lost if every holding opened ``OVERNIGHT_GAP`` below its last price, so
+    far past any stop. T-bill funds count as cash; shorts are not netted off.
+    """
+    held = sum(p.market_value for p in positions
+               if p.side == OrderSide.BUY and not policy.is_cash_sweep(p.symbol))
+    return held * OVERNIGHT_GAP
 
 
 class SafetyView:
