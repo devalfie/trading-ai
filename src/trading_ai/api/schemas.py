@@ -8,7 +8,7 @@ fields can be added without breaking the app.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, field_serializer
@@ -364,3 +364,42 @@ class TransferCreatedOut(BaseModel):
 class TransferConfirmIn(BaseModel):
     challenge: str
     amount: str                 # the amount typed again by the user
+
+
+class ForwardComparisonOut(BaseModel):
+    key: str                      # "cash", "fund" or "mix"
+    label: str
+    engine: float                 # total return over the record, in pounds (0.01 = 1%)
+    other: float
+    gap_low: float | None = None  # 95% interval of the yearly gap, engine minus other
+    gap_high: float | None = None
+    state: str                    # "too_early", "unclear", "ahead" or "behind"
+    sentence: str
+
+
+class ForwardPointOut(BaseModel):
+    day: date                     # total returns since the record began, at this close
+    engine: float
+    cash: float
+    fund: float
+    mix: float
+
+
+class ForwardOut(_UtcModel):
+    # no_record, untrusted, too_early, no_trades, unclear, ahead or behind
+    status: str
+    headline: str
+    detail: str
+    days: int                     # market days judged
+    min_days: int
+    proof_days: int
+    trades: int
+    missed: int                   # market days with no record
+    late: int                     # records written too late to count their orders
+    chain_ok: bool
+    sources: list[str] = []
+    first: date | None = None
+    last: date | None = None
+    comparisons: list[ForwardComparisonOut] = []
+    points: list[ForwardPointOut] = []
+    as_of: datetime
