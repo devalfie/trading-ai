@@ -78,3 +78,16 @@ eval "$(tests/pg/local_pg.sh start)"     # throwaway cluster on port 55432
 python -m pytest tests/pg
 tests/pg/local_pg.sh stop
 ```
+
+## Appliance health: stopped trading and a stopped forward record
+
+`python -m trading_ai.runtime.health` (and the daily "still alive" message) also warns when:
+
+- **trading**: the newest run's account is paused or halted. It stays in the
+  daily message until you resume.
+- **forward record**: three or more trading days have closed since the last day
+  written to the forward record. Days missed cannot be filled in later.
+
+Separately, a daily decision is skipped, and retried until the close, when the
+price feed has no bar for the latest session. Deciding on the previous day's
+prices would trade something that was never tested.

@@ -37,6 +37,7 @@ import pandas as pd
 from loguru import logger
 
 from trading_ai.core.models import OrderSide, Signal, TimeFrame
+from trading_ai.data.freshness import missing_session
 from trading_ai.engine.exits import CONFIRM_WINDOW, MAX_QUOTE_AGE, Quote
 from trading_ai.runtime.bars import closed_bars
 from trading_ai.runtime.calendar import MarketCalendar
@@ -552,6 +553,9 @@ class TradingService:
                                  self.scheduler.config.daily_before_close)
                 if df.empty:
                     return SymbolResult(sym, "no data", detail="no finished bar yet")
+                behind = self._behind(sym, df, now)
+                if behind is not None:
+                    return behind
             limit = self.config.bar_limit()
             if limit is not None:   # after dropping unfinished and extended-hours bars
                 df = df.iloc[-limit:]
@@ -605,6 +609,19 @@ class TradingService:
             self.engine.activity.record("stale_data", msg, level="warning", symbol=sym)
             return None, SymbolResult(sym, "stale", detail=msg)
         return df, None
+
+    def _behind(self, sym: str, df: pd.DataFrame, now: datetime) -> SymbolResult | None:
+        """Refuse to decide when the feed lacks the latest session's bar."""
+        if not self.config.stale_guard:
+            return None
+        day = missing_session(df, sym, now, self.config.timeframe, self.calendar,
+                              self.scheduler.config.daily_before_close)
+        if day is None:
+            return None
+        msg = f"{sym}: no price for {day} from the data feed; skipped (stale data)"
+        logger.warning(msg)
+        self.engine.activity.record("stale_data", msg, level="warning", symbol=sym)
+        return SymbolResult(sym, "stale", detail=msg)
 
     def _stale(self, df: pd.DataFrame, now: datetime) -> timedelta | None:
         if not self.config.stale_guard or not isinstance(df.index, pd.DatetimeIndex):
