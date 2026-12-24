@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from loguru import logger
 from sqlalchemy import (
     Boolean,
     Column,
@@ -25,6 +26,8 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 
 from trading_ai.storage.money import Money
+
+STATE_ACTION = "engine.state"      # audit entry for each pause, kill and resume
 
 metadata = MetaData()
 
@@ -69,11 +72,25 @@ class EngineStateStore:
         return dict(row) if row else None
 
     def save(self, paused: bool, halted: bool, reason: str | None) -> None:
+        was = self.load()
+        changed = (paused, halted) != ((bool(was["paused"]), bool(was["halted"])) if was
+                                       else (False, False))
         with self.engine.begin() as conn:
             conn.execute(delete(engine_state).where(engine_state.c.book == self.book))
             conn.execute(insert(engine_state).values(
                 book=self.book, paused=paused, halted=halted, reason=reason,
                 updated_at=datetime.now(UTC)))
+        if changed:
+            self._log(paused, halted, reason)
+
+    def _log(self, paused: bool, halted: bool, reason: str | None) -> None:
+        """Keep the history: the row above only holds the current state."""
+        try:
+            from trading_ai.funding.store import FundingStore
+            FundingStore(self.engine).audit("engine", STATE_ACTION, "ok", target=self.book,
+                                            paused=paused, halted=halted, reason=reason)
+        except Exception as exc:  # noqa: BLE001 - the state itself is already saved
+            logger.warning(f"Could not log the engine state change: {exc}")
 
     def load_baselines(self) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
