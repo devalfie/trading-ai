@@ -37,6 +37,7 @@ jobs:
       - name: Run tests
         env:
           TRADING_AI_DATA_PROVIDER: synthetic
+          COVERAGE_CORE: ${{ matrix.python-version == '3.12' && 'sysmon' || 'ctrace' }}   # sysmon is much cheaper
         run: >-
           pytest tests/ -n auto
           ${{ matrix.python-version == '3.12' && '--cov=src/trading_ai --cov-report=xml' || '--no-cov' }}
