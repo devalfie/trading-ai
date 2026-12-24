@@ -7,7 +7,7 @@ first bar after the day it was written for. Symbols without an order are held
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -91,8 +91,10 @@ def next_open(calendar: MarketCalendar, asof: date) -> datetime:
     return calendar.sessions_from(noon)[0].open
 
 
-def replay(records: Iterable[DayRecord], calendar: MarketCalendar) -> Book:
-    """``records`` in the order they were written."""
+def replay(records: Iterable[DayRecord], calendar: MarketCalendar,
+           each: Callable[[DayRecord, Book], None] | None = None) -> Book:
+    """``records`` in the order they were written. ``each`` is called after every
+    record that counts, with the book as it stands at that day's close."""
     book = Book()
     for rec in records:
         if book.days and rec.asof <= book.days[-1]:
@@ -132,4 +134,6 @@ def replay(records: Iterable[DayRecord], calendar: MarketCalendar) -> Book:
                 acct.configs.append(config)
             if not late:
                 acct.pending = {o["symbol"]: float(o["weight"]) for o in arm.get("orders", [])}
+        if each is not None:
+            each(rec, book)
     return book
