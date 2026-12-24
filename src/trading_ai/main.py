@@ -649,6 +649,15 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     except Exception as exc:
         warn(f"Smart execution disabled ({exc}); orders go straight to the broker.")
         smart, tca_store, broker = None, None, broker_instance
+    if smart is None and recorder is not None:
+        # Orders go straight to the broker: still keep what each was expected to cost.
+        try:
+            from trading_ai.execution.cost_log import CostLog
+            from trading_ai.execution.quotes import default_quotes
+            tca_store = TcaStore(engine=recorder.store.engine, book=recorder.book)
+            recorder.observers.append(CostLog(tca_store, default_quotes(broker_instance)).observe)
+        except Exception as exc:
+            warn(f"Trading-cost log disabled: {exc}")
 
     # Strategies come from config/strategies.yaml (TRADING_AI_STRATEGIES_FILE).
     # The shipped file runs the composite generator live at 0.15, exactly as

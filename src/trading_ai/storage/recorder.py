@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -145,6 +146,8 @@ class TradeRecorder:
         self.ledger = TradeLedger()
         self._restated: dict[str, float] = {}   # split seen at the broker only
         self._started_at = datetime.now(UTC)
+        # Told of every order state saved; must return at once (cost_log).
+        self.observers: list[Callable[[Order], None]] = []
         self._replay_ledger()
 
     # ── Lifecycle ───────────────────────────────────────────
@@ -178,6 +181,8 @@ class TradeRecorder:
     def record_order(self, order: Order) -> None:
         """Save an order and any newly filled quantity as a fill (and maybe a trade)."""
         self._safe(self._record_order, order)
+        for observer in self.observers:
+            self._safe(observer, order)
 
     def _record_order(self, order: Order) -> None:
         now = datetime.now(UTC)
