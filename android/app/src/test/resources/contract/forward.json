@@ -1,0 +1,18 @@
+{
+  "as_of": "2026-12-23T23:15:36Z",
+  "chain_ok": true,
+  "comparisons": [],
+  "days": 0,
+  "detail": "The daily record has not started. The computer that runs the engine writes it after each US market close.",
+  "first": null,
+  "headline": "No record yet",
+  "last": null,
+  "late": 0,
+  "min_days": 40,
+  "missed": 0,
+  "points": [],
+  "proof_days": 252,
+  "sources": [],
+  "status": "no_record",
+  "trades": 0
+}

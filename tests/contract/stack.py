@@ -219,6 +219,7 @@ def capture_responses(stack: Stack) -> dict[str, Any]:
     get("pnl_daily", "/api/v1/pnl/daily?days=30")
     get("performance", "/api/v1/performance?range=all")
     get("activity", "/api/v1/activity?limit=50")
+    get("forward", "/api/v1/forward")
 
     created = c.post("/api/v1/funding/transfers", headers=auth(FUNDING), json={
         "direction": "deposit", "amount": "250.00",

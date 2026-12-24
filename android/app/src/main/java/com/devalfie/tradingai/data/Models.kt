@@ -303,6 +303,8 @@ data class Snapshot(
     val accounts: com.devalfie.tradingai.accounts.AccountsDto? = null,
     /** Execution quality, when the server runs smart execution (404 = hidden). */
     val execution: ExecutionSummary? = null,
+    /** The engine against cash and a share fund (404 = hidden). */
+    val forward: ForwardDto? = null,
 ) {
     val analyticsAvailable: Boolean get() = equity != null || dailyPnl != null || performance != null
 }

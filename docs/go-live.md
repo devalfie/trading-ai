@@ -8,6 +8,36 @@ Real money is reached in two separate steps, and both are yours:
 
 Nothing in the promotion system can do step 2.
 
+## Proof before real money
+
+A real account cannot buy anything until the engine has proved itself on its forward paper record
+(`scripts/forward_report.py record`, which the Windows supervisor runs for you). Check where it
+stands at any time:
+
+```
+python -m trading_ai.governance.proof            # or ... proof AAPL,MSFT,NVDA
+```
+
+Every one of these must hold. Anything missing or unreadable counts as a fail.
+
+| Check | Bar |
+|---|---|
+| Length | 252 trading days (about a year) on the strategy settings in use now; changing them restarts the count |
+| Cash | Beat cash at UK Bank Rate, in pounds after costs, by more than luck would explain (95% interval above zero). A Bank Rate set below 4% is counted as 4% |
+| Fund mix | The same against an S&P 500 fund plus that cash, mixed to the same worst fall |
+| Exchange rate | Also ahead of US T-bills in dollars, so a falling pound cannot pass for skill |
+| Record quality | Real market prices, unaltered audit chain, newest entry at most 7 days old, at most 5% of days missing or late, at least 20 trades |
+| Same trading | Same shares, daily timeframe, no short selling |
+| Approval | Each strategy set `mode: live` is approved for a live stage on the phone, and no other is. To trade one that was in shadow, set it `live` in the yaml first, which restarts the record |
+
+**No setting, file or flag changes this bar.** With `--live` and no proof the engine refuses to
+start. If the account already holds shares it starts sell-only, so they stay protected. The check
+is repeated every 15 minutes while running, so buying stops if the evidence goes stale or the
+engine falls behind.
+
+Keep the paper record being written while you trade live, or buying stops after 7 days. It is honest
+to expect this to stay locked: no tested strategy has so far beaten cash by more than luck.
+
 ## The lifecycle
 
 | Stage | What the strategy does | How it gets there |
@@ -41,6 +71,8 @@ compare with) is a **fail**, never a pass.
 The tracking-error gate compares the strategy's paper daily returns with the simulator (`SimRunner`)
 replaying the same bars. A big gap means the backtest doesn't describe what the engine really does,
 so its numbers can't be trusted for the next step.
+The simulator returns are not yet fed to this gate, so it reports "no sim record" and fails: no
+strategy can be promoted to a live stage until that is connected.
 
 ## Step-up approval
 

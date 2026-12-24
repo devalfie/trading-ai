@@ -48,6 +48,8 @@ fun LazyListScope.overviewItems(
     controls: ControlCallbacks,
 ) {
     val c = snapshot.account.currency
+    // The server's own book only: the forward record is not per account.
+    snapshot.forward?.takeIf { snapshot.book == null }?.let { f -> item(key = "forward") { ForwardCard(f) } }
     item(key = "account") { AccountCard(snapshot.account, snapshot.positions.size) }
     snapshot.execution?.takeIf { it.fills > 0 }?.let { ex -> item(key = "execution") { ExecutionCard(ex, c) } }
     if (hasControls) {
