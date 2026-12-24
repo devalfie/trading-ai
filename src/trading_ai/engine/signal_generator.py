@@ -91,7 +91,7 @@ class GeneratorConfig:
     enable_adaptive_weights: bool           = True     # scale weights by recent per-source hit-rate
     enable_short_circuit:    bool           = True     # skip expensive sources when math rules them out
     adaptive_eval_horizon_bars: int         = 5        # bars ahead used to score past signal outcomes
-    adaptive_history_bars:      int         = 150      # past bars the hit-rates are rebuilt from
+    adaptive_history_bars:      int         = 140      # past bars rebuilt from; fits in the 400 live loads
     use_agreement:           bool           = True     # shrink confidence when sources disagree
     # Time-series momentum: 12-month return skipping the last month
     # (Moskowitz, Ooi & Pedersen 2012), volatility-normalised.
@@ -553,12 +553,14 @@ class SignalGenerator:
         tracker = AdaptiveWeightTracker(base_weights=self.config.weights)
         horizon = self.config.adaptive_eval_horizon_bars
         close = df["close"].to_numpy(dtype=float)
-        last = len(close) - horizon          # first bar with no outcome yet
-        first = max(0, last - self.config.adaptive_history_bars)
         for source, series in history.items():
             calls = series.to_numpy(dtype=float)
-            for pos in range(first, last):
-                call, move = calls[pos], close[pos + horizon] - close[pos]
+            # Counted back from the newest bar, so a series may hold only a tail.
+            newest = min(len(calls), len(close))
+            oldest_back = min(horizon + self.config.adaptive_history_bars, newest) - 1
+            for back in range(oldest_back, horizon - 1, -1):       # oldest first
+                call = calls[-1 - back]
+                move = close[-1 - back + horizon] - close[-1 - back]
                 if np.isfinite(call) and call != 0 and move != 0:
                     tracker.record_outcome(source, bool((call > 0) == (move > 0)))
         return tracker

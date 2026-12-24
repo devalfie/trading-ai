@@ -602,7 +602,7 @@ periods, mean Sharpe (today 0.46): fixed 0.39, no momentum 0.34, no volume 0.43,
 neutrally until it had seen weeks of new bars. On tech-4 2006-08, a just-restarted engine chose a
 different action from a long-running one on 66 of the 384 symbol-days where either wanted to buy.
 
-**Change.** The hit-rates are now rebuilt from the last 150 bars at every decision, so they depend
+**Change.** The hit-rates are now rebuilt from the last 140 bars at every decision, so they depend
 on the bars alone. A restart, and a cooldown that skips a day, no longer change the answer.
 
 | mean Sharpe / worst fall | before | after |
