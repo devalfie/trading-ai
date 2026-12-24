@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,16 +27,20 @@ class Book(FakeTradingClient):
     def submit_order(self, order_data: Any) -> SimpleNamespace:
         stop = getattr(order_data, "stop_price", None)
         symbol = order_data.symbol
-        if order_data.side == aenums.OrderSide.SELL and any(
-                o.symbol == symbol and o.status == aenums.OrderStatus.NEW
-                for o in self.resting.values()):
-            raise RuntimeError("insufficient qty available")        # as Alpaca does
+        if order_data.side == aenums.OrderSide.SELL:
+            reserved = sum(float(o.qty) for o in self.resting.values()
+                           if o.symbol == symbol and o.status == aenums.OrderStatus.NEW)
+            owned = float(self.positions[symbol].qty) if symbol in self.positions else 0.0
+            if reserved and reserved + float(order_data.qty) > owned + 1e-9:
+                raise RuntimeError("insufficient qty available")    # as Alpaca does
         self.sent.append(order_data)
         raw = _raw_order(id=uuid.uuid4(), symbol=symbol, side=order_data.side,
                          qty=str(order_data.qty), client_order_id=order_data.client_order_id,
                          order_type=aenums.OrderType.STOP if stop else aenums.OrderType.MARKET,
                          stop_price=str(stop) if stop else None,
-                         status=aenums.OrderStatus.NEW)
+                         status=aenums.OrderStatus.NEW,
+                         time_in_force=order_data.time_in_force,
+                         submitted_at=datetime.now(UTC))
         self.log.append(f"{'stop' if stop else 'market'} {symbol}")
         if stop:
             self.resting[str(raw.id)] = raw
@@ -49,6 +54,8 @@ class Book(FakeTradingClient):
 
     def cancel_order_by_id(self, order_id: str) -> None:
         self.log.append("cancel")
+        if self.resting[order_id].status != aenums.OrderStatus.NEW:
+            return                                                  # already final
         self.resting[order_id].status = (aenums.OrderStatus.FILLED if self.fills_on_cancel
                                          else aenums.OrderStatus.CANCELED)
 
@@ -252,3 +259,10 @@ def test_one_refused_close_does_not_stop_the_kill() -> None:
 
     api.submit_order = refuse_aapl  # type: ignore[method-assign]
     assert [o.symbol for o in broker.close_all_positions()] == ["MSFT"]
+
+
+def test_whole_shares_get_a_stop_that_outlasts_the_day() -> None:
+    api, broker = held("3")
+    assert broker.sync_protective_stops({"AAPL": 95}) == 1
+    (req,) = api.sent
+    assert req.time_in_force == aenums.TimeInForce.GTC and req.qty == 3

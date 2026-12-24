@@ -1651,6 +1651,9 @@
           "last_price": {
             "title": "Last Price"
           },
+          "lasting_stop_quantity": {
+            "title": "Lasting Stop Quantity"
+          },
           "market_value": {
             "title": "Market Value"
           },
