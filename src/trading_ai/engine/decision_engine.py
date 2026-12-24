@@ -310,6 +310,7 @@ class DecisionEngine:
         self._lock      = threading.Lock()
         # One close at a time: the run loop's exit checks vs the API's kill switch.
         self._close_lock = threading.RLock()
+        self._close_marks: dict[str, float] = {}    # last mark seen before a close
         self._close_failed: set[str] = set()      # already reported to the phone
         # Entries whose submit outcome is unknown: client id -> (order, signal).
         self._awaiting: dict[str, tuple[Order, Signal]] = {}
@@ -535,6 +536,7 @@ class DecisionEngine:
         """Send an approved order and protect what it buys. Returns why it failed."""
         self._exits.intend(symbol, order.side, signal.entry_price,
                            order.stop_loss, order.take_profit)
+        order.expected_price = signal.entry_price
         try:
             submitted = self._broker.submit_order(order)
         except OrderOutcomeUnknownError as exc:
@@ -645,6 +647,7 @@ class DecisionEngine:
 
     def _protect_and_publish(self, submitted: Order, order: Order, signal: Signal) -> None:
         symbol = order.symbol
+        submitted.expected_price = order.expected_price
         try:
             self._exits.set_levels(symbol, order.side,
                                    submitted.filled_price or signal.entry_price,
@@ -1053,6 +1056,7 @@ class DecisionEngine:
             try:
                 order = self._broker.close_position(symbol, notes=reason)
                 if order:
+                    order.expected_price = self._close_marks.get(symbol)
                     self._bus.publish(OrderEvent(order=order, action="created"))
                     logger.info(f"Closed {symbol} position: {reason}")
             except Exception as exc:
@@ -1071,6 +1075,8 @@ class DecisionEngine:
             position = self._broker.get_position(symbol)
             if position is None:
                 return False
+            if position.last_price:
+                self._close_marks[symbol] = position.last_price
             return any(o.symbol == symbol and o.order_type == OrderType.MARKET
                        and o.side != position.side
                        for o in self._broker.get_open_orders(symbol))

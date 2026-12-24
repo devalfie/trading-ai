@@ -80,3 +80,14 @@ app.include_router(tca_router(tca_store, dependencies=read))
 
 For simulations, pass `clock=` (the sim clock) and call `smart.tick(now)` once per bar
 instead of `start()`.
+
+## Trading costs with smart execution off
+
+Every market order the engine sends is also logged to `execution_tca` (when there is a
+database): `arrival_mid` is the price the engine had when it decided, `slice_mid` the
+market's mid just after the order went out, and `price` the fill. `slippage_bps` is then
+the cost against the decision, the figure to compare with the replay's assumption (2 bps
+slippage a side), and `slice_slippage_bps` the cost against the market. See
+`GET /api/v1/tca/summary`. A background thread does the quote and the write, so it cannot
+delay an order. Not covered: stops resting at the broker, and orders still unfilled when
+the engine restarts.

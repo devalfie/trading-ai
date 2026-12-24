@@ -1,0 +1,124 @@
+"""Expected price against fill price, kept for every market order."""
+
+from __future__ import annotations
+
+import threading
+import time
+from datetime import UTC, datetime
+
+import pandas as pd
+import pytest
+
+from tests.unit.test_limits import _engine
+from trading_ai.core.models import Order, OrderSide, OrderStatus
+from trading_ai.execution.cost_log import CostLog
+from trading_ai.execution.quotes import Quote, default_quotes
+from trading_ai.execution.tca import TcaStore
+from trading_ai.storage import TradeRecorder, TradingStore
+
+
+class _Quotes:
+    def __init__(self, mid: float = 101.0, gate: threading.Event | None = None) -> None:
+        self.mid, self.gate, self.calls = mid, gate, 0
+
+    def get(self, symbol: str) -> Quote:
+        self.calls += 1
+        if self.gate is not None:
+            self.gate.wait(5)
+        return Quote(symbol, self.mid - 0.01, self.mid + 0.01, datetime.now(UTC))
+
+
+def _store(tmp_path) -> TcaStore:
+    return TcaStore(url=f"sqlite:///{tmp_path / 't.db'}", book="paper:t")
+
+
+def _order(**kw: object) -> Order:
+    order = Order("AAPL", OrderSide.BUY, 10)
+    order.expected_price = 100.0
+    for k, v in kw.items():
+        setattr(order, k, v)
+    return order
+
+
+def test_records_decision_price_market_price_and_fill(tmp_path) -> None:
+    store = _store(tmp_path)
+    log = CostLog(store, _Quotes(101.0))
+    order = _order(status=OrderStatus.SUBMITTED)
+    log.observe(order)                                   # sent, not filled yet
+    log.flush()
+    assert store.recent() == []
+    order.status, order.filled_qty, order.filled_price = OrderStatus.FILLED, 10.0, 102.01
+    order.expected_price = None                          # re-read from the broker
+    log.observe(order)
+    log.flush()
+    (row,) = store.recent()
+    assert (row["arrival_mid"], row["slice_mid"], row["price"]) == (100.0, 101.0, 102.01)
+    assert row["slippage_bps"] == pytest.approx(201.0)
+    assert row["slice_slippage_bps"] == pytest.approx(100.0)
+    assert row["cost_usd"] == pytest.approx(20.1)
+
+
+def test_observe_does_not_wait_for_the_quote(tmp_path) -> None:
+    gate = threading.Event()
+    log = CostLog(_store(tmp_path), _Quotes(gate=gate))
+    started = time.monotonic()
+    for _ in range(3):
+        log.observe(_order())
+    assert time.monotonic() - started < 1.0
+    gate.set()
+    log.flush()
+
+
+def test_skips_orders_without_a_decision_price_and_survives_errors(tmp_path) -> None:
+    store = _store(tmp_path)
+
+    class Broken:
+        def get(self, symbol: str) -> Quote:
+            raise RuntimeError("no data")
+
+    quotes = _Quotes()
+    log = CostLog(store, quotes)
+    log.observe(_order(expected_price=None))
+    log.flush()
+    assert quotes.calls == 0 and store.recent() == []
+    bad = CostLog(store, Broken())
+    bad.observe(_order())
+    bad.observe(_order())
+    bad.flush()                                          # the worker is still alive
+    assert store.recent() == []
+
+
+def test_cancelled_order_leaves_no_row(tmp_path) -> None:
+    store = _store(tmp_path)
+    log = CostLog(store, _Quotes())
+    log.observe(_order(status=OrderStatus.CANCELLED))
+    log.flush()
+    assert store.recent() == []
+
+
+def test_engine_orders_carry_the_price_it_expected() -> None:
+    eng, broker = _engine()
+    sent: list[tuple[str, float | None]] = []
+    eng._bus.publish = lambda e: sent.append(  # type: ignore[method-assign]
+        (e.order.side.value, e.order.expected_price)) if getattr(e, "order", None) else None
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
+    broker.set_price("AAPL", 110.0)
+    eng.check_exits()
+    buy, sell = sent[0], sent[-1]
+    assert buy == ("buy", 100.0)
+    assert sell[0] == "sell" and sell[1] is not None and sell[1] > 100.0
+
+
+def test_recorder_feeds_the_log_end_to_end(tmp_path) -> None:
+    db = TradingStore(f"sqlite:///{tmp_path / 'e.db'}")
+    eng, broker = _engine()
+    recorder = TradeRecorder(db, broker_name="paper", mode="paper", book="paper:t")
+    recorder.start(["AAPL"], 100_000.0, eng._bus)
+    store = TcaStore(engine=db.engine, book="paper:t")
+    log = CostLog(store, default_quotes(broker))
+    recorder.observers.append(log.observe)
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
+    log.flush()
+    (row,) = store.recent()
+    assert row["side"] == "buy" and row["arrival_mid"] == 100.0 and row["slippage_bps"] > 0
+    db.dispose()
