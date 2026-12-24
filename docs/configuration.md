@@ -134,7 +134,7 @@ masked as `***` in every log line.
 | `TRADING_PORTFOLIO_TARGET_VOL` | `0.12` |  | Volatility target; 0 = off. |
 | `TRADING_PORTFOLIO_SECTORS_FILE` | `config/sectors.yaml` |  | Sector map. |
 | `TRADING_PORTFOLIO_ALLOW_SHORT` | `false` |  | Allow short weights. |
-| `TRADING_PORTFOLIO_FRACTIONAL` | `false` |  | Fractional quantities. |
+| `TRADING_PORTFOLIO_FRACTIONAL` | `true` |  | Fractional quantities. |
 | `TRADING_SLEEVE_ENABLED` | `false` |  | Paper only: hold a 60/40 share and bond fund mix, rebalanced monthly. |
 | `TRADING_SLEEVE_PCT` | `0.20` |  | Share of the account in the fund mix. |
 | `TRADING_SLEEVE_FUNDS` | `SPY:0.6,AGG:0.4` |  | The funds in the mix and their weights. |

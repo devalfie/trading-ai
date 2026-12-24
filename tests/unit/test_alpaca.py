@@ -383,3 +383,49 @@ def test_the_broker_asks_for_the_free_feed_when_none_is_set(monkeypatch: pytest.
     monkeypatch.delenv("ALPACA_DATA_FEED", raising=False)
     assert AlpacaBroker(api_key="k", secret_key="s")._data_feed == "iex"
     assert AlpacaBroker(api_key="k", secret_key="s", data_feed="sip")._data_feed == "sip"
+
+
+# ── small accounts: stocks that can't be bought in parts ──────
+
+
+def _buy(qty: float) -> Order:
+    return Order(symbol="AAPL", side=OrderSide.BUY, quantity=qty, order_type=OrderType.MARKET)
+
+
+def test_fractional_buy_of_a_whole_share_only_stock_is_rounded_down():
+    api = FakeTradingClient()
+    api.asset.fractionable = False
+    order = _broker(api).submit_order(_buy(2.75))
+    assert order.quantity == 2.0
+    assert float(api.sent[-1].qty) == 2.0
+
+
+def test_under_one_share_of_a_whole_share_only_stock_is_refused():
+    api = FakeTradingClient()
+    api.asset.fractionable = False
+    order = _buy(0.4)
+    with pytest.raises(OrderRejectedError, match="less than one share"):
+        _broker(api).submit_order(order)
+    assert api.sent == []
+    assert order.status == OrderStatus.REJECTED
+
+
+def test_fractional_buy_of_a_fractionable_stock_is_sent_as_sized():
+    api = FakeTradingClient()
+    api.asset.fractionable = True
+    assert _broker(api).submit_order(_buy(0.4)).quantity == 0.4
+
+
+def test_part_share_gets_no_bracket_but_still_a_stop_at_alpaca():
+    """A $1,000 account holds parts of a share, which Alpaca can't bracket."""
+    api = FakeTradingClient()
+    broker = _broker(api, bracket_orders=True, day_stops=True)
+    order = _buy(0.4)
+    order.stop_loss, order.take_profit = 90.0, 120.0
+    assert broker.submit_order(order).broker_exits is False   # the engine watches it
+    assert api.sent[-1].order_class is None
+    api.positions["AAPL"] = _position("AAPL", "0.4", "long")
+    assert broker.sync_protective_stops({"AAPL": 90.0}) == 1
+    stop = api.sent[-1]
+    assert (float(stop.qty), stop.stop_price) == (0.4, 90.0)
+    assert stop.time_in_force == aenums.TimeInForce.DAY

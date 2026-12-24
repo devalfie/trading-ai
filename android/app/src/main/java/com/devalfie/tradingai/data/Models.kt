@@ -305,6 +305,8 @@ data class Snapshot(
     val execution: ExecutionSummary? = null,
     /** The engine against cash and a share fund (404 = hidden). */
     val forward: ForwardDto? = null,
+    /** Things worth the owner's attention (null = an older server, or not loaded). */
+    val notices: NoticesDto? = null,
 ) {
     val analyticsAvailable: Boolean get() = equity != null || dailyPnl != null || performance != null
 }

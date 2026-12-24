@@ -349,6 +349,19 @@ does not decide the status.
 }
 ```
 
+## What needs attention
+
+### `GET /api/v1/notices`
+Read scope. Plain words for the home screen; the app shows them as they are.
+```json
+{"notices": [{"key": "backup_prices", "level": "warning",
+              "title": "Price source trouble: SPY", "detail": "..."}],
+ "real_money": {"locked": true, "reasons": ["Only 12 of the 252 trading days needed."]},
+ "as_of": "2026-12-24T03:00:00Z"}
+```
+`key` is `missing_prices`, `backup_prices`, `drift` or `unchecked`. `real_money` is
+null if the proof could not be checked. Like `/forward`, the route needs the database (404 without it).
+
 ## Open questions
 
 - How tokens are issued (a CLI command such as `trading-ai mobile-token` is the simplest).

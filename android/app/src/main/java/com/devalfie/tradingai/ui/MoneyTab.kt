@@ -31,13 +31,37 @@ import com.devalfie.tradingai.data.Insights
 import com.devalfie.tradingai.data.Snapshot
 import com.devalfie.tradingai.data.Transfer
 
+const val ALPACA_URL = "https://app.alpaca.markets/"
+
+/**
+ * Alpaca's published fee for local-currency transfers: 1.5%, at most $40 (Brokerage Fee
+ * Schedule revised 11 December 2026). Whether it applies depends on how the money is sent.
+ */
+fun localTransferFee(dollars: Double): Double = minOf(dollars * 0.015, 40.0)
+
+@Composable
+private fun AlpacaCard(onOpen: () -> Unit) {
+    SectionCard("Moving real money") {
+        Text("Deposits and withdrawals happen on Alpaca's own site. This app cannot move your money.")
+        Text(
+            "Sending pounds costs money: Alpaca's fee list shows 1.5% on local-currency transfers, in and " +
+                "out, at most $40 each time. On $1,000 that is $15. A US dollar wire out is $35, and your " +
+                "bank may charge too. Check the figure Alpaca shows before you confirm.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) { Text("Open Alpaca") }
+    }
+}
+
 fun LazyListScope.moneyItems(
     snapshot: Snapshot,
     hasFundingToken: Boolean,
     onDeposit: () -> Unit,
     onWithdraw: () -> Unit,
     onCancel: (String) -> Unit,
+    onOpenAlpaca: () -> Unit,
 ) {
+    item(key = "alpaca") { AlpacaCard(onOpenAlpaca) }
     val f = snapshot.funding ?: return
     val canMove = hasFundingToken && f.transfersEnabled
     item(key = "funding-summary") { FundingCard(f, canMove, hasFundingToken, onDeposit, onWithdraw) }
@@ -46,7 +70,7 @@ fun LazyListScope.moneyItems(
             SectionCard("Bank accounts") {
                 f.accounts.forEach { a ->
                     val note = if (Insights.withdrawalsAllowed(a)) "" else " · withdrawals from ${Format.timestamp(a.withdrawalsAllowedFrom)}"
-                    LabelValue(a.label, "•••• ${a.last4}$note")
+                    Text("${a.label} •••• ${a.last4}$note", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -61,14 +85,22 @@ fun LazyListScope.moneyItems(
 @Composable
 private fun FundingCard(f: FundingSummary, canMove: Boolean, hasToken: Boolean, onDeposit: () -> Unit, onWithdraw: () -> Unit) {
     val c = f.currency
-    SectionCard("Money") {
+    SectionCard(if (f.provider == "simulated") "Practice money" else "Money") {
+        if (f.provider == "simulated") {
+            Text("Deposits and withdrawals here are pretend: no real money moves.", style = MaterialTheme.typography.bodySmall)
+        }
         LabelValue("Available to withdraw", Format.money(f.availableToWithdraw, c))
         LabelValue("Net deposited", Format.money(f.netDeposited, c))
         if (f.pendingDeposits != 0.0) LabelValue("Deposits on the way", Format.money(f.pendingDeposits, c))
         if (f.pendingWithdrawals != 0.0) LabelValue("Withdrawals on the way", Format.money(f.pendingWithdrawals, c))
         LabelValue("Withdrawn today", Format.money(f.withdrawnToday, c))
-        f.limits.forEach { (k, v) -> LabelValue(Insights.limitLabel(k), Format.limitValue(k, v)) }
-        LabelValue("Provider", if (f.provider == "manual") "Manual (finish in your broker)" else f.provider.replaceFirstChar { it.uppercase() })
+        Insights.fundingLimits(f.limits, c).forEach { (label, value) -> LabelValue(label, value) }
+        if (f.provider == "manual") {
+            Text(
+                "Deposit and Withdraw here only keep a note of what you do on Alpaca.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         when {
             canMove -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onDeposit, modifier = Modifier.weight(1f)) { Text("Deposit") }

@@ -137,7 +137,7 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_PORTFOLIO_TARGET_VOL", "portfolio", "0.12", "Volatility target; 0 = off."),
     _V("TRADING_PORTFOLIO_SECTORS_FILE", "portfolio", "config/sectors.yaml", "Sector map."),
     _V("TRADING_PORTFOLIO_ALLOW_SHORT", "portfolio", "false", "Allow short weights."),
-    _V("TRADING_PORTFOLIO_FRACTIONAL", "portfolio", "false", "Fractional quantities."),
+    _V("TRADING_PORTFOLIO_FRACTIONAL", "portfolio", "true", "Fractional quantities."),
     # fund sleeve (built-in paper account only)
     _V("TRADING_SLEEVE_ENABLED", "portfolio", "false",
        "Paper only: hold a 60/40 share and bond fund mix, rebalanced monthly."),
