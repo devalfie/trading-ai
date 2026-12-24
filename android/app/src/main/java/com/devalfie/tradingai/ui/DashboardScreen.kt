@@ -125,9 +125,9 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                     item(key = "error") {
                         SectionCard(container = MaterialTheme.colorScheme.errorContainer) {
                             Text(err, color = MaterialTheme.colorScheme.onErrorContainer)
-                            if (state.offline && snapshot?.fetchedAt != null) {
+                            if (snapshot?.fetchedAt != null) {
                                 Text(
-                                    "Showing saved data from ${Format.timestamp(snapshot.fetchedAt)}.",
+                                    "The figures below are from ${Format.timestamp(snapshot.fetchedAt)}.",
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
                             }

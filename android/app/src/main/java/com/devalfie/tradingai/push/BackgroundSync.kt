@@ -50,7 +50,7 @@ class BackgroundSync(context: Context, params: WorkerParameters) : CoroutineWork
             val snapshot = api.snapshot("1d")
             OfflineCache(ctx).save(snapshot)
             if (prefs.enabled && Alerts.permitted(ctx)) {
-                AlertRules.dailySummary(snapshot, prefs.lastSummaryDay, java.time.Instant.now())?.let { (day, alert) ->
+                AlertRules.dailySummary(snapshot, prefs.lastSummaryDay, java.time.Instant.now(), api.engineAlive())?.let { (day, alert) ->
                     Alerts.post(ctx, alert)
                     prefs.lastSummaryDay = day
                 }

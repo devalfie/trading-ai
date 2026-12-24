@@ -11,7 +11,8 @@ import org.junit.Test
 import java.time.Instant
 
 class DailySummaryTest {
-    private val snapshot = runBlocking { DemoRepository().snapshot("1d") }
+    private val demo = runBlocking { DemoRepository().snapshot("1d") }
+    private val snapshot = demo.copy(account = demo.account.copy(asOf = "2026-12-23T21:29:00Z"))
     private val wednesdayEvening = Instant.parse("2026-12-23T21:30:00Z") // 16:30 in New York
 
     @Test fun saysWhatYouHaveAndThatNothingNeedsYou() {
@@ -30,6 +31,16 @@ class DailySummaryTest {
     @Test fun doesNotReassureWhenNotEverythingLoaded() {
         val partial = snapshot.copy(notices = null)
         assertTrue(!AlertRules.dailySummary(partial, null, wednesdayEvening)!!.second.text.contains("Nothing needs you"))
+    }
+
+    @Test fun neverCallsOldFiguresTodays() {
+        val old = snapshot.copy(account = snapshot.account.copy(asOf = "2026-12-22T21:29:00Z"))
+        assertNull(AlertRules.dailySummary(old, null, wednesdayEvening))
+    }
+
+    @Test fun doesNotSayAllIsWellWhenTheEngineIsNotAnswering() {
+        val text = AlertRules.dailySummary(snapshot, null, wednesdayEvening, engineAnswers = false)!!.second.text
+        assertTrue(text, "not answering" in text && "Nothing needs you" !in text)
     }
 
     @Test fun onceADayAfterTheCloseOnWeekdays() {

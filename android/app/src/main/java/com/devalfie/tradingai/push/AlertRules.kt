@@ -123,7 +123,12 @@ object AlertRules {
      *
      * Only between the close and midnight UTC, while "today" on the server still means that day.
      */
-    fun dailySummary(snapshot: Snapshot, lastDay: String?, now: Instant): Pair<String, PlannedAlert>? {
+    fun dailySummary(
+        snapshot: Snapshot,
+        lastDay: String?,
+        now: Instant,
+        engineAnswers: Boolean = true,
+    ): Pair<String, PlannedAlert>? {
         val newYork = now.atZone(ZoneId.of("America/New_York"))
         val day = newYork.toLocalDate()
         if (day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY) return null
@@ -131,15 +136,19 @@ object AlertRules {
         if (day.toString() == lastDay) return null
 
         val account = snapshot.account
+        // Figures the server stamped on an earlier day must never be called today's.
+        val stamped = runCatching { Instant.parse(account.asOf).atZone(ZoneOffset.UTC).toLocalDate() }.getOrNull()
+        if (stamped != day) return null
         val c = account.currency
         val pounds = account.gbp?.let { " (about ${Format.money(it.equity, "GBP")})" } ?: ""
         val needs = buildList {
+            if (!engineAnswers) add("the engine is not answering its health check")
             Insights.banner(snapshot.status, snapshot.risk)?.let { add(it.text) }
             snapshot.notices?.notices?.forEach { add(it.title) }
         }
         val closing = when {
             needs.isNotEmpty() -> "Needs a look: ${needs.joinToString("; ")}"
-            snapshot.notices != null && snapshot.status != null -> "Nothing needs you."
+            snapshot.notices != null && snapshot.status != null && snapshot.warnings.isEmpty() -> "Nothing needs you."
             else -> "Open the app to check on the engine." // not everything loaded: don't reassure
         }
         val practice = if (account.mode == "live") "" else " (practice money)"
