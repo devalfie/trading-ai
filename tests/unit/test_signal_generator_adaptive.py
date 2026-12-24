@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from tests.conftest import make_ohlcv, make_trending_ohlcv
+from trading_ai.core.models import SignalDirection
 from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
 
 
@@ -137,3 +138,25 @@ def test_price_action_has_no_vote_by_default():
         min_composite_score=0.0, weights={"trend": 0.2, "price_action": 0.07})).generate(df)
     assert "price_action" in on.metadata["scores"]
     assert "price_action" not in off.metadata["scores"]
+
+
+def test_volume_confirm_holds_back_buys_on_thin_volume_only():
+    df = make_trending_ohlcv(400, "up")
+    thin, busy = df.copy(), df.copy()
+    thin.iloc[-5:, thin.columns.get_loc("volume")] *= 0.1
+    busy.iloc[-5:, busy.columns.get_loc("volume")] *= 3.0
+
+    def buys(frame, **cfg):
+        gen = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.01, **cfg))
+        signal = gen.generate(frame)
+        return signal is not None and signal.direction == SignalDirection.LONG
+
+    assert buys(busy)
+    assert not buys(thin)
+    assert buys(thin, volume_confirm=False)
+
+    down = make_trending_ohlcv(400, "down")
+    down.iloc[-5:, down.columns.get_loc("volume")] *= 0.1
+    gen = SignalGenerator("T", config=GeneratorConfig(min_composite_score=0.01))
+    sell = gen.generate(down)
+    assert sell is not None and sell.direction == SignalDirection.SHORT

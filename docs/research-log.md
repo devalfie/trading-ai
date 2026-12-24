@@ -663,3 +663,26 @@ The engine adds nothing over holding a little of a share fund with the rest in c
 
 Engine rows before 2026-12-24 elsewhere in this log used close-only stops and were not re-run.
 
+
+## R9-08 — New information for the buy signal: breadth, strength between names, volume, 2026-12-24
+
+**Round 2 of simpler scores** (R9-07's seven, on the replay with stops during the day): none beat
+today's score without a deeper worst fall.
+
+**Buy gates, fixed before running** (buys only; sells untouched), nine tuning periods: share of
+names above their 200-day or 50-day average, the universe itself above its 200-day average, top
+half by 126-day or 63-day return, more volume on up days than down days, and 5-day volume at least
+its 50-day average. Then four other volume windows (3/50, 10/50, 5/20, 5/100) and six gates that
+skip the same share of days at random. 17 variants.
+
+| mean Sharpe over the nine periods | |
+|---|---|
+| no gate | 0.02 |
+| volume 5/50 | 0.07, worst fall no deeper in any period |
+| other volume windows | 0.02 to 0.14 |
+| random skipping, six draws | -0.13 to 0.11 |
+| breadth, market trend, strength | -0.05 to 0.01 |
+
+**Read.** Across all periods the volume gate sits inside the range of random skipping, so it is not
+proven. On tech-4 2001-08 all five volume windows (0.79 to 1.02) beat all six random draws (0.53 to
+0.78), against 0.63 with no gate. 5/50 was fixed before running and is kept, not the best window.
