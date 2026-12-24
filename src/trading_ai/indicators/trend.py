@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from trading_ai.core.exceptions import InsufficientDataError
+from trading_ai.indicators import arrays as ar
 from trading_ai.indicators.cache import memoize
 
 # ══════════════════════════════════════════════════════════════
@@ -155,31 +156,27 @@ def adx(df: pd.DataFrame, period: int = 14) -> pd.DataFrame:
       di_plus > di_minus : bullish trend
     """
     _require_bars(df, period * 2, f"ADX({period})")
-    high   = df["high"]
-    low    = df["low"]
-    close  = df["close"]
+    high   = ar.values(df, "high")
+    low    = ar.values(df, "low")
+    close  = ar.values(df, "close")
 
-    tr     = pd.concat([
-        high - low,
-        (high - close.shift()).abs(),
-        (low  - close.shift()).abs(),
-    ], axis=1).max(axis=1)
-
-    dm_plus  = high.diff().clip(lower=0)
-    dm_minus = (-low.diff()).clip(lower=0)
-    dm_plus  = dm_plus.where(dm_plus > dm_minus, 0)
-    dm_minus = dm_minus.where(dm_minus > dm_plus, 0)
+    tr       = ar.true_range(high, low, close)
+    dm_plus  = ar.clip(high - ar.shift(high), lower=0)
+    dm_minus = ar.clip(-(low - ar.shift(low)), lower=0)
+    dm_plus  = np.where(dm_plus > dm_minus, dm_plus, 0.0)
+    dm_minus = np.where(dm_minus > dm_plus, dm_minus, 0.0)
 
     # Wilder smoothing (EMA equivalent with alpha=1/period)
     alpha = 1 / period
-    atr_w    = tr.ewm(alpha=alpha,    adjust=False).mean()
-    dip_w    = dm_plus.ewm(alpha=alpha,  adjust=False).mean()
-    dim_w    = dm_minus.ewm(alpha=alpha, adjust=False).mean()
+    atr_w    = ar.ewm_mean(tr, alpha=alpha)
+    dip_w    = ar.ewm_mean(dm_plus, alpha=alpha)
+    dim_w    = ar.ewm_mean(dm_minus, alpha=alpha)
 
-    di_plus  = 100 * dip_w / atr_w
-    di_minus = 100 * dim_w / atr_w
-    dx       = 100 * (di_plus - di_minus).abs() / (di_plus + di_minus)
-    adx_vals = dx.ewm(alpha=alpha, adjust=False).mean()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        di_plus  = 100 * dip_w / atr_w
+        di_minus = 100 * dim_w / atr_w
+        dx       = 100 * np.abs(di_plus - di_minus) / (di_plus + di_minus)
+    adx_vals = ar.ewm_mean(dx, alpha=alpha)
 
     return pd.DataFrame({
         "adx":      adx_vals,
@@ -240,17 +237,17 @@ def ichimoku_signal(df: pd.DataFrame) -> pd.Series:
     0  otherwise (ambiguous / in cloud)
     """
     ichi = ichimoku(df)
-    close = df["close"]
+    close = ar.values(df, "close")
+    senkou_a = ichi["senkou_a"].to_numpy()
+    senkou_b = ichi["senkou_b"].to_numpy()
+    tenkan = ichi["tenkan_sen"].to_numpy()
+    kijun = ichi["kijun_sen"].to_numpy()
 
-    above_cloud = (close > ichi["senkou_a"]) & (close > ichi["senkou_b"])
-    below_cloud = (close < ichi["senkou_a"]) & (close < ichi["senkou_b"])
-    tk_bull     = ichi["tenkan_sen"] > ichi["kijun_sen"]
-    tk_bear     = ichi["tenkan_sen"] < ichi["kijun_sen"]
-
-    result = pd.Series(0, index=df.index, name="ichimoku_signal")
-    result[above_cloud & tk_bull] =  1
-    result[below_cloud & tk_bear] = -1
-    return result
+    above_cloud = (close > senkou_a) & (close > senkou_b)
+    below_cloud = (close < senkou_a) & (close < senkou_b)
+    result = np.where(below_cloud & (tenkan < kijun), -1,
+                      np.where(above_cloud & (tenkan > kijun), 1, 0))
+    return pd.Series(result.astype(np.int64), index=df.index, name="ichimoku_signal")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -270,29 +267,21 @@ def supertrend(df: pd.DataFrame, period: int = 10, multiplier: float = 3.0) -> p
       lower_band  : Lower band
     """
     _require_bars(df, period + 1, f"SuperTrend({period},{multiplier})")
-    high, low, close = df["high"], df["low"], df["close"]
+    high, low, close = ar.values(df, "high"), ar.values(df, "low"), ar.values(df, "close")
 
     # ATR
-    tr = pd.concat([
-        high - low,
-        (high - close.shift()).abs(),
-        (low  - close.shift()).abs(),
-    ], axis=1).max(axis=1)
-    atr = tr.ewm(alpha=1 / period, adjust=False).mean()
+    atr = ar.ewm_mean(ar.true_range(high, low, close), alpha=1 / period)
 
     hl2 = (high + low) / 2
-    upper_basic = hl2 + multiplier * atr
-    lower_basic = hl2 - multiplier * atr
-
-    # Recursive band logic — run on numpy arrays (≈50x faster than .iloc).
-    ub_basic = upper_basic.to_numpy(dtype=float)
-    lb_basic = lower_basic.to_numpy(dtype=float)
-    c = close.to_numpy(dtype=float)
+    # Recursive band logic. Plain floats: indexing an array one value at a time is slow.
+    ub_basic = (hl2 + multiplier * atr).tolist()
+    lb_basic = (hl2 - multiplier * atr).tolist()
+    c = close.tolist()
     n = len(c)
     ub = ub_basic.copy()
     lb = lb_basic.copy()
-    dir_arr = np.ones(n, dtype=int)
-    st = np.full(n, np.nan)
+    dir_arr = [1] * n
+    st = [np.nan] * n
     on_upper = True  # no prior supertrend → treat as "previous was upper band"
 
     for i in range(1, n):
@@ -302,16 +291,11 @@ def supertrend(df: pd.DataFrame, period: int = 10, multiplier: float = 3.0) -> p
         dir_arr[i] = -1 if on_upper else 1
         st[i] = ub[i] if on_upper else lb[i]
 
-    upper_band = pd.Series(ub, index=df.index)
-    lower_band = pd.Series(lb, index=df.index)
-    direction = pd.Series(dir_arr, index=df.index)
-    supertrend_vals = pd.Series(st, index=df.index)
-
     return pd.DataFrame({
-        "supertrend": supertrend_vals,
-        "direction":  direction,
-        "upper_band": upper_band,
-        "lower_band": lower_band,
+        "supertrend": np.array(st, dtype=float),
+        "direction":  np.array(dir_arr, dtype=int),
+        "upper_band": np.array(ub, dtype=float),
+        "lower_band": np.array(lb, dtype=float),
     }, index=df.index)
 
 
@@ -326,32 +310,30 @@ def trend_score(df: pd.DataFrame) -> pd.Series:
 
     Useful as a single feature for the ML ensemble.
     """
-    scores = pd.DataFrame(index=df.index)
-
     # EMA stack: short > mid > long = bullish
-    e20  = ema(df, 20)
-    e50  = ema(df, 50)
-    e200 = ema(df, 200)
-    scores["ema_stack"] = np.where(
+    e20  = ema(df, 20).to_numpy()
+    e50  = ema(df, 50).to_numpy()
+    e200 = ema(df, 200).to_numpy()
+    ema_stack = np.where(
         (e20 > e50) & (e50 > e200),  1,
         np.where((e20 < e50) & (e50 < e200), -1, 0),
     )
 
     # MACD histogram sign
-    m = macd(df)
-    scores["macd_dir"] = np.sign(m["macd_hist"])
+    macd_dir = np.sign(macd(df)["macd_hist"].to_numpy())
 
     # SuperTrend direction
-    st = supertrend(df)
-    scores["supertrend_dir"] = st["direction"]
+    supertrend_dir = supertrend(df)["direction"].to_numpy()
 
     # Ichimoku
-    scores["ichimoku"] = ichimoku_signal(df)
+    cloud = ichimoku_signal(df).to_numpy()
 
     # ADX filter — only count trend signals when ADX > 20
-    adx_vals = adx(df)["adx"]
-    trending = (adx_vals > 20).astype(float)
+    trending = (adx(df)["adx"].to_numpy() > 20).astype(float)
 
-    raw = scores.mean(axis=1) * trending
+    # The mean of the four, leaving out a MACD that has no value yet.
+    known = ~np.isnan(macd_dir)
+    total = ema_stack + np.where(known, macd_dir, 0.0) + supertrend_dir + cloud
+    raw = total / (3 + known) * trending
     # Clip and normalise to [-1, +1]
-    return raw.clip(-1, 1).rename("trend_score")
+    return pd.Series(ar.clip(raw, -1, 1), index=df.index, name="trend_score")

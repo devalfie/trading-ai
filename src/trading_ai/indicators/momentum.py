@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from trading_ai.core.exceptions import InsufficientDataError
+from trading_ai.indicators import arrays as ar
 
 
 def _require_bars(df: pd.DataFrame, minimum: int, name: str) -> None:
@@ -38,16 +39,17 @@ def rsi(df: pd.DataFrame, period: int = 14, col: str = "close") -> pd.Series:
     Oversold: RSI < 30.  Overbought: RSI > 70.
     """
     _require_bars(df, period + 1, f"RSI({period})")
-    delta = df[col].diff()
-    gain  = delta.clip(lower=0)
-    loss  = (-delta).clip(lower=0)
+    price = ar.values(df, col)
+    delta = price - ar.shift(price)
+    gain  = ar.clip(delta, lower=0)
+    loss  = ar.clip(-delta, lower=0)
 
     # Wilder's EMA (alpha = 1/period)
-    avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
-    avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
+    avg_gain = ar.ewm_mean(gain, alpha=1 / period)
+    avg_loss = ar.ewm_mean(loss, alpha=1 / period)
 
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-    return (100 - 100 / (1 + rs)).rename(f"rsi_{period}")
+    rs = avg_gain / np.where(avg_loss == 0, np.nan, avg_loss)
+    return pd.Series(100 - 100 / (1 + rs), index=df.index, name=f"rsi_{period}")
 
 
 def rsi_signal(
@@ -110,12 +112,13 @@ def stochastic(
     Oversold: < 20.  Overbought: > 80.
     """
     _require_bars(df, k_period + d_period, "Stochastic")
-    lowest_low   = df["low"].rolling(k_period).min()
-    highest_high = df["high"].rolling(k_period).max()
+    lowest_low   = ar.rolling_min(ar.values(df, "low"), k_period)
+    highest_high = ar.rolling_max(ar.values(df, "high"), k_period)
 
-    raw_k = 100 * (df["close"] - lowest_low) / (highest_high - lowest_low)
-    k = raw_k.rolling(smooth_k).mean()
-    d = k.rolling(d_period).mean()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        raw_k = 100 * (ar.values(df, "close") - lowest_low) / (highest_high - lowest_low)
+    k = ar.rolling_mean(raw_k, smooth_k)
+    d = ar.rolling_mean(k, d_period)
 
     return pd.DataFrame({"stoch_k": k, "stoch_d": d}, index=df.index)
 
@@ -155,17 +158,17 @@ def cci(df: pd.DataFrame, period: int = 20) -> pd.Series:
     CCI < -100 : potential oversold / trend entry
     """
     _require_bars(df, period, f"CCI({period})")
-    tp = (df["high"] + df["low"] + df["close"]) / 3
-    sma_tp = tp.rolling(period).mean()
+    tp = (ar.values(df, "high") + ar.values(df, "low") + ar.values(df, "close")) / 3
+    sma_tp = ar.rolling_mean(tp, period)
     # Mean absolute deviation over each window, vectorised (bit-identical to
     # rolling().apply(lambda x: np.abs(x - x.mean()).mean()), ~20x faster).
-    values = tp.to_numpy(dtype=float)
-    mad_arr = np.full(len(values), np.nan)
-    if len(values) >= period:
-        win = np.lib.stride_tricks.sliding_window_view(values, period)
-        mad_arr[period - 1:] = np.abs(win - win.mean(axis=1, keepdims=True)).mean(axis=1)
-    mad = pd.Series(mad_arr, index=tp.index)
-    return ((tp - sma_tp) / (0.015 * mad)).rename(f"cci_{period}")
+    mad = np.full(len(tp), np.nan)
+    if len(tp) >= period:
+        win = np.lib.stride_tricks.sliding_window_view(tp, period)
+        mad[period - 1:] = np.abs(win - win.mean(axis=1, keepdims=True)).mean(axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = (tp - sma_tp) / (0.015 * mad)
+    return pd.Series(out, index=df.index, name=f"cci_{period}")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -178,10 +181,11 @@ def williams_r(df: pd.DataFrame, period: int = 14) -> pd.Series:
     Overbought: > -20.  Oversold: < -80.
     """
     _require_bars(df, period, f"Williams%R({period})")
-    highest_high = df["high"].rolling(period).max()
-    lowest_low   = df["low"].rolling(period).min()
-    wr = -100 * (highest_high - df["close"]) / (highest_high - lowest_low)
-    return wr.rename(f"williams_r_{period}")
+    highest_high = ar.rolling_max(ar.values(df, "high"), period)
+    lowest_low   = ar.rolling_min(ar.values(df, "low"), period)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        wr = -100 * (highest_high - ar.values(df, "close")) / (highest_high - lowest_low)
+    return pd.Series(wr, index=df.index, name=f"williams_r_{period}")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -261,18 +265,18 @@ def momentum_score(df: pd.DataFrame) -> pd.Series:
     Negative → bearish momentum pressure
     Positive → bullish momentum pressure
     """
-    r   = rsi(df, 14)
-    sto = stochastic(df)["stoch_k"]
-    c   = cci(df, 20)
-    wr  = williams_r(df, 14)
-    rc  = roc(df, 10)
+    r   = rsi(df, 14).to_numpy()
+    sto = stochastic(df)["stoch_k"].to_numpy()
+    c   = cci(df, 20).to_numpy()
+    wr  = williams_r(df, 14).to_numpy()
+    rc  = roc(df, 10).to_numpy()
 
     # Normalise each to [-1, +1]
     rsi_n  = (r   - 50) / 50
     sto_n  = (sto - 50) / 50
-    cci_n  = c.clip(-200, 200) / 200
+    cci_n  = ar.clip(c, -200, 200) / 200
     wr_n   = (wr  + 50) / 50    # wr is [-100,0], centre at -50
-    roc_n  = rc.clip(-10, 10) / 10
+    roc_n  = ar.clip(rc, -10, 10) / 10
 
     raw = (rsi_n + sto_n + cci_n + wr_n + roc_n) / 5
-    return raw.clip(-1, 1).rename("momentum_score")
+    return pd.Series(ar.clip(raw, -1, 1), index=df.index, name="momentum_score")

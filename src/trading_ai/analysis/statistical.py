@@ -17,6 +17,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from trading_ai.indicators import arrays as ar
+
 # ══════════════════════════════════════════════════════════════
 #  Z-Score
 # ══════════════════════════════════════════════════════════════
@@ -267,11 +269,9 @@ def mean_reversion_signal(
     -1 : z >  entry_z  (sell — overbought)
      0 : |z| < exit_z  (exit / flat)
     """
-    z = price_zscore(df, window)
-    signal = pd.Series(0, index=df.index, name="mean_rev_signal")
-    signal[z < -entry_z] =  1
-    signal[z >  entry_z] = -1
-    return signal
+    z = price_zscore(df, window).to_numpy()
+    signal = np.where(z > entry_z, -1, np.where(z < -entry_z, 1, 0))
+    return pd.Series(signal.astype(np.int64), index=df.index, name="mean_rev_signal")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -308,8 +308,8 @@ def statistical_edge(df: pd.DataFrame) -> pd.Series:
     Positive: statistically unusual upside move in progress.
     Negative: statistically unusual downside.
     """
-    mr  = mean_reversion_signal(df, window=20)       # -1, 0, +1
-    mom = momentum_zscore(df, lookback=60).clip(-3, 3) / 3  # -1 to +1
+    mr  = mean_reversion_signal(df, window=20).to_numpy()       # -1, 0, +1
+    mom = ar.clip(momentum_zscore(df, lookback=60).to_numpy(), -3, 3) / 3  # -1 to +1
 
     # Weight: 50% mean reversion, 50% momentum
-    return (mr * 0.5 + mom * 0.5).clip(-1, 1).rename("stat_edge")
+    return pd.Series(ar.clip(mr * 0.5 + mom * 0.5, -1, 1), index=df.index, name="stat_edge")

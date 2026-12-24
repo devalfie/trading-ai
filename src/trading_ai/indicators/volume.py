@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from trading_ai.core.exceptions import InsufficientDataError
+from trading_ai.indicators import arrays as ar
 
 
 def _require_bars(df: pd.DataFrame, minimum: int, name: str) -> None:
@@ -89,20 +90,21 @@ def obv(df: pd.DataFrame) -> pd.Series:
     Rising OBV with rising price: healthy uptrend.
     Falling OBV with rising price: divergence (bearish warning).
     """
-    direction = np.sign(df["close"].diff()).fillna(0)
-    return (direction * df["volume"]).cumsum().rename("obv")
+    close = ar.values(df, "close")
+    direction = np.sign(close - ar.shift(close))
+    direction = np.where(np.isnan(direction), 0.0, direction)
+    flow = pd.Series(direction * ar.values(df, "volume"), index=df.index, name="obv")
+    return flow.cumsum()
 
 
 def obv_signal(df: pd.DataFrame, period: int = 20) -> pd.Series:
     """
     OBV above its SMA → bullish (+1).  Below → bearish (-1).
     """
-    o = obv(df)
-    o_sma = o.rolling(period).mean()
-    result = pd.Series(0, index=df.index, name="obv_signal")
-    result[o > o_sma] =  1
-    result[o < o_sma] = -1
-    return result
+    o = obv(df).to_numpy(dtype=float)
+    o_sma = ar.rolling_mean(o, period)
+    result = np.where(o < o_sma, -1, np.where(o > o_sma, 1, 0))
+    return pd.Series(result.astype(np.int64), index=df.index, name="obv_signal")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -117,9 +119,12 @@ def cmf(df: pd.DataFrame, period: int = 20) -> pd.Series:
     > +0.25 : strong buying  < -0.25 : strong selling
     """
     _require_bars(df, period, f"CMF({period})")
-    clv = ((df["close"] - df["low"]) - (df["high"] - df["close"])) / (df["high"] - df["low"])
-    mfv = clv * df["volume"]
-    return (mfv.rolling(period).sum() / df["volume"].rolling(period).sum()).rename(f"cmf_{period}")
+    high, low, close = ar.values(df, "high"), ar.values(df, "low"), ar.values(df, "close")
+    volume = ar.values(df, "volume")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        clv = ((close - low) - (high - close)) / (high - low)
+        out = ar.rolling_sum(clv * volume, period) / ar.rolling_sum(volume, period)
+    return pd.Series(out, index=df.index, name=f"cmf_{period}")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -229,13 +234,15 @@ def volume_score(df: pd.DataFrame, period: int = 20) -> pd.Series:
     _require_bars(df, period + 1, "VolumeScore")
 
     # Relative volume (current vs avg)
-    avg_vol    = df["volume"].rolling(period).mean()
-    rel_vol    = (df["volume"] / avg_vol).clip(0, 3) / 3      # [0, 1]
+    volume     = ar.values(df, "volume")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rel_vol = ar.clip(volume / ar.rolling_mean(volume, period), 0, 3) / 3      # [0, 1]
 
     # Direction from CMF
-    direction  = cmf(df, period)
+    direction  = cmf(df, period).to_numpy()
 
     # OBV trend direction
-    obv_dir    = obv_signal(df, period)
+    obv_dir    = obv_signal(df, period).to_numpy()
 
-    return (direction * rel_vol + obv_dir * 0.3).clip(-1, 1).rename("volume_score")
+    out = ar.clip(direction * rel_vol + obv_dir * 0.3, -1, 1)
+    return pd.Series(out, index=df.index, name="volume_score")
