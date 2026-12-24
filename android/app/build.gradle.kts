@@ -45,8 +45,8 @@ android {
         applicationId = "com.devalfie.tradingai"
         minSdk = 30 // Android 11+: needed for BIOMETRIC_STRONG or DEVICE_CREDENTIAL in one prompt
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.3.1"
+        versionCode = 15
+        versionName = "1.3.2"
     }
 
     signingConfigs {

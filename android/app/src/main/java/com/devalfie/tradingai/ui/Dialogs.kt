@@ -1,5 +1,6 @@
 package com.devalfie.tradingai.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -162,7 +163,7 @@ fun SettingsDialog(
 
 @Composable
 fun TokenField(label: String, value: String, onChange: (String) -> Unit) = OutlinedTextField(
-    value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true,
+    value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
     visualTransformation = PasswordVisualTransformation(),
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
 )
