@@ -120,7 +120,12 @@ class NotifyingSubscriber:
             return f"Stock split{_on(item.symbol)}", "default", ("scissors",)
         if kind == "data_outage":
             if item.level == "critical":
-                title = "Stop-loss not being checked" if item.symbol else "Price data is down"
+                if not item.symbol:
+                    title = "Price data is down"
+                elif "stop-loss" in msg:
+                    title = "Stop-loss not being checked"
+                else:
+                    title = f"No price data{_on(item.symbol)}"
                 return title, "urgent", ("rotating_light",)
             return "Price data is back", "default", ("white_check_mark",)
         if kind == "error":

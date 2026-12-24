@@ -34,3 +34,27 @@ def missing_session(df: pd.DataFrame, symbol: str, now: datetime, timeframe: Tim
         if session is not None and now >= session.close - lead:
             return expected if df.index[-1].date() < expected else None
     return None
+
+
+class DaysWithout:
+    """
+    Days in a row each symbol got no usable price. The all-symbols outage alert
+    misses one symbol going quiet (a renamed or delisted ticker), which would
+    otherwise only ever be a line in the log.
+    """
+
+    def __init__(self, limit: int = 3) -> None:
+        self.limit = limit
+        self._days: dict[str, set[date]] = {}
+
+    def due(self, symbol: str, without: bool, at: datetime) -> bool:
+        """Record one attempt; True the once, when ``limit`` days are reached."""
+        if not without:
+            self._days.pop(symbol, None)
+            return False
+        days = self._days.setdefault(symbol, set())
+        day = at.astimezone(NEW_YORK).date()
+        if day in days:
+            return False
+        days.add(day)
+        return len(days) == self.limit
