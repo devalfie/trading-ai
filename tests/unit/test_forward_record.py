@@ -360,3 +360,39 @@ def test_a_missing_pound_rate_keeps_the_row_and_claims_nothing(db, monkeypatch):
     assert [r.gbpusd for r in recorder.load_records(db)] == [None] * 3
     rep = report.build(db, CAL)
     assert rep.pounds == [] and "## In pounds" not in report.markdown(rep)
+
+
+# ── lists on trial ────────────────────────────────────────────
+
+def test_trial_list_changes_nothing_in_the_record_and_stores_no_prices(db, monkeypatch,
+                                                                       tmp_path):
+    plain = create_engine(f"sqlite:///{tmp_path / 'plain.db'}")
+    tsmom = [Candidate("champion", strategies=BUILTINS["tsmom_12_1"].strategies)]
+    funds = ("MSFT", "NVDA")
+    for d in dates("2026-02-02", 6):
+        record(plain, monkeypatch, d, FakeProvider(), tsmom)
+        result = record(db, monkeypatch, d, FakeProvider(), tsmom, spread=funds)
+    with_trial, without = recorder.load_records(db), recorder.load_records(plain)
+    assert [(r.arms, r.bars) for r in with_trial] == [(r.arms, r.bars) for r in without]
+    assert "NVDA" not in with_trial[-1].bars
+    entry = result.trials["spread"]
+    assert entry["weights"], "the trial never held anything on a rising tape"
+    assert set(entry["weights"]) <= set(funds)
+    assert entry["since"] == with_trial[0].asof.isoformat()
+    assert all(set(o) == {"symbol", "side", "status"} for o in entry["sent"])
+    total = 1.0
+    for rec in with_trial:
+        total *= 1 + rec.trials["spread"]["day"]
+    assert entry["total"] == pytest.approx(total - 1, abs=1e-6)
+    lines = report.trial_lines(with_trial, replay(with_trial, CAL))
+    assert len(lines) == 1 and "6 days recorded" in lines[0] and "Champion" in lines[0]
+
+
+def test_a_trial_without_prices_does_not_lose_the_day(db, monkeypatch):
+    provider = FakeProvider()
+    provider.frames["GONE"] = pd.DataFrame(
+        columns=["open", "high", "low", "close", "volume"], index=pd.DatetimeIndex([], tz="UTC"))
+    result = record(db, monkeypatch, dates("2026-02-02", 1)[0], provider,
+                    [BUILTINS["champion"]], spread=("MSFT", "GONE"))
+    assert result.trials == {} and "champion" in result.orders
+    assert recorder.load_records(db)[0].trials == {}

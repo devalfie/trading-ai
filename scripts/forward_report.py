@@ -8,7 +8,7 @@ The forward paper record (spec 4.4). Needs no API keys.
 
 ``record`` writes the day's intended orders for the champion, challengers,
 T-bills, SPY, 60/40, a 200-day trend rule and the market-scan shortlist to the
-audit log in the trading database
+audit log (plus a trial fund list, kept apart from them) in the trading database
 (``TRADING_AI_DATABASE_URL``). Exit 0 = written or already there, 1 = not
 written (try again before the next open). ``report`` exits 2 if the audit
 chain is broken.
@@ -69,7 +69,8 @@ def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
         result = recorder.record_day(
             db_engine, default_provider(cache_ttl_seconds=0, disk_cache=False),  # type: ignore[arg-type]
             names, arms.engine_candidates(), arms.benchmarks(), trend=arms.TrendRule(),
-            shortlist=shortlist, pool=arms.POOL, calendar=calendar, now=now)
+            shortlist=shortlist, pool=arms.POOL, spread=arms.SPREAD_FUNDS,
+            calendar=calendar, now=now)
     except recorder.NotRecordedError as exc:
         click.echo(f"Not recorded: {exc}")
         sys.exit(0 if "already recorded" in str(exc) else 1)
@@ -77,6 +78,10 @@ def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
     for name, orders in result.orders.items():
         text = ", ".join(f"{o['symbol']} to {o['weight']:.1%}" for o in orders) or "no orders"
         click.echo(f"  {name}: {text}")
+    for name, entry in result.trials.items():
+        held = ", ".join(f"{s} {w:.1%}" for s, w in entry["weights"].items()) or "nothing"
+        click.echo(f"  {name} (trial only): holds {held}; {entry['total']:+.2%} "
+                   f"since {entry['since']}")
     try:            # the record is written; a failed comparison must not undo that
         drifted = drift.check_and_alert(db_engine, _alert)  # type: ignore[arg-type]
     except Exception as exc:  # noqa: BLE001

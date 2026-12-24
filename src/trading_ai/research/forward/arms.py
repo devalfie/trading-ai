@@ -14,6 +14,13 @@ TBILL = "SGOV"
 INDEX = "SPY"
 SCAN = "scan"           # the champion, opening only names on that day's market-scan shortlist
 
+# A trial list, followed beside the champion to see it on prices nothing was tuned on
+# (research-log U-01). It is stored apart from the arms: no orders, no part in the
+# report's scores or the real-money proof. US-listed funds: Yahoo's history for the
+# London (UCITS) equivalents has holes and often lacks the newest day.
+SPREAD = "spread"
+SPREAD_FUNDS = ("SPY", "EFA", "EEM", "IEF", "TLT", "GLD", "VNQ", "DBC")
+
 # Random-pick control: the champion's trades, same days and sizes, but the names
 # drawn from this list. Fixed before any result, so it cannot be chosen to flatter.
 POOL = ("AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "BRK-B", "JPM", "V", "MA",
