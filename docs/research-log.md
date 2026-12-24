@@ -663,3 +663,34 @@ The engine adds nothing over holding a little of a share fund with the rest in c
 
 Engine rows before 2026-12-24 elsewhere in this log used close-only stops and were not re-run.
 
+
+## H8 — A learned filter that skips weak buys (meta-labelling), 2026-12-24
+
+- Question: can a small model trained on past buy signals tell which ones are worth taking?
+- Data: tuning years only (2001-08, 2006-08 and 2020-22; no 2009-17, no 2023-26). 226 price
+  series (tech-4, SPX, COMP, 10 ETFs and the 100 most traded point-in-time S&P stocks per window),
+  11,384 buy signals at or above the 55% floor. Label: did it make money after 7 bps a side, out on
+  its stop (day's low), its target (close) or a sell signal. 18 inputs known at the signal's close.
+- Walk-forward by year, training only on trades closed 30+ days before the year starts. 9 variants:
+  logistic regression, ridge on return per unit of risk, shallow random forest, each keeping the
+  best 80%, 60% or 40%.
+- Offline: logistic and ridge do no better than chance (mean AUC 0.52 and 0.50). The forest is a
+  little better (AUC 0.53; keeping 60%, -0.07% a trade against -0.20% for all, p 0.007 against the
+  same choices slid in time, about 0.06 after allowing for 9 tries). Signal-day rows overlap, so
+  this is weaker evidence than the trade count suggests.
+- In the engine (forest, 3 keep levels, tech-4, etf and crisis windows), against skipping the same
+  share of signals at random (20 seeds, a symbol's month at a time):
+
+| mean over 9 windows | Sharpe | worst-fall average | random: Sharpe (share of seeds at least as good) |
+|---|---|---|---|
+| take everything | 0.11 | -3.9% | |
+| keep 80% | 0.14 | -3.5% | 0.18 (75%) |
+| keep 60% | 0.15 | -3.7% | 0.20 (50%) |
+| keep 40% | 0.13 | -3.6% | 0.19 (65%) |
+
+- **Verdict: nothing beat it; not built, no holdout run.** Random skipping does as well or better
+  and falls less deeply at 60% and 40% kept. The offline edge does not survive the engine's limits
+  and ordering. The best arm (keep 80%) moves tech-4 2001-08 from 0.61 to 0.65, inside the noise,
+  and still earns about 1.5% a year in pounds, well under Bank Rate then (3.5% or more).
+- Replays used signals computed once per bar (tech-4 take-everything 0.61 against the bench's
+  0.64), on main before PR 188. Scripts: project files `research/meta_label/`.
