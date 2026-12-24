@@ -16,6 +16,9 @@ position when one is crossed.
 * Between bars the service also checks about once a minute
   (``TRADING_EXIT_CHECK_SECONDS``). That check only sells, and only when two
   different fresh quotes are both beyond the level, so one bad print can't.
+  It acts on stops; take-profits wait for the bar's close unless
+  ``TRADING_EXIT_INTRADAY_TARGETS`` is on. ``sim.runner`` replays the same rule
+  from each day's low, so backtests count the stops the live loop would hit.
   It never moves a trailing stop: the backtest ratchets on bars.
 * Exits keep running while the engine is paused: pause stops new entries,
   not protection. After a kill there is nothing left to protect.

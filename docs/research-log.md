@@ -590,3 +590,27 @@ both worst drops (2 trips in 18 replays). **Verdict: change nothing.**
 IBS unchanged on 12 fixed cells (US 1993-2004, FTSE, DAX, Nikkei, to 2022), in pounds against Bank
 Rate with a random-timing test. 3 of 12 worked; 8 were needed. **Verdict: dropped.** Table and the
 UK question in research/real_records/README.md.
+
+## L-01 — Live against the replay: stops during the day, 2026-12-24
+
+The live loop sold on stops and targets touched at any minute; every replay sold only at the daily
+close. The replay now does what the live loop does (day's low and open, through the engine's own
+between-bar check), `run` defaults to daily bars, and live gets the same 400 bars.
+`tests/parity/test_live_matches_backtest.py` fails if the two part again.
+
+Sharpe / worst drop, chosen on the tuning suites only (arena tech4, etf, crisis):
+
+| | tech4 | mean of 4 etf | mean of 4 crisis |
+|---|---|---|---|
+| stops and targets at the close (old replay) | 0.64 / -4.7% | 0.31 | 0.56 |
+| stops and targets during the day (old live) | 0.71 / -4.0% | -0.21 | 0.23 |
+| stops during the day, targets at the close (now) | 0.64 / -4.4% | -0.17 | 0.30 |
+
+Held out, one run of the last row: HOLDOUT 0.79 / -2.6%, HOLDOUT2 0.05 / -2.3% (the old replay
+claimed 0.85 and 0.31). **Verdict: earlier numbers flattered the live engine.** Stops during the day
+cost return on these prices but cap a fall the same day; `TRADING_EXIT_CHECK_SECONDS=0` goes back to
+close-only stops, live and replay together. One etf window is dominated by the daily-loss breaker
+latching on 24 Feb 2020, when stocks gapped through their stops.
+
+Still different: live decides 10 minutes before the close on an unfinished bar; it runs the loss
+breaker every minute, the replay once a day; a day touching both levels counts as the stop.
