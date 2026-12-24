@@ -1,0 +1,41 @@
+# The forward record, kept while no always-on computer is running it (deploy/forward/README.md).
+# Each run writes at most one row for the last finished US session, before the next open.
+# It is public: the branch holds the engine's paper orders and daily prices, no keys or accounts.
+name: Forward record
+
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"   # after the US close
+    - cron: "30 6 * * 2-6"    # second try, still before the next open
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only check that prices can be fetched; save nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: forward-record
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/base.lock
+      - run: pip install -r requirements/base.lock && pip install --no-deps -e .
+      - name: Check prices can be fetched (saves nothing)
+        if: ${{ inputs.dry_run }}
+        run: python scripts/forward_report.py --db "sqlite:///$RUNNER_TEMP/dry.db" record
+      - name: Record and save
+        if: ${{ !inputs.dry_run }}
+        run: bash deploy/forward/record.sh

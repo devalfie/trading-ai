@@ -103,6 +103,8 @@ logs in.
   After each new day the appliance also saves it to `data\forward_report.md`, with a
   comparison in pounds (cash at Bank Rate, and a fund plus cash). Set
   `TRADING_UK_BANK_RATE` when the Bank of England changes the rate.
+  Days before the laptop runs are recorded on GitHub; before the first run, move
+  that record across (`deploy/forward/README.md`).
 * **Backup**, daily, into `data\backups`, each followed by a restore into a
   scratch copy. A backup on the same disk does not survive losing the laptop, so
   set `TRADING_AI_BACKUP_COPY_DIR` in `.env` to a folder somewhere else (a USB
