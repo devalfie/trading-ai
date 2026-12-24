@@ -26,6 +26,7 @@ import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
 from pathlib import Path
 
 PACKAGE = "com.devalfie.tradingai"
@@ -141,12 +142,12 @@ def step(message: str) -> None:
 # ── server side ──────────────────────────────────────────────
 
 def make_certificates(folder: Path) -> tuple[Path, Path, Path]:
-    """A one-day CA and a certificate for the host's address signed by it."""
+    """A short-lived CA and a certificate for the host's address signed by it."""
     def openssl(*args: str) -> str:
         return subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True,
                               text=True, encoding="utf-8").stdout
 
-    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", "ca.key",
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-keyout", "ca.key",
             "-out", "ca.pem", "-subj", "/CN=Smoke test CA",
             "-addext", "basicConstraints=critical,CA:TRUE",
             "-addext", "keyUsage=critical,keyCertSign,cRLSign")
@@ -156,7 +157,7 @@ def make_certificates(folder: Path) -> tuple[Path, Path, Path]:
         f"subjectAltName=IP:{HOST_FROM_EMULATOR}\nextendedKeyUsage=serverAuth\n"
         "basicConstraints=CA:FALSE\n", encoding="utf-8")
     openssl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
-            "-CAcreateserial", "-days", "1", "-extfile", "leaf.ext", "-out", "leaf.pem")
+            "-CAcreateserial", "-days", "10", "-extfile", "leaf.ext", "-out", "leaf.pem")
     # Android names system certificates by this hash of the subject.
     name = openssl("x509", "-inform", "PEM", "-subject_hash_old", "-noout", "-in", "ca.pem")
     system = folder / f"{name.strip()}.0"
@@ -210,17 +211,14 @@ def api_status(token: str) -> dict[str, object]:
     return status
 
 
-def start_engine(folder: Path) -> tuple[subprocess.Popen[bytes], dict[str, str], str]:
-    token = secrets.token_hex(32)
-    env = {**os.environ, "TRADING_AI_DATA_PROVIDER": "synthetic", "TRADING_API_TOKEN": token,
-           "TRADING_API_CONTROL_TOKEN": secrets.token_hex(32)}
-    log = (folder / "engine.log").open("wb")
+def launch_engine(folder: Path, env: dict[str, str], token: str) -> subprocess.Popen[bytes]:
+    log = (folder / "engine.log").open("ab")
     engine = subprocess.Popen(["trading-ai", "run", "--with-api"], cwd=folder, env=env,
                               stdout=log, stderr=subprocess.STDOUT)
     for _ in range(90):
         try:
             api_status(token)
-            return engine, env, token
+            return engine
         except OSError:
             if engine.poll() is not None:
                 break
@@ -228,6 +226,13 @@ def start_engine(folder: Path) -> tuple[subprocess.Popen[bytes], dict[str, str],
     engine.kill()
     raise RuntimeError("the server did not start:\n"
                        + (folder / "engine.log").read_text(encoding="utf-8", errors="replace")[-3000:])
+
+
+def start_engine(folder: Path) -> tuple[subprocess.Popen[bytes], dict[str, str], str]:
+    token = secrets.token_hex(32)
+    env = {**os.environ, "TRADING_AI_DATA_PROVIDER": "synthetic", "TRADING_API_TOKEN": token,
+           "TRADING_API_CONTROL_TOKEN": secrets.token_hex(32)}
+    return launch_engine(folder, env, token), env, token
 
 
 def pairing_link(folder: Path, env: dict[str, str]) -> str:
@@ -307,6 +312,57 @@ def check_app(apk: str, link: str, token: str) -> None:
     raise RuntimeError("Pause was tapped but the engine is not paused")
 
 
+def check_lost_engine(engine: subprocess.Popen[bytes], folder: Path, env: dict[str, str],
+                      token: str) -> subprocess.Popen[bytes]:
+    """With the app open: stop the engine, see the app say so, start it, see that clear."""
+    for _ in range(8):
+        adb("shell", "input", "swipe", "500", "900", "500", "1800")
+    engine.terminate()
+    engine.wait(timeout=60)
+    wait_for(r"Can't reach your trading computer", timeout=90)
+    if any(t == "Nothing needs you right now." for t, _, _ in screen()):
+        raise RuntimeError("the all-clear stayed up with the engine stopped")
+    step("engine stopped: the app said so without being touched")
+    engine = launch_engine(folder, env, token)
+    end = time.monotonic() + 90
+    while any("Can't reach" in t for t, _, _ in screen()):
+        if time.monotonic() > end:
+            raise RuntimeError("the warning stayed after the engine came back")
+        time.sleep(3)
+    step("engine back: the warning cleared")
+    return engine
+
+
+def check_daily_summary() -> None:
+    """Turn alerts on, move the phone to after the US close, run the background job."""
+    now = datetime.now(UTC)
+    if now.weekday() >= 5:
+        print("NOTE  no daily summary at a weekend: not checked today", flush=True)
+        return
+    adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+    tap(r"^Settings$")
+    _, _, y = wait_for(r"^Phone alerts$")[0]
+    width = int(re.findall(r"\d+", adb("shell", "wm", "size"))[0])
+    adb("shell", "input", "tap", str(int(width * 0.82)), str(y + 40))     # its switch
+    time.sleep(3)
+    tap(r"^Close$")
+    after_close = max(now, now.replace(hour=21, minute=30, second=0))
+    adb("shell", "settings", "put", "global", "auto_time", "0")
+    adb("shell", "date", f"@{int(after_close.timestamp())}")
+    jobs = set(re.findall(rf"JOB #u\w+/(\d+): \w+ {re.escape(PACKAGE)}/",
+                          adb("shell", "dumpsys", "jobscheduler")))
+    for job in jobs:
+        adb("shell", "cmd", "jobscheduler", "run", "-f", PACKAGE, job, check=False)
+    for _ in range(60):
+        posted = adb("shell", "dumpsys", "notification", "--noredact")
+        found = re.findall(r"android\.(?:title|text)=\w+ \((.*)\)", posted)
+        if any(line.startswith("Today:") for line in found):
+            step(f"daily summary appeared: {[x for x in found if x != 'Trading AI']}")
+            return
+        time.sleep(2)
+    raise RuntimeError(f"no daily summary; jobs {sorted(jobs)}, notifications {found}")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -321,6 +377,8 @@ def main() -> int:
         try:
             adb("logcat", "-c", check=False)
             check_app(sys.argv[1], pairing_link(folder, env), token)
+            engine = check_lost_engine(engine, folder, env, token)
+            check_daily_summary()
         except Exception:
             crashes = adb("logcat", "-d", "AndroidRuntime:E", "*:S", check=False)
             print(f"--- crashes ---\n{crashes[-4000:]}", file=sys.stderr)

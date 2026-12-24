@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -111,8 +112,15 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             val snapshot = state.snapshot
+            val list = rememberLazyListState()
+            // A keyed list holds its place when a card is added above what is on screen, so
+            // a new warning would arrive out of sight. Go to the top to show it.
+            LaunchedEffect(state.error) {
+                if (state.error != null) list.scrollToItem(0)
+            }
             LazyColumn(
                 Modifier.fillMaxSize(),
+                state = list,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
