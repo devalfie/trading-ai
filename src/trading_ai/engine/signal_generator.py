@@ -91,6 +91,7 @@ class GeneratorConfig:
     enable_adaptive_weights: bool           = True     # scale weights by recent per-source hit-rate
     enable_short_circuit:    bool           = True     # skip expensive sources when math rules them out
     adaptive_eval_horizon_bars: int         = 5        # bars ahead used to score past signal outcomes
+    adaptive_history_bars:      int         = 150      # past bars the hit-rates are rebuilt from
     use_agreement:           bool           = True     # shrink confidence when sources disagree
     # Time-series momentum: 12-month return skipping the last month
     # (Moskowitz, Ooi & Pedersen 2012), volatility-normalised.
@@ -149,9 +150,6 @@ class SignalGenerator:
         self.config             = config or GeneratorConfig()
         self._signal_history: list[Signal] = []
         self._weight_tracker    = AdaptiveWeightTracker(base_weights=self.config.weights)
-        self._resolved_signal_ids: set[str] = set()
-        # bar timestamp → (close at that bar, per-source scores) awaiting outcome
-        self._pending_outcomes: dict[Any, tuple[float, dict[str, float]]] = {}
         self._last_emit: tuple[SignalDirection, Any] | None = None
 
     def generate(
@@ -191,6 +189,7 @@ class SignalGenerator:
         entry_price = price or float(df_primary["close"].iloc[-1])
         components: list[SignalComponent] = []
         scores: dict[str, float] = {}
+        history: dict[str, pd.Series] = {}   # sources whose past calls the bars can rebuild
 
         # ── 1. Market Regime ─────────────────────────────────
         regime_result = self._regime_detector.detect(df_primary)
@@ -198,7 +197,8 @@ class SignalGenerator:
 
         # ── 2. Technical indicators ──────────────────────────
         try:
-            t_score = float(trend_score(df_primary).iloc[-1])
+            history["trend"] = trend_score(df_primary)
+            t_score = float(history["trend"].iloc[-1])
             if not pd.isna(t_score):
                 scores["trend"] = t_score
                 direction = SignalDirection.LONG if t_score > 0 else (
@@ -213,7 +213,8 @@ class SignalGenerator:
             logger.debug(f"Trend score failed: {exc}")
 
         try:
-            m_score = float(momentum_score(df_primary).iloc[-1])
+            history["momentum"] = momentum_score(df_primary)
+            m_score = float(history["momentum"].iloc[-1])
             if not pd.isna(m_score):
                 scores["momentum"] = m_score
                 direction = SignalDirection.LONG if m_score > 0 else (
@@ -228,7 +229,8 @@ class SignalGenerator:
             logger.debug(f"Momentum score failed: {exc}")
 
         try:
-            v_score = float(volume_score(df_primary).iloc[-1])
+            history["volume"] = volume_score(df_primary)
+            v_score = float(history["volume"].iloc[-1])
             if not pd.isna(v_score):
                 scores["volume"] = v_score
                 direction = SignalDirection.LONG if v_score > 0 else (
@@ -243,7 +245,9 @@ class SignalGenerator:
             logger.debug(f"Volume score failed: {exc}")
 
         # ── 2b. Time-series momentum ──────────────────────────
-        ts_score = self._tsmom_score(df_primary)
+        ts_series = self._tsmom_series(df_primary)
+        history["tsmom"] = ts_series.where(ts_series.abs() > 0.05)
+        ts_score = None if pd.isna(ts_series.iloc[-1]) else float(ts_series.iloc[-1])
         if ts_score is not None and abs(ts_score) > 0.05:
             scores["tsmom"] = ts_score
             components.append(SignalComponent(
@@ -255,7 +259,9 @@ class SignalGenerator:
 
         # ── 3. Statistical edge ───────────────────────────────
         try:
-            stat_edge = float(statistical_edge(df_primary).iloc[-1])
+            edge = statistical_edge(df_primary)
+            history["stat_edge"] = edge.where(edge.abs() > 0.05)
+            stat_edge = float(edge.iloc[-1])
             if not pd.isna(stat_edge) and abs(stat_edge) > 0.05:
                 scores["stat_edge"] = stat_edge
                 direction = SignalDirection.LONG if stat_edge > 0 else SignalDirection.SHORT
@@ -367,8 +373,7 @@ class SignalGenerator:
             return None
 
         if self.config.enable_adaptive_weights:
-            self._resolve_outcomes(df_primary)
-            self._pending_outcomes[df_primary.index[-1]] = (entry_price, dict(scores))
+            self._weight_tracker = self._track_record(df_primary, history)
             weights = self._weight_tracker.effective_weights()
         else:
             weights = self.config.weights
@@ -515,53 +520,48 @@ class SignalGenerator:
 
     # ── Extra sources ────────────────────────────────────────
 
-    def _tsmom_score(self, df: pd.DataFrame) -> float | None:
+    def _tsmom_series(self, df: pd.DataFrame) -> pd.Series:
         """
-        Volatility-normalised 12-1 momentum in [-1, 1]: the return from
-        ``lookback`` bars ago to ``skip`` bars ago, divided by the volatility
-        expected over that span, squashed with tanh. ~+0.76 means a 1-sigma
-        uptrend. Needs ``lookback + 1`` bars, otherwise None.
+        Volatility-normalised 12-1 momentum in [-1, 1] for every bar: the return
+        from ``lookback`` bars ago to ``skip`` bars ago, divided by the
+        volatility expected over that span, squashed with tanh. ~+0.76 means a
+        1-sigma uptrend. NaN until ``lookback + 1`` bars are available.
         """
         lb, skip = self.config.tsmom_lookback, self.config.tsmom_skip
         close = df["close"]
-        if len(close) <= lb or skip >= lb:
-            return None
-        ret = float(close.iloc[-1 - skip] / close.iloc[-1 - lb] - 1)
-        vol = float(np.log(close).diff().tail(lb).std())
-        if not np.isfinite(vol) or vol <= 0:
-            return None
-        z = ret / (vol * np.sqrt(lb - skip))
-        return float(np.tanh(z))
+        if skip >= lb:
+            return pd.Series(np.nan, index=df.index)
+        ret = close.shift(skip) / close.shift(lb) - 1
+        vol = np.log(close).diff().rolling(lb).std()
+        return np.tanh(ret / (vol.where(vol > 0) * np.sqrt(lb - skip)))
 
     # ── Adaptive weights ─────────────────────────────────────
 
-    def _resolve_outcomes(self, df: pd.DataFrame) -> None:
+    def _track_record(
+        self, df: pd.DataFrame, history: dict[str, pd.Series],
+    ) -> AdaptiveWeightTracker:
         """
-        Score earlier bars' per-source calls once ``adaptive_eval_horizon_bars``
-        have passed: a source was right if its sign matched the forward return.
-        Only uses bars already in ``df`` — never the future.
+        Each source's recent hit-rate, rebuilt from the bars: a past call was
+        right if its sign matched the return ``adaptive_eval_horizon_bars``
+        later. Only uses bars already in ``df``, never the future.
+
+        Built afresh on every call, so the weights depend on the bars alone:
+        a restarted engine weighs sources exactly as one that never stopped,
+        and as the backtest does. Sources with no history here (MTF, ML,
+        sentiment) keep their base weight.
         """
+        tracker = AdaptiveWeightTracker(base_weights=self.config.weights)
         horizon = self.config.adaptive_eval_horizon_bars
-        if not self._pending_outcomes or len(df) <= horizon:
-            return
-        idx = df.index
-        cutoff = idx[-1 - horizon]
-        close = df["close"]
-        for ts in [t for t in self._pending_outcomes if t <= cutoff]:
-            price0, scores = self._pending_outcomes.pop(ts)
-            pos = idx.searchsorted(ts)
-            if pos >= len(idx) or idx[pos] != ts or pos + horizon >= len(idx):
-                continue  # bar no longer in the window
-            fwd = float(close.iloc[pos + horizon]) / price0 - 1
-            if fwd == 0:
-                continue
-            for src, sc in scores.items():
-                if sc != 0:
-                    self._weight_tracker.record_outcome(src, (sc > 0) == (fwd > 0))
-        # Never let the pending map grow without bound
-        if len(self._pending_outcomes) > 500:
-            for ts in sorted(self._pending_outcomes)[:-500]:
-                self._pending_outcomes.pop(ts, None)
+        close = df["close"].to_numpy(dtype=float)
+        last = len(close) - horizon          # first bar with no outcome yet
+        first = max(0, last - self.config.adaptive_history_bars)
+        for source, series in history.items():
+            calls = series.to_numpy(dtype=float)
+            for pos in range(first, last):
+                call, move = calls[pos], close[pos + horizon] - close[pos]
+                if np.isfinite(call) and call != 0 and move != 0:
+                    tracker.record_outcome(source, bool((call > 0) == (move > 0)))
+        return tracker
 
     @property
     def source_performance(self) -> dict[str, dict[str, float]]:

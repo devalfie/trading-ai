@@ -590,3 +590,25 @@ both worst drops (2 trips in 18 replays). **Verdict: change nothing.**
 IBS unchanged on 12 fixed cells (US 1993-2004, FTSE, DAX, Nikkei, to 2022), in pounds against Bank
 Rate with a random-timing test. 3 of 12 worked; 8 were needed. **Verdict: dropped.** Table and the
 UK question in research/real_records/README.md.
+
+## R9-07 — Simpler composite scores, and source weights rebuilt from the bars, 2026-12-24
+
+**Round 1, fixed before running.** Source weights held fixed (adaptive weighting off), alone and
+with momentum, volume, stat_edge or tsmom removed, and trend + tsmom only. Nine arena tuning
+periods, mean Sharpe (today 0.46): fixed 0.39, no momentum 0.34, no volume 0.43, no stat_edge
+0.31, no tsmom 0.31, trend + tsmom 0.20. **None kept.**
+
+**Flaw found.** The per-source hit-rates lived in memory, so a restarted engine weighed sources
+neutrally until it had seen weeks of new bars. On tech-4 2006-08, a just-restarted engine chose a
+different action from a long-running one on 66 of the 384 symbol-days where either wanted to buy.
+
+**Change.** The hit-rates are now rebuilt from the last 150 bars at every decision, so they depend
+on the bars alone. A restart, and a cooldown that skips a day, no longer change the answer.
+
+| mean Sharpe / worst fall | before | after |
+|---|---|---|
+| tech-4 2001-08 | 0.64 / -4.7% | 0.63 / -4.7% |
+| 10 ETFs and 20 stocks, 2006-08 and 2020-22 | 0.31 / -8.5% | 0.31 / -8.5% |
+| nine periods together | 0.459 | 0.456 |
+
+This is a reliability fix, not an edge: on the tuning periods it performs the same.
