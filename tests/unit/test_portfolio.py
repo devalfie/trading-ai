@@ -299,3 +299,9 @@ def test_overlay_from_env():
                                         "TRADING_PORTFOLIO_TARGET_VOL": "0"})
     assert ov is not None and ov.constraints.max_weight == 0.05 and ov.target_vol is None
     assert ov.sectors is not None and ov.sectors.sector("MSFT") == "technology"
+
+
+def test_overlay_from_env_keeps_fractions_by_default():
+    """A $1,000 account buys parts of a share; flooring would block every order."""
+    overlay = PortfolioRiskOverlay.from_env({"TRADING_PORTFOLIO_ENABLED": "true"})
+    assert overlay is not None and overlay.fractional

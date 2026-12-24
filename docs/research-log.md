@@ -703,3 +703,28 @@ breaker trips early in 2020, stays latched and the run stops trading. Anything
 that trades a little smaller avoids the trip and looks much better for that
 reason alone. Without that window, smaller and movement-based sizes score about
 the same as today.
+
+## C-02 — The engine on a $1,000 account, 2026-12-24
+
+The practice account holds about $1,000; replays use $100,000. The same composite,
+same five tuning windows, at $1,000: the same trades to within a few (141 against
+138 in one stock window), and Sharpe within 0.13 in every window, in both
+directions. Size alone changes little, because Alpaca takes parts of a share.
+
+Rules checked on Alpaca's pages (fractional trading, orders, fee schedule):
+orders from $1; a part share may use market, limit, stop and stop-limit orders,
+for the day only, with no bracket and no short. The engine already places a day
+stop for a part share and watches the exit itself. Two faults, now fixed:
+
+- A stock that can't be bought in parts got a fractional order, which Alpaca
+  refuses. The buy is now rounded down to whole shares, or refused under one.
+- With the portfolio limits switched on (off by default), every order was rounded
+  down to whole shares, so most orders at this size became zero.
+
+**Costs.** A trade is about $75. The regulatory fees on it are a fraction of a
+cent, rounded up to a cent. Moving money is what matters: Alpaca's fee schedule
+lists 1.5% for currency conversion on local-currency transfers (capped at $40)
+and $35 for an international wire out. Converting in and out at 1.5% is about $30
+on $1,000, more than the engine has made in a year in these tests (about $14 on
+tech4, less elsewhere). The replay charges neither, and Alpaca's own trading
+commission is zero where the replay charges 5 bps.
