@@ -41,19 +41,21 @@ def _listed(symbols: list[str]) -> str:
 def data_notices(activity: Any, now: datetime) -> list[NoticeOut]:
     """Missing prices and the backup price source, from the newest entry for each share."""
     backup: dict[str, str] = {}
-    missing: set[str] = set()
+    missing: dict[str, datetime] = {}                    # newest time each had none
     for item in activity.recent(ACTIVITY_LOOKBACK):     # newest first
         if item.symbol is None or now - item.at > RECENT:
             continue
         if item.kind == "backup_data":
             backup.setdefault(item.symbol, item.level)
         elif item.kind == "stale_data":
-            missing.add(item.symbol)
+            missing.setdefault(item.symbol, item.at)
     out = []
     if missing:
         out.append(NoticeOut(
-            key="missing_prices", level="warning", title=f"No fresh prices for {_listed(list(missing))}",
-            detail="The engine skipped them rather than trade on old prices. See Activity for when."))
+            key="missing_prices", level="warning",
+            title=f"Prices were missing for {_listed(list(missing))}",
+            detail=f"Last seen missing on {max(missing.values()):%a %d %b}. The engine skipped "
+                   "rather than trade on old prices. It may be over by now: see Activity."))
     on_backup = [s for s, level in backup.items() if level != "info"]   # info = main is back
     if on_backup:
         out.append(NoticeOut(
