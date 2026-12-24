@@ -516,6 +516,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ── data ────────────────────────────────────────────────
 
+    /** A network failure in words a person can act on; the server's own answers are kept. */
+    private fun unreachable(e: Throwable): String = when {
+        e is java.io.IOException && e !is ApiException ->
+            "Can't reach your trading computer. Check that it is on and awake, and that Tailscale is " +
+                "connected on both devices."
+        else -> e.message ?: "Couldn't reach the server"
+    }
+
     fun refresh() {
         val repo = repository() ?: return
         _state.update { it.copy(loading = true, error = null) }
@@ -531,7 +539,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     snapshot = result.getOrNull() ?: it.snapshot,
                     offline = if (result.isSuccess) false else it.offline,
                     activity = feed?.let { f -> Insights.mergeActivity(it.activity, f) } ?: it.activity,
-                    error = result.exceptionOrNull()?.let { e -> e.message ?: "Couldn't reach the server" },
+                    error = result.exceptionOrNull()?.let { e -> unreachable(e) },
                 )
             }
         }

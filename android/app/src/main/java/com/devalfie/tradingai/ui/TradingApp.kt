@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.devalfie.tradingai.pairing.PairingScreen
 
@@ -71,6 +72,7 @@ private fun SetupScreen(error: String?, onSave: (String, String, String, String)
     var token by androidx.compose.runtime.remember { mutableStateOf("") }
     var controlToken by androidx.compose.runtime.remember { mutableStateOf("") }
     var fundingToken by androidx.compose.runtime.remember { mutableStateOf("") }
+    var manual by rememberSaveable { mutableStateOf(false) }
     Scaffold { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp),
@@ -78,16 +80,31 @@ private fun SetupScreen(error: String?, onSave: (String, String, String, String)
         ) {
             Text("Connect to your server", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Easiest: on the server run  trading-ai pair --name \"My phone\"  and scan the QR code " +
-                    "with this phone's camera. Each phone gets its own key that you can revoke.",
+                "This app shows what your trading computer is doing. On that computer run:",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "trading-ai pair --name \"My phone\" --scopes read,control",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                "Then scan the QR code it shows with this phone's camera. \"control\" lets this phone " +
+                    "pause trading; leave it off to only look.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Button(onClick = onPair, modifier = Modifier.fillMaxWidth()) { Text("Pair with a code") }
-            Text("Or use the server's shared tokens:", style = MaterialTheme.typography.labelLarge)
+            OutlinedButton(onClick = onDemo, modifier = Modifier.fillMaxWidth()) {
+                Text("Try with demo data")
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (!manual) {
+                TextButton(onClick = { manual = true }) { Text("Type a server address and token instead") }
+                return@Column
+            }
             Text(
-                "Enter the HTTPS address of your trading-ai server and its read-only API token. " +
-                    "With only that token the app can view your account but can't change anything. " +
-                    "The other two tokens are optional and can be added later in Settings.",
+                "Enter the server's HTTPS address and its read token. The other two tokens are optional " +
+                    "and can be added later in Settings.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             OutlinedTextField(
@@ -101,17 +118,13 @@ private fun SetupScreen(error: String?, onSave: (String, String, String, String)
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             )
-            TokenField("Control token (optional: pause, resume, kill)", controlToken) { controlToken = it }
-            TokenField("Funding token (optional: deposit, withdraw)", fundingToken) { fundingToken = it }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            TokenField("Control token (optional)", controlToken) { controlToken = it }
+            TokenField("Funding token (optional)", fundingToken) { fundingToken = it }
             OutlinedButton(
                 onClick = { onSave(url, token, controlToken, fundingToken) },
                 enabled = url.length > "https://".length && token.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Connect") }
-            OutlinedButton(onClick = onDemo, modifier = Modifier.fillMaxWidth()) {
-                Text("Try with demo data")
-            }
         }
     }
 }

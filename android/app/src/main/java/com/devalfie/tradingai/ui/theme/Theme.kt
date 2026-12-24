@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.LocalContext
 
 val Gain = Color(0xFF1B873F)
 val Loss = Color(0xFFC62828)
+private val GainOnDark = Color(0xFF6FDB8F)
+private val LossOnDark = Color(0xFFFF8A80)
 
 @Composable
 fun TradingTheme(content: @Composable () -> Unit) {
@@ -27,4 +29,9 @@ fun TradingTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
-fun pnlColor(value: Double): Color = if (value < 0) Loss else Gain
+/** Green for a gain, red for a loss, lighter on a dark screen so they stay readable. */
+@Composable
+fun pnlColor(value: Double): Color = when {
+    isSystemInDarkTheme() -> if (value < 0) LossOnDark else GainOnDark
+    else -> if (value < 0) Loss else Gain
+}

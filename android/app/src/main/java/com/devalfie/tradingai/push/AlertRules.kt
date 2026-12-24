@@ -1,6 +1,14 @@
 package com.devalfie.tradingai.push
 
 import com.devalfie.tradingai.data.ActivityEntry
+import com.devalfie.tradingai.data.Format
+import com.devalfie.tradingai.data.Insights
+import com.devalfie.tradingai.data.Snapshot
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** Notification channels. Critical can bypass Do Not Disturb only if the user allows it in system settings. */
 enum class AlertChannel(val id: String, val title: String, val description: String) {
@@ -105,6 +113,43 @@ object AlertRules {
             OUTAGE_ALERT_ID,
         )
         return Outage(since, true) to alert
+    }
+
+    const val SUMMARY_ALERT_ID = OUTAGE_ALERT_ID - 1
+
+    /**
+     * Once after each US trading day: what you have, what it did today, and whether anything
+     * needs you. Returns the day it is for and the alert, or null when none is due.
+     *
+     * Only between the close and midnight UTC, while "today" on the server still means that day.
+     */
+    fun dailySummary(snapshot: Snapshot, lastDay: String?, now: Instant): Pair<String, PlannedAlert>? {
+        val newYork = now.atZone(ZoneId.of("America/New_York"))
+        val day = newYork.toLocalDate()
+        if (day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY) return null
+        if (newYork.toLocalTime() < LocalTime.of(16, 15) || day != now.atZone(ZoneOffset.UTC).toLocalDate()) return null
+        if (day.toString() == lastDay) return null
+
+        val account = snapshot.account
+        val c = account.currency
+        val pounds = account.gbp?.let { " (about ${Format.money(it.equity, "GBP")})" } ?: ""
+        val needs = buildList {
+            Insights.banner(snapshot.status, snapshot.risk)?.let { add(it.text) }
+            snapshot.notices?.notices?.forEach { add(it.title) }
+        }
+        val closing = when {
+            needs.isNotEmpty() -> "Needs a look: ${needs.joinToString("; ")}"
+            snapshot.notices != null && snapshot.status != null -> "Nothing needs you."
+            else -> "Open the app to check on the engine." // not everything loaded: don't reassure
+        }
+        val practice = if (account.mode == "live") "" else " (practice money)"
+        return day.toString() to PlannedAlert(
+            AlertChannel.Info,
+            "Today: ${Format.signedMoney(account.dailyPnl, c)}$practice",
+            "You have ${Format.money(account.equity, c)}$pounds. $closing",
+            "Your daily summary. Unlock to see it.",
+            SUMMARY_ALERT_ID,
+        )
     }
 
     fun rank(level: String): Int = when (level) {

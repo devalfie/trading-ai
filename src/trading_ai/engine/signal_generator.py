@@ -100,6 +100,10 @@ class GeneratorConfig:
     # Long-term trend filter: no longs below the N-bar SMA, no shorts above it.
     trend_filter:            bool           = False
     trend_filter_period:     int            = 200
+    # Volume confirmation: no new longs while the last 5 bars traded less than
+    # the last 50 did on average. Data without volume passes. Sells are never
+    # held back. Off: not shown to beat random skipping (docs/research-log.md, R9-08).
+    volume_confirm:          bool           = False
     # Anti-churn: after a signal, ignore OPPOSITE-direction signals for this many
     # bars (same-direction signals still pass). 0 = off. Cuts whipsaw trades
     # that pay spread and commission twice for no edge.
@@ -411,6 +415,10 @@ class SignalGenerator:
             logger.debug(f"Composite {composite:.2f} below threshold {self.config.min_composite_score}")
             return None
 
+        if composite > 0 and self.config.volume_confirm and self._volume_is_thin(df_primary):
+            logger.debug("Buy signal skipped: volume below its 50-bar average")
+            return None
+
         # Long-term trend filter
         if self.config.trend_filter and len(df_primary) >= self.config.trend_filter_period:
             sma = float(df_primary["close"].tail(self.config.trend_filter_period).mean())
@@ -534,6 +542,15 @@ class SignalGenerator:
         ret = close.shift(skip) / close.shift(lb) - 1
         vol = np.log(close).diff().rolling(lb).std()
         return np.tanh(ret / (vol.where(vol > 0) * np.sqrt(lb - skip)))
+
+    @staticmethod
+    def _volume_is_thin(df: pd.DataFrame) -> bool:
+        """True when 5-bar average volume is under the 50-bar average."""
+        volume = df["volume"].to_numpy(dtype=float)
+        if len(volume) < 50:
+            return False
+        recent, usual = volume[-5:].mean(), volume[-50:].mean()
+        return bool(recent < usual)         # False when volume is missing (NaN)
 
     # ── Adaptive weights ─────────────────────────────────────
 

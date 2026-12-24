@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import android.Manifest
 import android.os.Build
@@ -45,6 +46,14 @@ import com.devalfie.tradingai.data.Insights
 
 /** Asks for biometrics (or the phone's PIN) before a sensitive action. */
 typealias Authenticate = (title: String, subtitle: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit
+
+/** Five tabs share one line, so their names stop growing before they break mid-word. */
+@Composable
+private fun TabLabel(text: String) {
+    val density = LocalDensity.current
+    val size = with(density) { (12.dp * minOf(fontScale, 1.1f)).toSp() }
+    Text(text, fontSize = size, maxLines = 1, softWrap = false)
+}
 
 private enum class Tab(val label: String) { Overview("Overview"), Positions("Positions"), History("History"), Activity("Activity"), Money("Money") }
 
@@ -90,7 +99,7 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
         bottomBar = {
             NavigationBar {
                 tabs.forEachIndexed { i, t ->
-                    NavigationBarItem(selected = current == t, onClick = { tab = i }, icon = {}, label = { Text(t.label) })
+                    NavigationBarItem(selected = current == t, onClick = { tab = i }, icon = {}, label = { TabLabel(t.label) })
                 }
             }
         },
