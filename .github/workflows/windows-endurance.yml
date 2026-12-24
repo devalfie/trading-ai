@@ -10,6 +10,8 @@ on:
       - "deploy/windows/**"
       - "scripts/windows_endurance.py"
       - ".github/workflows/windows-endurance.yml"
+      - "requirements/deploy.lock"
+      - "pyproject.toml"
   schedule:
     - cron: "17 2 * * 6"
   workflow_dispatch:
@@ -63,3 +65,44 @@ jobs:
             "===== $($_.Name)"; Get-Content $_.FullName -Tail 150
           }
           Get-ScheduledTaskInfo -TaskName TradingAI -ErrorAction SilentlyContinue
+
+  # The endurance job proves the pins on Python 3.12, which the one-line setup installs.
+  pins:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      # Without a package index the install must stop, not settle for other versions.
+      - name: A failed pinned install stops
+        shell: powershell
+        run: |
+          $env:PIP_INDEX_URL = "http://127.0.0.1:9"
+          $env:PIP_NO_CACHE_DIR = "1"
+          $env:PIP_RETRIES = "0"
+          $failure = ""
+          try { .\deploy\windows\install.ps1 -NoStart -NoPower } catch { $failure = "$_" }
+          if ($failure -notmatch "no other versions were put in their place") {
+            throw "Expected the pinned install to stop, got: $failure"
+          }
+          $installed = & .venv\Scripts\python.exe -m pip list --format=freeze
+          if ($installed -match "^(pandas|numpy|trading)") { throw "Something was installed: $installed" }
+          exit 0
+      - name: Install the tested versions
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\deploy\windows\install.ps1 -NoStart -NoPower
+          & .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'deploy/windows'); import configure; found = configure.check_versions(); print(sys.version, found); sys.exit(found.state != configure.WORKS)"
+          if ($LASTEXITCODE -ne 0) { throw "The installed versions are not the tested ones" }
+          & .venv\Scripts\trading-ai.exe --help
+          if ($LASTEXITCODE -ne 0) { throw "The command does not start" }
+          .\deploy\windows\uninstall.ps1
+          exit 0

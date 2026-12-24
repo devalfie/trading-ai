@@ -270,6 +270,8 @@ class Order:
     stop_loss:    float | None       = None
     take_profit:  float | None       = None
     broker_exits: bool               = False   # broker holds the stop/target (bracket order)
+    # The price the engine had when it decided; read by execution/cost_log.py.
+    expected_price: float | None     = None
 
     @property
     def is_complete(self) -> bool:

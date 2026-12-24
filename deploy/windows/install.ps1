@@ -34,8 +34,14 @@ if (-not $Python) {
     $Python = Join-Path $venv "Scripts\python.exe"
     if (-not (Test-Path $Python)) { Invoke-Checked "python" @("-m", "venv", $venv) }
     Invoke-Checked $Python @("-c", "import sys; assert (3, 11) <= sys.version_info < (3, 14), 'Python 3.11-3.13 is required'")
-    Invoke-Checked $Python @("-m", "pip", "install", "--quiet", "--upgrade", "pip")
-    Invoke-Checked $Python @("-m", "pip", "install", "--quiet", "-e", "$Root[api,alpaca]", "psutil>=5.9")
+    # The exact, hash-checked versions the tests run with: a different patch release
+    # of pandas alone has changed what the engine decides. Never install anything else.
+    & $Python -m pip install --quiet --require-hashes -r (Join-Path $Root "requirements\deploy.lock")
+    if ($LASTEXITCODE -ne 0) {
+        throw ("The tested library versions could not be installed, so no other versions were " +
+            "put in their place. Check the internet connection and run setup.ps1 again.")
+    }
+    Invoke-Checked $Python @("-m", "pip", "install", "--quiet", "--no-deps", "-e", $Root)
 }
 $Python = (Get-Command $Python).Source
 
