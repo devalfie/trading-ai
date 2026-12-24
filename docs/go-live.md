@@ -68,11 +68,17 @@ compare with) is a **fail**, never a pass.
 | Paper vs simulator tracking error | ≤ 5% | ≤ 5% |
 | Commissions per traded value | ≤ 10 bps | ≤ 10 bps |
 
-The tracking-error gate compares the strategy's paper daily returns with the simulator (`SimRunner`)
-replaying the same bars. A big gap means the backtest doesn't describe what the engine really does,
-so its numbers can't be trusted for the next step.
-The simulator returns are not yet fed to this gate, so it reports "no sim record" and fails: no
-strategy can be promoted to a live stage until that is connected.
+The tracking-error gate compares the paper account with the tested engine replayed on the same
+prices (the forward record), valuing both at the same closes. It needs at least 20 compared days
+covering 90% of the market days since the stage began, drift on no more than 5% of them, and the
+strategy must be the only one trading. Otherwise it has no number and fails.
+
+**Drift** is a gap that prices cannot explain: one side holds a share the other does not (2% of the
+account or more), the same share differs by more than 5% of the account, or a day's results differ
+by more than 1%. Being one day ahead of the test is not drift: the engine trades just before the
+close, the test fills at the next open. After two such days in a row the phone gets one alert. The check runs with each
+day's forward record; keep a named paper account (the Windows supervisor uses `main`), or a
+restart looks like a new account.
 
 ## Step-up approval
 
