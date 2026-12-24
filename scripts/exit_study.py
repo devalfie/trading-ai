@@ -85,6 +85,7 @@ VARIANTS: dict[str, dict[str, float]] = {"base": {}, **EXITS, **SHORTS, **COMBOS
 # ── indicator cache ──────────────────────────────────────────
 
 _CACHE: dict[Any, Any] = {}
+TAIL = 145  # signal_generator's history bars plus its outcome horizon
 
 
 def _memo(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -92,7 +93,8 @@ def _memo(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
         key = (name, df.index[-1].value, len(df), float(df["close"].iloc[-1]), args)
         if key not in _CACHE:
             out = fn(df, *args)
-            _CACHE[key] = out.iloc[[-1]] if hasattr(out, "iloc") else out  # callers read the last row
+            # Callers read the last row; the hit-rates also read a short tail.
+            _CACHE[key] = out.iloc[-TAIL:] if hasattr(out, "iloc") else out
         return _CACHE[key]
     return cached
 

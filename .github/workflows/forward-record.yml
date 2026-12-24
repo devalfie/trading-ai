@@ -7,6 +7,7 @@ on:
   schedule:
     - cron: "30 22 * * 1-5"   # after the US close
     - cron: "30 6 * * 2-6"    # second try, still before the next open
+    - cron: "0 12 * * 2-6"    # last try: Yahoo can serve a day's bar empty overnight
   workflow_dispatch:
     inputs:
       dry_run:
@@ -32,7 +33,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements/base.lock
-      - run: pip install -r requirements/base.lock && pip install --no-deps -e .
+      - run: pip install -r requirements/base.lock    # the script adds src to the path itself
       - name: Check prices can be fetched (saves nothing)
         if: ${{ inputs.dry_run }}
         run: python scripts/forward_report.py --db "sqlite:///$RUNNER_TEMP/dry.db" record

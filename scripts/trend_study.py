@@ -149,36 +149,31 @@ MEMO: dict[tuple[Any, ...], Any] = {}
 _ORIG: dict[str, Any] = {}
 
 
+TAIL = 145  # signal_generator's history bars plus its outcome horizon
+
+
 def _key(name: str, df: pd.DataFrame, extra: tuple[Any, ...]) -> tuple[Any, ...]:
     c, h = df["close"].to_numpy(), df["high"].to_numpy()
     return (name, len(df), df.index[-1].value, float(c[0]), float(c[-1]), float(h[-1]), extra)
 
 
-class _Last:
-    """Stands in for a Series whose reader only wants ``.iloc[-1]``."""
-
-    __slots__ = ("iloc",)
-
-    def __init__(self, value: Any) -> None:
-        self.iloc = (value,)
-
-
 def _memo(name: str, fn: Any) -> Any:
-    """Remember the last value(s) of ``fn(df, ...)`` per bar."""
+    """Remember the newest values of ``fn(df, ...)`` per bar."""
     @functools.wraps(fn)
     def wrapped(df: pd.DataFrame, *a: Any, **kw: Any) -> Any:
         key = _key(name, df, (*a, *sorted(kw.items())))
         if key not in MEMO:
             out = fn(df, *a, **kw)
-            MEMO[key] = ({c: out[c].iloc[-1].item() for c in out} if isinstance(out, pd.DataFrame)
-                         else out.iloc[-1].item())
+            MEMO[key] = ({c: out[c].to_numpy()[-TAIL:].copy() for c in out}
+                         if isinstance(out, pd.DataFrame) else out.to_numpy()[-TAIL:].copy())
         v = MEMO[key]
-        return {c: _Last(x) for c, x in v.items()} if isinstance(v, dict) else _Last(v)
+        return ({c: pd.Series(x) for c, x in v.items()} if isinstance(v, dict)
+                else pd.Series(v))
     return wrapped
 
 
 def install_cache() -> None:
-    """The engine only reads the last row of each of these, so that is all we keep."""
+    """The engine reads only a short tail of each of these, so that is all we keep."""
     if _ORIG:
         return
     for name in ("trend_score", "momentum_score", "volume_score", "statistical_edge",
