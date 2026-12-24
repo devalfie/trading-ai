@@ -377,7 +377,6 @@ def main() -> int:
         try:
             adb("logcat", "-c", check=False)
             check_app(sys.argv[1], pairing_link(folder, env), token)
-            open_tab("Overview", r"^What you have$")
             engine = check_lost_engine(engine, folder, env, token)
             check_daily_summary()
         except Exception:
