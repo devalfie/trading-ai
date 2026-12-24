@@ -14,6 +14,7 @@ from trading_ai.brokers.paper import CommissionModel
 from trading_ai.core.models import RiskParameters, TimeFrame
 from trading_ai.research.arena.candidates import Candidate
 from trading_ai.research.arena.suites import Window, window_tape
+from trading_ai.runtime.service import ENGINE_BARS
 from trading_ai.sim import FixedSlippage, SimRunner
 from trading_ai.sim.runner import OrderRecord
 
@@ -21,7 +22,7 @@ CAPITAL = 100_000.0
 COMMISSION_BPS = 5.0
 SLIPPAGE_BPS = 2.0
 WARMUP = 260          # bars of history before a window may trade
-MAX_HISTORY = 400
+MAX_HISTORY = ENGINE_BARS
 
 
 @dataclass
@@ -64,6 +65,8 @@ def engine_factory(symbols: list[str], strategies: list[dict[str, Any]]) -> Any:
         return DecisionEngine(
             broker=broker, signal_generators=gens,  # type: ignore[arg-type]
             risk_params=RiskParameters(),
+            max_etf_position_pct=(float(os.environ["TRADING_MAX_ETF_POSITION_PCT"])
+                                  if os.environ.get("TRADING_MAX_ETF_POSITION_PCT") else None),
             config=EngineConfig(paper_mode=True, trading_enabled=True,
                                 primary_timeframe=TimeFrame.D1),
             initial_capital=CAPITAL, limits=TradingLimits.from_env(),

@@ -51,10 +51,18 @@ def check(svc: TradingService, clock: FakeClock, seconds: float = 60) -> list[st
 @pytest.mark.parametrize("price", [90.0, 125.0])
 def test_sells_on_the_second_crossing_quote(price: float) -> None:
     svc, broker, _, clock = setup(price=price)
+    svc.engine.exits.config = ExitConfig(intraday_targets=True)
     assert check(svc, clock) == []
     assert check(svc, clock) == ["AAPL"]
     assert broker.get_positions() == []
     assert check(svc, clock) == []                       # never sells twice
+
+
+def test_a_target_waits_for_the_close_by_default() -> None:
+    svc, broker, _, clock = setup(price=125.0)
+    assert check(svc, clock) == []
+    assert check(svc, clock) == []
+    assert broker.get_positions()
 
 
 def test_one_bad_print_does_not_sell() -> None:

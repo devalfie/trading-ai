@@ -61,7 +61,10 @@ def _engine(broker, clock, decisions: list[tuple[pd.Timestamp, Decision]] | None
 def _sim(tape, **kw) -> list[OrderRecord]:
     commission, slippage = _costs()
     runner = SimRunner(_engine, initial_capital=CAPITAL, commission=commission,
-                       slippage=slippage, warmup_bars=WARMUP, max_history=HISTORY, **kw)
+                       slippage=slippage, warmup_bars=WARMUP, max_history=HISTORY,
+                       # The plain loop here has no checks between bars; with them
+                       # is test_live_matches_backtest.
+                       intraday_exits=False, **kw)
     result = runner.run(tape)
     assert not result.errors
     return result.orders

@@ -27,6 +27,7 @@ from sqlalchemy import create_engine
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from trading_ai.governance import drift  # noqa: E402
 from trading_ai.research.forward import arms, recorder  # noqa: E402
 from trading_ai.research.forward import report as reporting  # noqa: E402
 from trading_ai.runtime.calendar import MarketCalendar  # noqa: E402
@@ -75,6 +76,22 @@ def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
     for name, orders in result.orders.items():
         text = ", ".join(f"{o['symbol']} to {o['weight']:.1%}" for o in orders) or "no orders"
         click.echo(f"  {name}: {text}")
+    try:            # the record is written; a failed comparison must not undo that
+        drifted = drift.check_and_alert(db_engine, _alert)  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001
+        click.echo(f"Paper account not compared with the test: {exc}")
+    else:
+        if drifted:
+            click.echo(drifted)
+
+
+def _alert(title: str, message: str) -> bool:
+    from trading_ai.notify.base import Alert
+    from trading_ai.notify.ntfy import NtfyNotifier
+
+    ntfy = NtfyNotifier.from_env()
+    return ntfy is not None and ntfy.send(Alert(title=title, message=message, priority="high",
+                                                tags=("warning",), kind="governance"))
 
 
 @cli.command()
