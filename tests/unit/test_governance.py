@@ -360,3 +360,61 @@ def test_routes_follow_the_app_contract(client) -> None:  # type: ignore[no-unty
     d = c.post("/api/v1/strategies/ma/demote", headers=h(CONTROL), json={"reason": "test"})
     assert d.status_code == 200 and d.json()["stage"] == "shadow"
     assert c.get("/api/v1/strategies/attribution", headers=h(READ)).json() == {"total_net_pnl": 0.0}
+
+
+# ── open positions are valued at market ───────────────────────
+
+def _bought_and_falling(closes: dict[date, float], now: datetime, **kw):  # type: ignore[no-untyped-def]
+    fills = [fill(T0, "a", "AAPL", "buy", 10, 100)]
+    marks = {d: {"AAPL": Decimal(str(p))} for d, p in closes.items()}
+    return build_record(fills, "a", T0, now, 10_000, closes=marks, **kw)
+
+
+def test_an_open_loss_counts_against_the_gates() -> None:
+    week = {T0.date() + timedelta(days=i): p for i, p in enumerate((100, 90, 80, 80, 70))}
+    record = _bought_and_falling(week, T0 + timedelta(days=4))
+    assert record.unpriced is None and record.max_drawdown() == pytest.approx(1 - 0.99 ** 3)
+    assert not evaluate(record, {"max_drawdown": 0.02})[0].passed
+    assert breach_reason(record, load_policy().demotion[Stage.LIVE_SMALL]) is None
+    assert record.net_pnl == pytest.approx(-300)
+
+
+@pytest.mark.parametrize("closes", [{}, {T0.date(): 100.0},          # none, or stale
+                                    {T0.date() + timedelta(days=i): 100.0 for i in (0, 1, 3, 4)}])
+def test_a_missing_or_stale_price_fails_the_value_gates(closes: dict[date, float]) -> None:
+    record = _bought_and_falling(closes, T0 + timedelta(days=4))
+    results = evaluate(record, {"min_sharpe": -10, "min_psr": 0, "max_drawdown": 1, "min_days": 1})
+    by_name = {g.name: g for g in results}
+    assert by_name["min_days"].passed
+    for name in ("min_sharpe", "min_psr", "max_drawdown"):
+        assert not by_name[name].passed and "AAPL" in (by_name[name].note or "")
+
+
+def test_today_needs_a_current_price_or_the_last_close() -> None:
+    closes = {T0.date() + timedelta(days=i): 100.0 for i in range(4)}
+    friday = T0 + timedelta(days=4)
+    assert _bought_and_falling(closes, friday).unpriced is None       # session may be running
+    today = _bought_and_falling(closes, friday, marks_now={"AAPL": Decimal(50)})
+    assert today.max_drawdown() == pytest.approx(0.05)
+
+
+def test_shares_held_into_a_stage_start_from_the_close_before() -> None:
+    closes = {T0.date() - timedelta(days=3): {"AAPL": Decimal(80)},   # the Friday before
+              T0.date(): {"AAPL": Decimal(80)}}
+    fills = [fill(T0 - timedelta(days=10), "a", "AAPL", "buy", 10, 100)]
+    record = build_record(fills, "a", T0, T0, 10_000, closes=closes)
+    assert record.unpriced is None and record.net_pnl == pytest.approx(0)
+
+
+def test_only_recently_saved_prices_are_current() -> None:
+    from trading_ai.governance.ledger import fresh_marks
+    from trading_ai.storage.store import TradingStore
+
+    db = TradingStore("sqlite:///:memory:").engine
+    from trading_ai.storage import schema as s
+    with db.begin() as conn:
+        for sym, age in (("AAPL", 1), ("MSFT", 100)):
+            conn.execute(s.positions.insert().values(
+                book="b", symbol=sym, broker="paper", side="buy", quantity=1, avg_entry_price=1,
+                last_price=5, updated_at=T0 - timedelta(hours=age)))
+    assert set(fresh_marks(db, "b", T0)) == {"AAPL"}

@@ -318,7 +318,7 @@ def test_no_policy_file_can_promote_to_live_without_proof(
         url: str, policy: dict[str, Any]) -> None:
     store = GovernanceStore(TradingStore(url).engine)
     store.create_tables()
-    records = SimpleNamespace(record=lambda *a: SimpleNamespace(days=1))
+    records = SimpleNamespace(record=lambda *a: SimpleNamespace(days=1, unpriced=None))
     service = GovernanceService(
         store, parse_policy(policy), records,   # type: ignore[arg-type]
         {"composite": StrategySpec(id="composite", kind="composite", mode=StrategyMode.LIVE)})

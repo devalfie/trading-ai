@@ -6,6 +6,10 @@ so the record is out of sample with respect to whatever was tuned before
 (research and backtests happen in earlier stages). Days without trades count
 as flat days: they are real, and dropping them would inflate the Sharpe.
 
+Shares still held are valued at each day's close, from the forward record, so
+an open loss counts. A held share with no up-to-date price fails the gates that
+depend on value.
+
 Daily return = that day's change in the strategy's net P&L / its capital base
 (account capital x capital budget, supplied by the caller).
 
@@ -20,14 +24,16 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from functools import cache, partial
 
+from loguru import logger
 from sqlalchemy.engine import Engine
 
 from trading_ai.governance.drift import Tracking, tracking
-from trading_ai.governance.ledger import ZERO, Book, Fill, latest_marks, load_fills
+from trading_ai.governance.ledger import ZERO, Book, Fill, dec, fresh_marks, load_fills
+from trading_ai.runtime.calendar import MarketCalendar
 
 # (strategy_id, first day, last day) -> {day: daily return}, or None when there is no sim record
 SimReturns = Callable[[str, date, date], Mapping[date, float] | None]
@@ -44,6 +50,7 @@ class StrategyRecord:
     notional: float = 0.0
     net_pnl: float = 0.0
     sim: Mapping[date, float] | None = field(default=None)
+    unpriced: str | None = None                 # why held shares could not be valued
     # Asks governance/drift.py, only when a rule needs the answer (it reads the whole record).
     match: Callable[[], Tracking] | None = field(default=None, compare=False)
 
@@ -117,17 +124,79 @@ def _days(start: date, end: date, active: set[date]) -> list[date]:
     return out
 
 
+# {day: {symbol: closing price}}
+Closes = Mapping[date, Mapping[str, Decimal]]
+
+
+class _Prices:
+    """Closing prices walked forward day by day, noting what could not be priced."""
+
+    def __init__(self, closes: Closes, today: date, current: Mapping[str, Decimal]) -> None:
+        self.closes, self.today, self.current = closes, today, current
+        self.pending = sorted(closes)
+        self.marks: dict[str, Decimal] = {}
+        self.seen: dict[str, date] = {}
+        self.missing: dict[str, date] = {}
+        self.calendar = MarketCalendar()
+
+    def _session(self, day: date) -> bool:
+        return self.calendar.session_at(datetime.combine(day, time(17), tzinfo=UTC)) is not None
+
+    def at(self, day: date, held: list[str]) -> dict[str, Decimal]:
+        """Marks at the close of ``day``; every ``held`` symbol needs one that is not stale."""
+        while self.pending and self.pending[0] <= day:
+            then = self.pending.pop(0)
+            self.marks.update(self.closes[then])
+            self.seen.update(dict.fromkeys(self.closes[then], then))
+        if day == self.today:
+            self.marks.update(self.current)
+            self.seen.update(dict.fromkeys(self.current, day))
+        due = day
+        # Today's session may still be running: the close before it will do.
+        if due == self.today:
+            due -= timedelta(days=1)
+        while not self._session(due):
+            due -= timedelta(days=1)
+        for sym in held:
+            if sym not in self.seen or self.seen[sym] < due:
+                self.missing.setdefault(sym, day)
+        return self.marks
+
+    @property
+    def problem(self) -> str | None:
+        if not self.missing:
+            return None
+        sym, day = min(self.missing.items(), key=lambda kv: (kv[1], kv[0]))
+        return (f"No up-to-date price for {sym} on {day.isoformat()}, so losses on shares "
+                "still held can't be checked.")
+
+
+def _held(book: Book, strategy_id: str) -> list[str]:
+    return [sym for (sid, sym), pos in book.positions.items() if sid == strategy_id and pos.qty != 0]
+
+
 def build_record(fills: list[Fill], strategy_id: str, since: datetime, now: datetime, capital: float,
                  marks_now: Mapping[str, Decimal] | None = None,
-                 sim: SimReturns | None = None) -> StrategyRecord:
-    """Pure: replay ``fills`` (whole book, time-ordered) and cut out ``strategy_id``'s record."""
+                 sim: SimReturns | None = None, closes: Closes | None = None) -> StrategyRecord:
+    """
+    Pure: replay ``fills`` (whole book, time-ordered) and cut out ``strategy_id``'s record.
+
+    With ``closes``, shares still held are valued at each day's close, so a loss
+    not yet taken counts; ``marks_now`` are current prices for today. A held share
+    with no close (and, today, no current price) sets ``unpriced``. Without
+    ``closes`` they stay at their last trade price.
+    """
     book = Book()
     i = 0
     # Everything before the stage started only sets up positions and prices.
     while i < len(fills) and fills[i].timestamp < since:
         book.apply(fills[i])
         i += 1
-    start_equity = book.equity(strategy_id)
+    prices = None if closes is None else _Prices(closes, now.date(), marks_now or {})
+    opening = None
+    if prices is not None and _held(book, strategy_id):
+        opening = prices.at(since.date() - timedelta(days=1), _held(book, strategy_id))
+    start_equity = book.equity(strategy_id, opening)
     in_stage = fills[i:]
     active = {f.timestamp.date() for f in in_stage}
     days = _days(since.date(), now.date(), active)
@@ -145,8 +214,11 @@ def build_record(fills: list[Fill], strategy_id: str, since: datetime, now: date
                 commission += f.commission
                 notional += f.quantity * f.price
             i += 1
-        last = n == len(days) - 1
-        eq = book.equity(strategy_id, marks_now if last else None)
+        if prices is not None:
+            marks: Mapping[str, Decimal] | None = prices.at(d, _held(book, strategy_id))
+        else:
+            marks = marks_now if n == len(days) - 1 else None
+        eq = book.equity(strategy_id, marks)
         pnl = eq - prev
         prev = eq
         daily.append((d, float(pnl / cap) if cap else 0.0))
@@ -157,7 +229,24 @@ def build_record(fills: list[Fill], strategy_id: str, since: datetime, now: date
         daily=tuple(daily), commission=float(commission), notional=float(notional),
         net_pnl=float(prev - start_equity),
         sim=sim(strategy_id, first, last_day) if sim is not None else None,
+        unpriced=prices.problem if prices is not None else None,
     )
+
+
+def recorded_closes(engine: Engine) -> Closes:
+    """Real closing prices kept by the forward record; empty if there is none."""
+    from trading_ai.research.forward.recorder import load_records
+
+    out: dict[date, dict[str, Decimal]] = {}
+    try:
+        for rec in load_records(engine):
+            for sym, rows in rec.bars.items():
+                for row in rows:
+                    out.setdefault(date.fromisoformat(row[0]), {})[sym] = dec(row[3])
+    except Exception as exc:  # noqa: BLE001 - no prices: held shares count as unpriced
+        logger.warning(f"governance: cannot read closing prices: {exc}")
+        return {}
+    return out
 
 
 class FillsRecordSource:
@@ -169,8 +258,10 @@ class FillsRecordSource:
 
     def record(self, strategy_id: str, since: datetime, now: datetime) -> StrategyRecord:
         fills = load_fills(self.engine, self.book, until=now)
+        traded = any(f.strategy_id == strategy_id for f in fills)
         record = build_record(fills, strategy_id, since, now, self.capital_for(strategy_id),
-                              marks_now=latest_marks(self.engine, self.book), sim=self.sim)
+                              marks_now=fresh_marks(self.engine, self.book, now), sim=self.sim,
+                              closes=recorded_closes(self.engine) if traded else {})
         if self.sim is not None:
             return record
         return replace(record, match=cache(
