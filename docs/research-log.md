@@ -1135,3 +1135,22 @@ an always-on laptop:
 | 10 years | $15,244 | $2,567 |
 
 tech4 is four shares chosen with hindsight, so its column is the generous one.
+
+## R-11 — Rounding decided some trades, so a pandas patch version moved the benchmark, 2026-12-24
+
+On one commit, TUNE gave Sharpe 0.63 on pandas 3.1.2 (pinned) and 0.51 on 3.0.5. Signals matched to
+1e-9 on every day. The first different order was GOOG on 2005-06-03: the risk manager refused it
+with "Risk/reward 1.5:1 < minimum 1.5:1". The sideways, high-volatility and unknown regimes build
+exits at exactly 1.5, and `(atr*3)/(atr*2)` rounds to 1.4999999999999998 for 7-16% of ATR values,
+so the last bit of the ATR decided the trade. About a quarter of TUNE buy signals that pass the
+confidence floor are in those regimes (170 of 695).
+
+Fix: the check allows 1e-9 of rounding (1.49 and 1.499999 are still refused).
+
+| TUNE | pandas 3.0.5 | pandas 3.1.2 |
+|---|---|---|
+| before | 0.51, 104 trades | 0.63, 103 trades |
+| after | 0.55, 105 trades | 0.55, 105 trades |
+
+The fixed figure sits between the two old ones: the pinned version's 0.63 was partly luck in which
+trades rounding refused. Earlier scores in this log include the same coin flips. No holdout run.
