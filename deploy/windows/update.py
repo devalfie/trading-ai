@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+LOCK = "requirements/deploy.lock"       # the exact versions the tests run with
 
 
 class UpdateError(RuntimeError):
@@ -89,7 +90,8 @@ class Appliance:
 
     def packages_changed(self, old: str, new: str) -> bool:
         """Only then is a reinstall, which needs the network, worth doing."""
-        return bool(self.git("diff", "--name-only", old, new, "--", "pyproject.toml"))
+        return bool(self.git("diff", "--name-only", old, new, "--",
+                             "pyproject.toml", LOCK))
 
     def stopped_by_owner(self) -> bool:
         return (self.root / "data" / "appliance.stop").exists()
@@ -116,8 +118,13 @@ def real_appliance(root: Path = ROOT) -> Appliance:
     load_env(root / ".env", os.environ)     # the port, database and backup folder
 
     def install() -> None:
-        _command([sys.executable, "-m", "pip", "install", "--quiet", "-e", ".[api,alpaca]",
-                  "psutil>=5.9"], root)
+        pip = [sys.executable, "-m", "pip", "install", "--quiet"]
+        try:            # never fall back to other versions
+            _command([*pip, "--require-hashes", "-r", LOCK], root)
+        except UpdateError as exc:
+            raise UpdateError(f"the tested library versions could not be installed: {exc}"
+                              ) from None
+        _command([*pip, "--no-deps", "-e", "."], root)
 
     def backup() -> str | None:
         if not os.environ.get("TRADING_AI_DATABASE_URL") \
