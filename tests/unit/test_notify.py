@@ -8,6 +8,7 @@ isolation and engine/funding wiring.
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -230,3 +231,31 @@ def test_ntfy_from_env() -> None:
     n = NtfyNotifier.from_env(env.get)
     assert n is not None and n.url == "https://n.example/"
     assert NtfyNotifier.from_env({}.get) is None
+
+
+def test_an_important_alert_raised_offline_arrives_when_back() -> None:
+    class Phone:
+        def __init__(self) -> None:
+            self.online = False
+            self.failed = 0
+            self.got: list[Alert] = []
+
+        def send(self, alert: Alert) -> bool:
+            if not self.online:
+                self.failed += 1
+                return False
+            self.got.append(alert)
+            return True
+
+    phone = Phone()
+    bg = BackgroundNotifier(phone, retry_every=0.05)
+    bg.send(Alert(title="Stop-loss not being checked", message="m", priority="urgent"))
+    bg.send(Alert(title="Bought AAPL", message="m"))          # routine: not kept
+    assert bg.flush() and not phone.got
+    phone.online = True
+    deadline = time.monotonic() + 5
+    while not phone.got and time.monotonic() < deadline:
+        time.sleep(0.02)
+    bg.close()
+    assert [a.title for a in phone.got] == ["Stop-loss not being checked"]
+    assert "sent late" in phone.got[0].message
