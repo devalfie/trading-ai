@@ -55,7 +55,7 @@ from trading_ai.engine.signal_generator import SignalGenerator
 from trading_ai.explainability.explainer import TradeExplainer
 from trading_ai.risk import policy
 from trading_ai.risk.limits import CircuitBreaker, PreTradeGate, TradingLimits
-from trading_ai.risk.policy import MAX_DRAWDOWN_FROM_HIGH
+from trading_ai.risk.policy import MAX_DRAWDOWN_FROM_HIGH, reached
 from trading_ai.risk.risk_manager import RiskManager
 
 _RESTART_PREFIX = "still paused from before restart: "
@@ -853,7 +853,7 @@ class DecisionEngine:
                         f"(old peak ${old_peak:,.2f})")
         self._risk.clear_emergency_stop()
         below = self._portfolio.drawdown_from_high(equity or 0.0)
-        if below >= MAX_DRAWDOWN_FROM_HIGH:
+        if reached(below, MAX_DRAWDOWN_FROM_HIGH):
             note = (f"new trades stay blocked: the account is {below:.1%} below its high, "
                     f"past the {MAX_DRAWDOWN_FROM_HIGH:.0%} floor")
             self._risk.emergency_stop(note)

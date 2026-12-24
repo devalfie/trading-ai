@@ -11,6 +11,7 @@ import pandas as pd
 
 from trading_ai.core.models import Order, Signal, TimeFrame
 from trading_ai.engine.exits import ExitLevels, Quote
+from trading_ai.risk import policy
 from trading_ai.runtime.service import ServiceConfig, TradingService
 from trading_ai.sim.broker import SimBroker
 from trading_ai.sim.clock import SimClock
@@ -85,11 +86,11 @@ def touched_price(levels: ExitLevels, bar: pd.Series,
     sign = 1.0 if long else -1.0
     stop = levels.effective_stop()
     target = levels.take_profit if intraday_targets else None
-    if stop is not None and sign * (opening - stop) <= 0:
+    if stop is not None and policy.stop_crossed(long, opening, stop):
         return opening
     if target is not None and sign * (opening - target) >= 0:
         return opening
-    if stop is not None and sign * (float(worst) - stop) <= 0:
+    if stop is not None and policy.stop_crossed(long, float(worst), stop):
         return stop
     if target is not None and sign * (float(best) - target) >= 0:
         return target

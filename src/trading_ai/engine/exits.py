@@ -42,6 +42,7 @@ from typing import Any, Protocol
 from loguru import logger
 
 from trading_ai.core.models import OrderSide, Position
+from trading_ai.risk import policy
 
 # Between-bar checks: how old a quote may be, how far apart the two confirming
 # quotes may be, and the fastest allowed rate (broker request limits).
@@ -387,12 +388,12 @@ class ExitManager:
     def _crossed(lv: ExitLevels, price: float) -> str | None:
         stop = lv.effective_stop()
         if lv.side == "buy":
-            if stop is not None and price <= stop:
+            if stop is not None and policy.stop_crossed(True, price, stop):
                 return f"stop-loss {stop:.4f} hit"
             if lv.take_profit is not None and price >= lv.take_profit:
                 return f"take-profit {lv.take_profit:.4f} hit"
         else:
-            if stop is not None and price >= stop:
+            if stop is not None and policy.stop_crossed(False, price, stop):
                 return f"stop-loss {stop:.4f} hit"
             if lv.take_profit is not None and price <= lv.take_profit:
                 return f"take-profit {lv.take_profit:.4f} hit"

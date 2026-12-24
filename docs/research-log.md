@@ -1154,3 +1154,20 @@ Fix: the check allows 1e-9 of rounding (1.49 and 1.499999 are still refused).
 
 The fixed figure sits between the two old ones: the pinned version's 0.63 was partly luck in which
 trades rounding refused. Earlier scores in this log include the same coin flips. No holdout run.
+
+## R-12 — Limits and stops at exactly their level, 2026-12-24
+
+After R-11, every comparison the engine trades on was read for the same fault, and replays were run
+with all prices multiplied by 1 + 3e-13.
+
+- Two safety faults, both only when a value sits exactly on its level. A loss of exactly 2% (or 5%)
+  in whole cents computes below the limit for 40-48% of starting balances, so the breaker did not
+  trip. A price nudged by 1e-13 past an exact stop level did not sell.
+- Fix: a limit counts as reached within 1e-9, and a stop counts as crossed within 1e-12 of its
+  price, always towards stopping or selling. Live and replay use the same rule.
+- TUNE is unchanged (0.55, 105 trades): neither happens in that replay.
+- TUNE nudged: the same 210 orders.
+- Left alone, rounding can only make them stricter or the gap is allowed on purpose: the order
+  gate's ceilings (1e-6 slack) and quantity rounding down to 4 decimals.
+- Not changed: `scripts/benchmark.py`'s pass/fail compares drawdowns with no tolerance, so it can
+  print FAIL for a difference in the ninth decimal.
