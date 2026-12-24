@@ -87,6 +87,9 @@ class RiskCheckResult:
 #  Risk Manager
 # ══════════════════════════════════════════════════════════════
 
+# Slack for the reward:risk minimum (see check 7).
+RR_TOLERANCE = 1e-9
+
 # What each limit does, for the phone alert.
 _BREACH_EFFECT = {
     "daily_loss": "no new buys for the rest of the day",
@@ -281,7 +284,10 @@ class RiskManager:
 
         # ── 7. Risk/reward minimum ───────────────────────────
         checks_run.append("risk_reward")
-        if signal.risk_reward is not None and signal.risk_reward < self.params.min_risk_reward:
+        # Exits are built at exactly the minimum in three regimes ((atr*3)/(atr*2)), which
+        # rounds to 1.4999999999999998 for some prices: rounding must not decide a trade.
+        if (signal.risk_reward is not None
+                and signal.risk_reward < self.params.min_risk_reward - RR_TOLERANCE):
             return self._reject(
                 f"Risk/reward {signal.risk_reward:.1f}:1 < minimum {self.params.min_risk_reward}:1",
                 checks_run,

@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
+from importlib import metadata
 from pathlib import Path
 from types import ModuleType
 
@@ -229,3 +231,27 @@ def test_phone_access_never_calls_a_funnel_private(monkeypatch, serve, state, wo
     monkeypatch.setattr(cfg, "paired_phones", lambda *_: 1)
     finding = cfg.check_phone_access({}, 8765)
     assert finding.state == state and words in finding.detail
+
+
+def test_versions_other_than_the_tested_ones_are_reported(tmp_path: Path) -> None:
+    lock = tmp_path / "deploy.lock"
+    have = metadata.version("pytest")
+    lock.write_text(f"pytest=={have} \\\n    --hash=sha256:00\n"
+                    "not-for-here==1.0 ; python_version < '3.0' \\\n", encoding="utf-8")
+    assert cfg.check_versions(lock).state == cfg.WORKS
+    lock.write_text("pytest==0.0.1 \\\nnot-installed-anywhere==1.0 \\\n", encoding="utf-8")
+    found = cfg.check_versions(lock)
+    assert found.state == cfg.BROKEN
+    assert f"pytest {have}, tested 0.0.1" in found.detail and "missing" in found.detail
+
+
+def test_laptop_versions_are_the_tested_ones() -> None:
+    """The installer uses deploy.lock and the tests dev.lock: they must agree."""
+    def pins(name: str) -> dict[str, str]:
+        text = (cfg.ROOT / "requirements" / name).read_text(encoding="utf-8")
+        return dict(re.findall(r"^([a-zA-Z0-9][\w.-]*)(?:\[[^\]]*\])?==([^\s;\\]+)", text,
+                               re.MULTILINE))
+
+    laptop, tested = pins("deploy.lock"), pins("dev.lock")
+    assert len(laptop) > 50
+    assert {k: v for k, v in laptop.items() if k in tested and tested[k] != v} == {}

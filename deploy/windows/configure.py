@@ -26,7 +26,10 @@ from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from importlib import metadata
 from pathlib import Path
+
+from packaging.markers import Marker
 
 from trading_ai.runtime import health
 from trading_ai.settings import BY_NAME, apply_file_secrets, load_env_file
@@ -443,6 +446,34 @@ def check_forward_record(env: Mapping[str, str]) -> Finding:
     return Finding(WORKS, name, f"last entry written {str(newest)[:10]}")
 
 
+def check_versions(lock: Path = ROOT / "requirements" / "deploy.lock") -> Finding:
+    """Whether the installed libraries are exactly the ones the tests ran with."""
+    name = "Library versions"
+    wrong, total = [], 0
+    pin = re.compile(r"([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?==([^\s;\\]+)\s*(?:;([^\\#]+))?")
+    for line in lock.read_text(encoding="utf-8").splitlines():
+        found = pin.match(line)
+        if not found:
+            continue
+        package, wanted, marker = found.groups()
+        if marker and not Marker(marker.strip()).evaluate():
+            continue
+        total += 1
+        try:
+            have = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            have = "missing"
+        if have != wanted:
+            wrong.append(f"{package} {have}, tested {wanted}")
+    if not total:
+        return Finding(BROKEN, name, "the list of tested versions is empty")
+    if wrong:
+        more = f" and {len(wrong) - 3} more" if len(wrong) > 3 else ""
+        return Finding(BROKEN, name, f"not as tested: {'; '.join(wrong[:3])}{more}; "
+                                     "run setup.ps1 again")
+    return Finding(WORKS, name, f"all {total} as tested")
+
+
 def check_computer(env: Mapping[str, str]) -> list[Finding]:
     report = health.collect(env.get("TRADING_AI_DATABASE_URL"))
     labels = {"disk": "Disk space", "memory": "Memory", "battery": "Power",
@@ -468,6 +499,7 @@ def run_checks(env: Mapping[str, str], port: int) -> list[Finding]:
         ("Phone app access", lambda: check_phone_access(env, port)),
         ("Phone kill switch", lambda: check_kill_switch(env)),
         ("Forward record", lambda: check_forward_record(env)),
+        ("Library versions", check_versions),
     ]
     findings = []
     for name, step in steps:

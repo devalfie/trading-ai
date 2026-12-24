@@ -108,18 +108,22 @@ def summarise(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
         notional = sum(r["quantity"] * r["price"] for r in rs)
         limit_notional = sum(r["quantity"] * r["price"] for r in rs if r["kind"] == "limit")
 
-        def wavg(key: str) -> float | None:
-            if notional <= 0:
+        def wavg(key: str, over: Sequence[dict[str, Any]] = rs) -> float | None:
+            total = sum(r["quantity"] * r["price"] for r in over)
+            if total <= 0:
                 return None
-            return round(sum(r[key] * r["quantity"] * r["price"] for r in rs) / notional, 3)
+            return round(sum(r[key] * r["quantity"] * r["price"] for r in over) / total, 3)
+
+        # A row with no quote has no spread to report: a zero would flatter the average.
+        quoted = [r for r in rs if r.get("quote_source") != "none"]
 
         return {
             "fills": len(rs),
             "orders": len({r["parent_client_id"] for r in rs}),
             "notional": round(notional, 2),
             "avg_slippage_bps": wavg("slippage_bps"),
-            "avg_slice_slippage_bps": wavg("slice_slippage_bps"),
-            "avg_spread_bps": wavg("spread_bps"),
+            "avg_slice_slippage_bps": wavg("slice_slippage_bps", quoted),
+            "avg_spread_bps": wavg("spread_bps", quoted),
             "limit_fill_share": round(limit_notional / notional, 4) if notional > 0 else None,
             "cost_usd": round(sum(r["cost_usd"] for r in rs), 2),
             "commission": round(sum(r["commission"] for r in rs), 2),

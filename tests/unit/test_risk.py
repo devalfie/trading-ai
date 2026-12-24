@@ -191,6 +191,24 @@ class TestRiskManager:
         assert not result.approved
         assert "risk" in result.reason.lower()
 
+    @pytest.mark.parametrize("stop_atr, target_atr", [(2.0, 3.0), (1.5, 2.25), (3.0, 4.5)])
+    def test_reward_risk_at_the_minimum_does_not_depend_on_rounding(
+            self, risk_manager, stop_atr, target_atr):
+        # For some ATR values the ratio of the two distances is 1.4999999999999998.
+        ratios = [(a * target_atr) / (a * stop_atr) for a in (x / 997 for x in range(1, 5000))]
+        worst = min(ratios)
+        assert worst < 1.5
+        signal = _make_signal(confidence=0.8, risk_reward=worst)
+        decision = risk_manager.evaluate(signal, _make_portfolio(), _bars(), price=150.0)
+        assert not (decision.reason or "").startswith("Risk/reward")
+
+    @pytest.mark.parametrize("ratio", [1.49, 1.499999])
+    def test_reward_risk_below_the_minimum_is_still_refused(self, risk_manager, ratio):
+        signal = _make_signal(confidence=0.8, risk_reward=ratio)
+        decision = risk_manager.evaluate(signal, _make_portfolio(), _bars(), price=150.0)
+        assert not decision.approved
+        assert decision.reason.startswith("Risk/reward")
+
     def test_status_report_keys(self, risk_manager):
         status = risk_manager.status_report()
         expected_keys = {"emergency_stop", "daily_pnl", "weekly_pnl", "win_rate"}
