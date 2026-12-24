@@ -1154,3 +1154,87 @@ Fix: the check allows 1e-9 of rounding (1.49 and 1.499999 are still refused).
 
 The fixed figure sits between the two old ones: the pinned version's 0.63 was partly luck in which
 trades rounding refused. Earlier scores in this log include the same coin flips. No holdout run.
+
+## I-01 — Interest on idle cash: the replay, and what a UK customer can get, 2026-12-24
+
+**Replay.** `SimRunner(sweep_closes=...)` and `run_window(..., sweep_closes=...)` pay idle cash
+through the paper account's own `CashSweep`. Off by default, so benchmark figures are unchanged.
+SGOV starts in 2020; for earlier windows pass a series built from a T-bill rate. Alpaca paper does
+not pay it.
+
+**Alpaca's published pages (read 24 Dec 2026, some from cached copies).**
+
+- Cash: Trading API users who are not pattern day traders can enrol in a High-Yield Cash Program,
+  [up to 3.82% APY](https://alpaca.markets/blog/alpaca-launches-high-yield-cash-program-for-trading-api-users-enabling-growth-on-deposits/)
+  on uninvested dollars (as of 11 Dec), variable. The [sweep terms](https://files.alpaca.markets/disclosures/Alpaca+FDIC+Bank+Sweep+Program+Terms+and+Conditions.pdf)
+  set no minimum balance; the [docs](https://docs.alpaca.markets/us/docs/fdic-sweep-program)
+  require a dollar account. **Not confirmed:** that a UK resident is eligible. No page read says so
+  either way.
+- Currency: [1.5% each way on local-currency transfers, capped at $40](https://files.alpaca.markets/disclosures/library/BrokFeeSched.pdf).
+- T-bill funds: **not confirmed** whether a UK retail account at Alpaca can buy SGOV or BIL. US
+  funds are [generally not sold to UK retail](https://www.justetf.com/academy/us-etfs-how-to-buy-the-best-equivalent-etfs-in-the-uk.html)
+  (a third-party page, not Alpaca's).
+
+**A year on $1,000, exchange rate unchanged, before tax.** $985 arrives after the fee, earns about
+$37.60 at 3.82%, and about $1,007 comes home after the second fee: **+0.7%**. A UK easy-access
+account pays [about 4.5% or more](https://www.moneysavingexpert.com/news/2026/12/base-rate-hold-mortgage-savings/)
+(Bank Rate 4%), so roughly +$45 on the same money. Pounds moved into dollars only to earn
+interest lose to savings at home, before any exchange-rate risk.
+
+## W-01 — Whole shares only on a $1,000 account: pass marks, 2026-12-24
+
+Written before any replay. Why: Alpaca takes part shares for day orders only, so
+only a whole-share position can have a stop that stays at the broker while the
+laptop is off.
+
+Tuning periods 2006-03..2008-12 and 2020-02..2022-12, account $1,000, today's
+composite. Pool: the 100 most traded S&P 500 members on the first day of each
+period (point in time). A name's price is what one share cost on the last day
+before the period, not the split-adjusted price in the data.
+
+Two candidate lists: the 8 most traded in the pool at $75 or less (one share fits
+a 7.5% position; the main candidate), and at $37.50 or less (two fit).
+Comparisons: today's AAPL,MSFT with part shares and with whole shares, the $75
+list with part shares, and 16 random 8-name lists from the $75 pool with whole
+shares.
+
+A list passes only if, in **both** periods, it (a) makes money, (b) has a Sharpe
+at least that of today's part-share AAPL,MSFT, (c) has a worst fall no more than
+1 point deeper than today's, (d) loses at most 1 buy in 10 to rounding, and its
+mean Sharpe over the two periods (e) beats at least 12 of the 16 random lists.
+
+**Result: neither cheap list passes. Nothing changes.**
+`research/experiments/universe/whole_shares.py`, 42 replays, no errors. Each cell
+is 2006-08 / 2020-22 on a $1,000 account.
+
+| list | shares | return a year | Sharpe | worst fall | closed trades | buy orders lost to rounding |
+|---|---|---:|---:|---:|---:|---:|
+| AAPL,MSFT (today) | part | +0.70% / +0.11% | 0.39 / 0.09 | -2.6% / -2.8% | 25 / 31 | none |
+| AAPL,MSFT | whole | +0.09% / 0.00% | 0.11 / 0.00 | -1.0% / 0.0% | 9 / 0 | 55 of 64 / 105 of 105 |
+| 8 at $75 or less | whole | +0.11% / +0.34% | 0.07 / 0.21 | -2.3% / -4.0% | 39 / 42 | 75 of 114 / 58 of 100 |
+| up to 8 at $37.50 or less | whole | +0.05% / -0.04% | 0.03 / -0.01 | -3.0% / -2.9% | 47 / 47 | 0 of 47 / 1 of 49 |
+| the $75 list | part | +0.52% / -1.91% | 0.20 / -0.57 | -4.5% / -6.2% | 62 / 63 | none |
+
+- The $75 list failed on Sharpe, worst fall (2020-22) and rounding, and beat 10 of
+  16 random lists (bar: 12). A $75 position holds one share only while the price
+  stays under $75, so a list chosen there soon outgrows it.
+- The $37.50 list kept nearly every order but failed on return and Sharpe, and
+  beat 7 of 16. It still spent only 82% / 76% of the money the engine asked for.
+  In 2020 only six of the 100 most traded qualified: BAC, PFE, GE, SLB, F, GM.
+- The 16 random lists had mean Sharpe from -0.53 to 0.45 (middle 0.05) and lost
+  about half their buy orders. Today's pair scored 0.24.
+- A lost order is counted each time the engine asked, so one missed entry can
+  count several times.
+- The typical order was 7.5% of the account, the position cap.
+
+**Apple and Microsoft in whole shares.** At the 23 December 2026 closes ($342.43
+and $460.21) one share fits a 7.5% position from about $4,600 and $6,100
+(about £3,600 and £4,800 at 1.277 dollars to the pound). At one share, rounding
+still loses much of each order. About five shares a position, roughly $23,000 and
+$31,000, keeps the loss near a tenth (arithmetic, not replayed).
+
+**Limits.** 23 of the 100 names in 2006 have no Yahoo history and were left out,
+mostly companies since bought or closed, which flatters the cheap lists. The
+replay checks stops daily for part and whole shares alike, so it does not measure
+what a stop left at the broker is worth with the laptop off. 2009-17 and the
+reserved years were not traded.

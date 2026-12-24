@@ -11,6 +11,7 @@ import pandas as pd
 
 from trading_ai.core.models import Order, Signal, TimeFrame
 from trading_ai.engine.exits import ExitLevels, Quote
+from trading_ai.portfolio.cash_sweep import CashSweep
 from trading_ai.runtime.service import ServiceConfig, TradingService
 from trading_ai.sim.broker import SimBroker
 from trading_ai.sim.clock import SimClock
@@ -148,6 +149,10 @@ class SimRunner:
     intraday_exits : sell when a bar's low or high crosses a stop or target, as
                      the live loop does between bars. None: whenever the engine's
                      ``ExitConfig`` has between-bar checks on (the default).
+    sweep_closes   : dividend-adjusted daily closes of a T-bill fund. Given, idle
+                     cash earns it through the paper account's own ``CashSweep``
+                     (finished days only), as ``trading-ai run`` pays it on the
+                     built-in paper account. None (the default): cash earns nothing.
     """
 
     def __init__(
@@ -163,7 +168,9 @@ class SimRunner:
         max_history: int | None = 500,
         history_days: int | None = None,
         intraday_exits: bool | None = None,
+        sweep_closes: pd.Series | None = None,
     ) -> None:
+        self._sweep_closes = sweep_closes
         self._intraday_exits = intraday_exits
         self._factory = engine_factory
         self._tf = timeframe
@@ -198,6 +205,11 @@ class SimRunner:
         broker.connect()
         engine = self._factory(broker, clock.now)
         service = sim_service(engine, provider, clock.now, self._tf, history_days)
+        sweep = None
+        if self._sweep_closes is not None:
+            paid = self._sweep_closes.dropna().sort_index()
+            sweep = CashSweep(broker, lambda: paid[paid.index.date < clock.now().date()],
+                              state_path=None)
         intraday = self._intraday_exits
         if intraday is None:
             config = getattr(getattr(engine, "exits", None), "config", None)
@@ -228,6 +240,8 @@ class SimRunner:
             result.signal_log += report.signals
             result.errors += [f"{ts} {r.symbol}: {r.status} {r.detail or ''}".strip()
                               for r in report.results if r.status in ("error", "timeout")]
+            if sweep is not None:
+                sweep.accrue()
             broker.record_equity()
             curve.append((clock.now(), broker.get_account().equity))
 

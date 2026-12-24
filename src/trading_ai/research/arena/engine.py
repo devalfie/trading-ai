@@ -75,8 +75,11 @@ def engine_factory(symbols: list[str], strategies: list[dict[str, Any]]) -> Any:
     return factory
 
 
-def run_window(w: Window, candidate: Candidate, **tape_kwargs: Any) -> WindowRun:
+def run_window(w: Window, candidate: Candidate, *, sweep_closes: pd.Series | None = None,
+               **tape_kwargs: Any) -> WindowRun:
     """A fresh $100k account trading ``w`` with ``candidate``'s config.
+    ``sweep_closes`` pays idle cash the paper T-bill sweep (see ``SimRunner``);
+    off by default, so stored benchmark figures stay comparable.
     ``tape_kwargs`` go to ``window_tape`` (the vault's who/change)."""
     tape = window_tape(w, **tape_kwargs)
     index = sorted(set().union(*(df.index for df in tape.values())))
@@ -87,7 +90,8 @@ def run_window(w: Window, candidate: Candidate, **tape_kwargs: Any) -> WindowRun
                            timeframe=TimeFrame.D1, initial_capital=CAPITAL,
                            commission=CommissionModel(pct_fee=COMMISSION_BPS / 10_000),
                            slippage=FixedSlippage(bps=SLIPPAGE_BPS), fill_timing="next_open",
-                           warmup_bars=warm, max_history=MAX_HISTORY)
+                           warmup_bars=warm, max_history=MAX_HISTORY,
+                           sweep_closes=sweep_closes)
         res = runner.run(tape)
     equity = res.equity.astype(float)
     equity.index = pd.DatetimeIndex(equity.index)
