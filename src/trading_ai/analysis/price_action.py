@@ -20,6 +20,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from trading_ai.indicators import arrays as ar
+
 # ══════════════════════════════════════════════════════════════
 #  Swing High / Low Detection
 # ══════════════════════════════════════════════════════════════
@@ -414,20 +416,18 @@ def breakout_signal(
 
     Returns +1 (bullish breakout), -1 (bearish breakdown), 0 (none).
     """
-    roll_high = df["high"].rolling(lookback).max().shift(1)
-    roll_low  = df["low"].rolling(lookback).min().shift(1)
-    avg_vol   = df["volume"].rolling(lookback).mean()
+    close = ar.values(df, "close")
+    volume = ar.values(df, "volume")
+    roll_high = ar.shift(ar.rolling_max(ar.values(df, "high"), lookback))
+    roll_low  = ar.shift(ar.rolling_min(ar.values(df, "low"), lookback))
 
-    breakout = pd.Series(0, index=df.index, name="breakout")
-
-    bull = df["close"] > roll_high
-    bear = df["close"] < roll_low
+    bull = close > roll_high
+    bear = close < roll_low
 
     if volume_confirm:
-        high_vol = df["volume"] > avg_vol * 1.5
+        high_vol = volume > ar.rolling_mean(volume, lookback) * 1.5
         bull = bull & high_vol
         bear = bear & high_vol
 
-    breakout[bull] =  1
-    breakout[bear] = -1
-    return breakout
+    out = np.where(bear, -1, np.where(bull, 1, 0)).astype(np.int64)
+    return pd.Series(out, index=df.index, name="breakout")
