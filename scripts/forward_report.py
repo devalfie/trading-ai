@@ -4,6 +4,7 @@ The forward paper record (spec 4.4). Needs no API keys.
 
     python scripts/forward_report.py record     # once after each US close
     python scripts/forward_report.py report     # any time, offline
+    python scripts/forward_report.py adopt      # once, before a laptop's first start
 
 ``record`` writes the day's intended orders for the champion, challengers,
 T-bills, SPY, 60/40, a 200-day trend rule and the market-scan shortlist to the
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from trading_ai.governance import drift  # noqa: E402
-from trading_ai.research.forward import arms, recorder  # noqa: E402
+from trading_ai.research.forward import adopt, arms, recorder  # noqa: E402
 from trading_ai.research.forward import report as reporting  # noqa: E402
 from trading_ai.runtime.calendar import MarketCalendar  # noqa: E402
 from trading_ai.settings import bootstrap  # noqa: E402
@@ -83,6 +84,19 @@ def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
     else:
         if drifted:
             click.echo(drifted)
+
+
+@cli.command("adopt")
+def adopt_record() -> None:
+    """Start this laptop from the record kept on GitHub. Run before the engine's first start."""
+    if os.environ.get("TRADING_AI_DATABASE_URL"):
+        click.echo("TRADING_AI_DATABASE_URL is set, so nothing was brought over.")
+        return
+    try:
+        click.echo(adopt.adopt(ROOT / "data" / "trading.db"))
+    except (adopt.NotAdoptedError, OSError) as exc:
+        click.echo(f"The record on GitHub was not brought over: {exc}")
+        sys.exit(1)
 
 
 def _alert(title: str, message: str) -> bool:
