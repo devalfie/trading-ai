@@ -149,6 +149,7 @@ class AlpacaBroker(AbstractBroker):
         bracket_orders: bool | None = None,
         data_feed: str | None = None,
         day_stops: bool | None = None,
+        allow_short: bool = False,
     ) -> None:
         self._api_key    = api_key    or os.environ.get("ALPACA_API_KEY", "")
         self._secret_key = secret_key or os.environ.get("ALPACA_SECRET_KEY", "")
@@ -188,6 +189,8 @@ class AlpacaBroker(AbstractBroker):
                 not in ("0", "false", "no")
         self._day_stops = day_stops
         self._sleep = time.sleep
+        # Off: a sell is only sent for shares Alpaca says are held right now.
+        self._allow_short = allow_short
 
         if not self._api_key or not self._secret_key:
             raise AuthenticationError(
@@ -375,6 +378,14 @@ class AlpacaBroker(AbstractBroker):
         self._block_while_unknown(order)
         order.client_id = order.client_id or new_client_id()
         self._release_stops(order)
+        # Read after the stops are gone: one may have filled since the engine
+        # decided, and Alpaca would take a sale of unheld shares as a short.
+        if order.side == OrderSide.SELL and not self._allow_short \
+                and not self._only_reduces(order):
+            order.status = OrderStatus.REJECTED
+            raise OrderRejectedError(
+                order.order_id,
+                f"Alpaca does not show {order.quantity:g} {order.symbol} to sell")
         try:
             # If this is a new short order, verify the asset supports shorting/margin.
             if order.side == OrderSide.SELL:
@@ -597,10 +608,13 @@ class AlpacaBroker(AbstractBroker):
         self._require_connection()
         from alpaca.trading import enums, requests
 
+        # Orders first: a stop that fills between the two reads must not be
+        # replaced for shares that have just been sold.
+        resting = self.get_open_orders()
         held = {p.symbol: p for p in self.get_positions() if p.side == OrderSide.BUY}
         ours: dict[str, Order] = {}
         busy: set[str] = set()
-        for o in self.get_open_orders():
+        for o in resting:
             if (o.client_id or "").startswith(STOP_PREFIX):
                 if o.symbol in held and o.symbol in levels and o.symbol not in ours:
                     ours[o.symbol] = o
