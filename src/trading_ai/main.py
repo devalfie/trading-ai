@@ -561,7 +561,8 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             else "https://api.alpaca.markets"
         )
         try:
-            broker_instance: AbstractBroker = AlpacaBroker(base_url=alpaca_base_url)
+            broker_instance: AbstractBroker = AlpacaBroker(base_url=alpaca_base_url,
+                                                         allow_short=allow_short)
         except Exception as exc:
             _start_failed(f"Alpaca broker setup failed: {exc}")
     else:

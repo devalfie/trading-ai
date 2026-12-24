@@ -86,6 +86,10 @@ private fun PositionRow(p: PositionDto, currency: String) {
         if (p.sleeve) LabelValue("Held by", "Monthly fund mix")
         LabelValue("Gets out at a loss at", p.stopLoss?.let { Format.money(it, currency) } ?: "None")
         if (p.brokerStop) LabelValue("Stop held at broker", "Yes")
+        if (p.brokerStop) LabelValue(
+            "Protected if laptop is off",
+            "${Format.quantity(p.lastingStopQuantity)} of ${Format.quantity(p.quantity)} shares",
+        )
         LabelValue("Takes the profit at", p.takeProfit?.let { Format.money(it, currency) } ?: "None")
         p.openedAt?.let { LabelValue("Opened", Format.timestamp(it)) }
     }
