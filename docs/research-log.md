@@ -881,3 +881,9 @@ circuit breaker off for the replay):
 * Costs matter more than the exit rule. Mean Sharpe over the five sets was 0.14
   at 2 bps slippage, 0.03 at 10 bps and -0.10 at 25 bps; mean yearly return
   +0.25%, -0.15% and -0.48%.
+
+**Stops at recent lows** (3 more variants, 37 in all): the stop at the lowest low
+of the last 10, 20 or 50 bars, never closer than half today's distance, circuit
+breaker off on both sides. Pass mark set first: mean Sharpe up by 0.05, up in at
+least four of five sets and no deeper fall in four. None passed: up in 2, 3 and
+at most 2 sets (mean Sharpe 0.17, 0.13, 0.18 against 0.14).
