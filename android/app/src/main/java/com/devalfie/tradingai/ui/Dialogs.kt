@@ -116,7 +116,8 @@ fun SettingsDialog(
                     Column(Modifier.weight(1f)) {
                         Text("Phone alerts")
                         Text(
-                            "Kill switch, breaker, fills, stops, money. Checked every 15 minutes; lock screen shows no details.",
+                            "Kill switch, breaker, fills, stops, money, and a summary after each US market day. " +
+                                "Checked every 15 minutes; lock screen shows no details.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
