@@ -171,6 +171,28 @@ class TestTradeRecorder:
         assert [f["quantity"] for f in fills] == [4, 6]
         assert fills[1]["price"] == pytest.approx(105.0)   # (103*10 - 100*4) / 6
 
+    def test_fills_in_the_same_instant_keep_their_order(self, store):
+        """Ids here sort against the order of events, so only the times can keep it."""
+        rec = TradeRecorder(store, broker_name="paper", mode="paper", book="b")
+        o = Order("AAPL", OrderSide.BUY, 10, order_id="z", filled_at=T0)
+        for filled in (4, 10):
+            o.filled_qty, o.filled_price, o.status = filled, 100.0, OrderStatus.PARTIAL
+            rec.record_order(o)
+        rec.record_order(Order("AAPL", OrderSide.SELL, 10, order_id="a", filled_at=T0,
+                               filled_qty=10, filled_price=110.0, status=OrderStatus.FILLED))
+        assert [(f["side"], f["quantity"]) for f in store.fills_for_book("b")] == [
+            ("buy", 4), ("buy", 6), ("sell", 10)]
+
+    def test_round_trip_in_one_instant_is_flat_after_restart(self, store):
+        rec = TradeRecorder(store, broker_name="paper", mode="paper", book="b")
+        for order_id, side, price in (("m", OrderSide.BUY, 90.0), ("z", OrderSide.SELL, 95.0),
+                                      ("y", OrderSide.BUY, 100.0), ("a", OrderSide.SELL, 110.0)):
+            rec.record_order(Order("AAPL", side, 10, order_id=order_id, filled_at=T0,
+                                   filled_qty=10, filled_price=price, status=OrderStatus.FILLED))
+        again = TradeLedger()
+        profits = [t["net_pnl"] for f in store.fills_for_book("b") for t in again.apply(f)]
+        assert profits == [pytest.approx(50.0), pytest.approx(100.0)]
+
     def test_open_lot_survives_restart(self, db_url):
         st1 = TradingStore(db_url)
         rec1 = TradeRecorder(st1, broker_name="alpaca", mode="paper", book="alpaca:acct1")

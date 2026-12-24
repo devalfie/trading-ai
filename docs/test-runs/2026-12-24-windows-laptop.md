@@ -10,8 +10,7 @@ market was shut, so this says nothing about real paper fills.
 ## Installed service
 
 `check.ps1` found no problems. The task, engine, price data, forward record, backup, database,
-clock and library versions all said `WORKS`. Not set up yet: dashboard password, phone alerts,
-Tailscale and phone pairing. The engine still answered after the unit tests.
+clock and library versions all said `WORKS`. The engine still answered after the unit tests.
 
 ## Unit, end-to-end and contract tests
 
@@ -30,6 +29,11 @@ dashboard could then pick the older account. The times tied in 11 of 60 tries on
 
 Re-checked on the laptop with the fix (`a921ee3`): the dashboard and storage tests passed 10 times
 out of 10, and 60 of 60 quick starts got different times.
+
+The full suite with the fix (`-n 2`, 326 s): 1734 passed, 1 failed, 11 skipped. The new failure
+was `test_partial_fills_from_async_broker`, also a matter of timing. Two fills saved in the same
+instant came back in the wrong order. After a restart, a sale could then have been replayed
+before its purchase. `TradeRecorder` now gives each fill of a symbol its own time.
 
 ## Stress test
 

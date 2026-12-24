@@ -218,6 +218,21 @@ class TradingStore:
     def insert_fill(self, conn: Connection, values: Mapping[str, Any]) -> None:
         self._upsert(conn, s.fills, values, keys=["fill_id"])
 
+    def free_fill_time(self, conn: Connection, book: str, symbol: str,
+                       at: datetime) -> datetime:
+        """``at``, or the first moment after it that sorts behind the symbol's other fills.
+
+        Fills are replayed by time, and two in quick succession can share one (Windows
+        clocks tick coarsely): a sale would then be able to replay before its purchase.
+        The microsecond before stays free too, for a split entered just ahead of a fill.
+        """
+        step = timedelta(microseconds=1)
+        while conn.execute(select(s.fills.c.fill_id).where(
+                s.fills.c.book == book, s.fills.c.symbol == symbol,
+                s.fills.c.timestamp.between(at - step, at))).first():
+            at += step
+        return at
+
     def insert_trade(self, conn: Connection, values: Mapping[str, Any]) -> None:
         self._upsert(conn, s.trades, values, keys=["trade_id"])
 
