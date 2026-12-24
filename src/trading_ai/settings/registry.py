@@ -124,6 +124,9 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_EXIT_DEFAULT_STOP_PCT", "exits", "", "Stop for positions without one, 0-1."),
     _V("TRADING_EXIT_CHECK_SECONDS", "exits", "60",
        "Stop/target checks between bars. 0 = bar closes only; else at least 15."),
+    _V("TRADING_EXIT_EMERGENCY_MULT", "exits", "1",
+       "Emergency stop distance as a multiple of the signal's stop, 1-10; the signal's "
+       "stop then applies at the bar's close. 1 = off."),
     _V("TRADING_EXIT_INTRADAY_TARGETS", "exits", "false",
        "Also take profits between bars. Off: at the close; stops are checked either way."),
     # portfolio

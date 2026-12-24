@@ -38,6 +38,7 @@ protective_exits = Table(
     Column("best_price", Float(precision=53)),           # high-water mark for trailing
     Column("broker_managed", Boolean, default=False),    # bracket legs at the broker hold them
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("close_stop", Float(precision=53)),           # acted on at the bar's close only
 )
 
 pending_exits = Table(           # stop and target of an entry not yet confirmed
@@ -58,9 +59,12 @@ class ExitStore:
         self.book = book
         metadata.create_all(engine)
         cols = {c["name"] for c in inspect(engine).get_columns("protective_exits")}
-        if "broker_managed" not in cols:  # table created before this column existed
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE protective_exits ADD COLUMN broker_managed BOOLEAN"))
+        # Columns added after the table was first created.
+        added = {"broker_managed": "BOOLEAN", "close_stop": "DOUBLE PRECISION"}
+        for name, kind in added.items():
+            if name not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE protective_exits ADD COLUMN {name} {kind}"))
 
     def load(self) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:

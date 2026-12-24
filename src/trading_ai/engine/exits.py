@@ -8,6 +8,11 @@ compares each open position's latest price with its levels and closes the
 position when one is crossed.
 
 * Levels are saved (``ExitStore``) so they survive restarts.
+* Optional emergency stop (``TRADING_EXIT_EMERGENCY_MULT``, e.g. 4): a long's
+  stop is placed that many times further away and is what the between-bar
+  check, the broker and position sizing use. The signal's own level becomes a
+  ``close_stop``, acted on only by the once-per-bar check, so an ordinary
+  day's swing no longer sells but a crash still does.
 * Optional trailing stop (``TRADING_EXIT_TRAILING_PCT``): the stop follows
   the best price since entry and never moves back.
 * Optional default stop (``TRADING_EXIT_DEFAULT_STOP_PCT``) for positions
@@ -35,13 +40,13 @@ import math
 import os
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from loguru import logger
 
-from trading_ai.core.models import OrderSide, Position
+from trading_ai.core.models import OrderSide, Position, Signal, SignalDirection
 
 # Between-bar checks: how old a quote may be, how far apart the two confirming
 # quotes may be, and the fastest allowed rate (broker request limits).
@@ -49,6 +54,9 @@ MAX_QUOTE_AGE = timedelta(seconds=180)
 CONFIRM_WINDOW = timedelta(seconds=300)
 MIN_CHECK_SECONDS = 15.0
 INTENT_TTL = timedelta(days=4)     # covers an order sent before a long weekend
+# The emergency stop is never placed below this share of the entry price.
+MIN_STOP_SHARE = 0.05
+MAX_EMERGENCY_MULT = 10.0
 
 
 @dataclass(frozen=True)
@@ -74,6 +82,7 @@ class ExitLevels:
     trail_pct: float | None = None
     best_price: float | None = None
     broker_managed: bool = False      # bracket legs at the broker enforce them
+    close_stop: float | None = None   # tighter stop, acted on at the bar's close only
 
     def effective_stop(self) -> float | None:
         stops = [s for s in (self.stop_loss, self._trail_stop()) if s is not None]
@@ -97,6 +106,7 @@ class ExitConfig:
     # Take profits between bars too (TRADING_EXIT_INTRADAY_TARGETS=1). Off: a
     # target is taken at the bar's close, stops are still checked every minute.
     intraday_targets: bool = False
+    emergency_mult: float = 1.0      # 1 = one stop, as the signal set it
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> ExitConfig:
@@ -115,7 +125,12 @@ class ExitConfig:
         if seconds != 0 and not (math.isfinite(seconds) and seconds >= MIN_CHECK_SECONDS):
             raise ValueError("TRADING_EXIT_CHECK_SECONDS must be 0 (off) or at least "
                              f"{MIN_CHECK_SECONDS:g}")
-        return cls(trailing_pct=pct("TRADING_EXIT_TRAILING_PCT"),
+        raw = env.get("TRADING_EXIT_EMERGENCY_MULT", "").strip()
+        mult = float(raw) if raw else cls.emergency_mult
+        if not (math.isfinite(mult) and 1 <= mult <= MAX_EMERGENCY_MULT):
+            raise ValueError("TRADING_EXIT_EMERGENCY_MULT must be from 1 (off) to "
+                             f"{MAX_EMERGENCY_MULT:g}")
+        return cls(emergency_mult=mult, trailing_pct=pct("TRADING_EXIT_TRAILING_PCT"),
                    default_stop_pct=pct("TRADING_EXIT_DEFAULT_STOP_PCT"),
                    check_seconds=seconds,
                    intraday_targets=env.get("TRADING_EXIT_INTRADAY_TARGETS", "").strip().lower()
@@ -154,14 +169,40 @@ class ExitManager:
                     side=row["side"], stop_loss=row["stop_loss"],
                     take_profit=row["take_profit"], trail_pct=row["trail_pct"],
                     best_price=row["best_price"],
-                    broker_managed=bool(row.get("broker_managed")))
+                    broker_managed=bool(row.get("broker_managed")),
+                    close_stop=row.get("close_stop"))
+
+    # ── emergency stop ──────────────────────────────────────
+
+    def widen(self, signal: Signal) -> Signal:
+        """
+        Move a long signal's stop out to the emergency level. Call before risk
+        sizing, so the order is sized on the loss it can really make. The
+        target and the reward:risk used to filter entries are unchanged.
+        """
+        mult = self.config.emergency_mult
+        entry, stop = signal.entry_price, signal.stop_loss
+        if (mult <= 1 or signal.direction != SignalDirection.LONG
+                or entry is None or stop is None or not 0 < stop < entry):
+            return signal
+        wide = max(entry - (entry - stop) * mult, entry * MIN_STOP_SHARE)
+        return replace(signal, stop_loss=wide)
+
+    def close_stop_for(self, side: OrderSide, entry_price: float | None,
+                       stop_loss: float | None) -> float | None:
+        """The bar-close level behind an emergency stop made by :meth:`widen`."""
+        mult = self.config.emergency_mult
+        if (mult <= 1 or side != OrderSide.BUY or entry_price is None
+                or stop_loss is None or not stop_loss < entry_price):
+            return None
+        return entry_price - (entry_price - stop_loss) / mult
 
     # ── registration ────────────────────────────────────────
 
     def set_levels(self, symbol: str, side: OrderSide, entry_price: float | None,
                    stop_loss: float | None, take_profit: float | None,
-                   broker_managed: bool = False) -> None:
-        lv = ExitLevels(side=side.value, stop_loss=stop_loss, take_profit=take_profit,
+                   broker_managed: bool = False, close_stop: float | None = None) -> None:
+        lv = ExitLevels(close_stop=close_stop,side=side.value, stop_loss=stop_loss, take_profit=take_profit,
                         trail_pct=None if broker_managed else self.config.trailing_pct,
                         best_price=entry_price, broker_managed=broker_managed)
         if lv.stop_loss is None and lv.take_profit is None and lv.trail_pct is None:
@@ -206,7 +247,9 @@ class ExitManager:
                     and self._fresh(row)):
                 logger.warning(f"Restoring the stop for {symbol}, saved before its order")
                 self.set_levels(symbol, pos.side, row["entry_price"], row["stop_loss"],
-                                row["take_profit"])
+                                row["take_profit"],
+                                close_stop=self.close_stop_for(
+                                    pos.side, row["entry_price"], row["stop_loss"]))
                 return self.levels(symbol)
         return None
 
@@ -273,7 +316,7 @@ class ExitManager:
             lv = self._levels.get(symbol)
             if lv is None or ratio <= 0:
                 return
-            for name in ("stop_loss", "take_profit", "best_price"):
+            for name in ("stop_loss", "take_profit", "best_price", "close_stop"):
                 value = getattr(lv, name)
                 if value is not None:
                     setattr(lv, name, value / ratio)
@@ -311,6 +354,9 @@ class ExitManager:
                 continue  # Alpaca's bracket legs will close it; don't race them
             self._ratchet(sym, lv, price)
             reason = self._crossed(lv, price)
+            # Longs only: close_stop_for never sets one on a short.
+            if reason is None and lv.close_stop is not None and price <= lv.close_stop:
+                reason = f"closing stop-loss {lv.close_stop:.4f} hit"
             if reason:
                 logger.warning(f"Protective exit: {sym} {reason} at {price:.4f}")
                 close(sym, f"{reason} at {price:.4f}")

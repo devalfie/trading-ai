@@ -417,6 +417,7 @@ class DecisionEngine:
             # a 100% drawdown and halt until someone pressed Resume.
             decision.skipped = "account unavailable"
             return decision
+        decision.signal = signal = self._exits.widen(signal)
         risk_result = self._risk.evaluate(
             signal      = signal,
             portfolio   = portfolio,
@@ -571,7 +572,8 @@ class DecisionEngine:
             self._exits.set_levels(symbol, OrderSide.BUY, None, stop, None)
         elif level.stop_loss is None or stop > level.stop_loss:
             self._exits.set_levels(symbol, OrderSide.BUY, level.best_price, stop,
-                                   level.take_profit, broker_managed=level.broker_managed)
+                                   level.take_profit, broker_managed=level.broker_managed,
+                                   close_stop=level.close_stop)
 
     def trade_sleeve(self, symbol: str, quantity: float, price: float, stop: float,
                      bars: pd.DataFrame | None) -> str | None:
@@ -649,7 +651,10 @@ class DecisionEngine:
             self._exits.set_levels(symbol, order.side,
                                    submitted.filled_price or signal.entry_price,
                                    order.stop_loss, order.take_profit,
-                                   broker_managed=submitted.broker_exits)
+                                   broker_managed=submitted.broker_exits,
+                                   close_stop=self._exits.close_stop_for(
+                                       order.side, submitted.filled_price or signal.entry_price,
+                                       signal.stop_loss))
         except Exception as exc:
             logger.error(f"Could not set protective exits for {symbol}: {exc}")
             self._activity.record("error", f"Protective exits not set for {symbol}: {exc}",
