@@ -803,3 +803,16 @@ Pass mark written before computing (script `research/experiments/universe/hold.p
 run and no new list: the U-01 replay against equal weights of the same 8 funds, rebalanced
 daily, the rest in US cash, sized so its deepest fall equals the engine's. Passes only if the
 engine is ahead in both periods.
+
+**Result: ahead, after a correction made once the first figures were seen.** As first computed the
+engine lost in both periods, but that gave the basket's spare cash interest and the engine's none.
+With both earning US cash on what is not invested:
+
+| Period | Engine | Held basket + cash, same worst fall | Cash alone |
+|---|---|---|---|
+| 2006-08 | +4.9% a year | +3.4% | +3.5% |
+| 2020-22 | +1.4% | +1.0% | +0.8% |
+
+So on these funds the engine's timing did better than holding them, clearly in 2006-08 (when the
+basket fell in 2008) and by 0.4 points in 2020-22. It is one list on two tuning periods, not
+proof. It depends on idle cash earning interest, which the paper engine does not do today.

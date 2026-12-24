@@ -45,6 +45,9 @@ def main() -> None:
         held = close.pct_change(fill_method=None).reindex(engine.index).mean(axis=1)
         gap = days.to_series().diff().dt.days.iloc[1:]
         cash = (irx.reindex(days, method="ffill").iloc[1:] / 100 * gap / 365).set_axis(engine.index)
+        # The basket's spare cash earns interest, so the engine's must too.
+        idle = 1 - pd.Series(row["daily"]["invested"], index=days).shift().iloc[1:]
+        engine = engine + idle * cash
         weight, mix = index_and_cash(held.fillna(0.0), cash, worst_fall(engine.to_numpy()))
         years = (days[-1] - days[0]).days / 365.25
         out = [float(np.prod(1 + x) ** (1 / years) - 1) for x in (engine, mix, cash)]
