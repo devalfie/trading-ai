@@ -2,6 +2,30 @@
 
 The engine's live signal replayed on 1, 5, 10, 30 and 60-minute and daily bars.
 
+> **Superseded in part, 24 December 2026.** The tables below were made with a replay that sold on
+> stop-losses only at a bar's close. The live loop sells when a stop is touched, and the replay now
+> does too (research log L-01). Daily bars come out lower than shown here. Use the next section.
+
+## Re-run with stops counted during the bar (24 December 2026)
+
+2019-2022, costs 1.8 bp a side, nothing tuned. "Old" is the old method on today's data and code
+(`TRADING_EXIT_CHECK_SECONDS=0`). Daily bars here are Yahoo's, not Alpaca's, so "old" differs a
+little from the table below. 60-minute could only be re-run on SPY and QQQ: minute data for the
+other four names is no longer kept.
+
+| | old: return / worst drop / Sharpe | corrected: return / worst drop / Sharpe |
+|---|---|---|
+| Daily, six names | +9.4% / -4.8% / 0.71 | +6.4% / -4.0% / 0.54 |
+| Daily, SPY and QQQ | +1.3% / -1.3% / 0.34 | 0.0% / -1.6% / 0.00 |
+| 60 min, SPY and QQQ | +0.6% / -1.6% / 0.20 | +0.6% / -1.4% / 0.22 |
+
+At the scoreboard's costs (7 bp a side) the corrected figures are +5.6% (daily, six), -0.3%
+(daily, two) and -0.6% (60 min, two).
+
+**What still holds:** keep daily bars, because nothing shows 60-minute doing better and it trades
+about five times as often. **What no longer holds:** that daily clearly earns more than 60-minute.
+On the two funds they cannot be told apart. 30, 10, 5 and 1-minute were not re-run.
+
 **Verdict: stay on daily bars.** 1 and 5-minute trading lose money. 30 and 60-minute trading
 come close to daily on risk, but earn less, stop working at a much lower cost, and their
 results swung widely with a setting that should not matter much.
