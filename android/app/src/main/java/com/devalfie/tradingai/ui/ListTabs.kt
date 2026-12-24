@@ -41,7 +41,7 @@ fun LazyListScope.historyItems(snapshot: Snapshot, showDaily: Boolean, onToggle:
                     Text("Trades")
                 }
                 SegmentedButton(selected = showDaily, onClick = { onToggle(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
-                    Text("Daily P&L")
+                    Text("Day by day")
                 }
             }
         }
@@ -71,19 +71,22 @@ fun LazyListScope.activityItems(feed: List<ActivityEntry>, onWhy: (ActivityEntry
 private fun PositionRow(p: PositionDto, currency: String) {
     SectionCard {
         SpreadRow {
-            Text("${p.symbol} · ${if (p.side == "sell") "Short" else "Long"} ${Format.quantity(p.quantity)}", fontWeight = FontWeight.SemiBold)
+            Text(
+                "${p.symbol} · ${Format.quantity(p.quantity)}" + if (p.side == "sell") " sold short" else " held",
+                fontWeight = FontWeight.SemiBold,
+            )
             Text(
                 Format.signedMoney(p.unrealisedPnl, currency) + (p.unrealisedPnlPct?.let { " (${Format.percent(it)})" } ?: ""),
                 color = pnlColor(p.unrealisedPnl),
             )
         }
-        LabelValue("Entry", Format.money(p.avgEntryPrice, currency))
-        p.lastPrice?.let { LabelValue("Last", Format.money(it, currency)) }
-        LabelValue("Value", Format.money(p.marketValue, currency))
+        LabelValue(if (p.side == "sell") "Sold at" else "Bought at", Format.money(p.avgEntryPrice, currency))
+        p.lastPrice?.let { LabelValue("Price now", Format.money(it, currency)) }
+        LabelValue("Worth", Format.money(p.marketValue, currency))
         if (p.sleeve) LabelValue("Held by", "Monthly fund mix")
-        LabelValue("Stop loss", p.stopLoss?.let { Format.money(it, currency) } ?: "None")
+        LabelValue("Gets out at a loss at", p.stopLoss?.let { Format.money(it, currency) } ?: "None")
         if (p.brokerStop) LabelValue("Stop held at broker", "Yes")
-        LabelValue("Take profit", p.takeProfit?.let { Format.money(it, currency) } ?: "None")
+        LabelValue("Takes the profit at", p.takeProfit?.let { Format.money(it, currency) } ?: "None")
         p.openedAt?.let { LabelValue("Opened", Format.timestamp(it)) }
     }
 }
