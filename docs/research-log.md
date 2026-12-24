@@ -834,6 +834,10 @@ the usual 5 bps commission and 2 bps slippage.
 
 ## R-10 — Old choices, nearby settings and removable parts, on the corrected replay, 2026-12-24
 
+**Read first.** These replays ran on pandas 3.0.5, not the pinned 3.1.2. On the same commit TUNE gives
+Sharpe 0.51 (104 trades) with 3.0.5 and 0.63 (103 trades) with the pinned lock file. Compare rows with
+each other, not with `bench/main.json`; a re-run on the pinned versions has not finished.
+
 **Setup.** Real replays with stops counted during the day, main 0ab7025, the three arena tuning
 suites (tech4, etf, crisis: 9 windows). No HOLDOUT, HOLDOUT2 or 2023-26 run. 27 variants. Pass
 marks were written before the sensitivity and removal results: a setting is *fragile* if a nearby
