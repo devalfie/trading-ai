@@ -27,3 +27,39 @@ Both failures were in `tests/unit/test_dashboard.py` and came and went. On a re-
 and one failed. Two engine runs started back to back could get the same start time, and the
 dashboard could then pick the older account. The times tied in 11 of 60 tries on this laptop.
 `TradingStore.start_run` now keeps the later run strictly later.
+
+Re-checked on the laptop with the fix (`a921ee3`): the dashboard and storage tests passed 10 times
+out of 10, and 60 of 60 quick starts got different times.
+
+## Stress test
+
+`scripts/soak.py --cycles 4000 --seed N`: invented prices with sudden jumps, random deposits,
+withdrawals, pauses, kill switches and restarts, checking the books after every cycle. Seeds 11 to
+14 ran side by side, 15 alongside the replays. All five passed: 20,000 cycles, no broken rules
+and no errors.
+
+| Seed | Option | Orders | Restarts | Price shocks | Kills | Time | 95% of cycles under |
+|---|---|---|---|---|---|---|---|
+| 11 | none | 381 | 39 | 202 | 8 | 169 s | 35 ms |
+| 12 | `--allow-short` | 940 | 39 | 215 | 4 | 225 s | 46 ms |
+| 13 | `--smart-exec` | 398 | 39 | 201 | 7 | 203 s | 41 ms |
+| 14 | `--loop` | 426 | 39 | 188 | 5 | 177 s | 34 ms |
+| 15 | `--allow-short --smart-exec` | 586 | 39 | 182 | 5 | 221 s | 44 ms |
+
+Each used up to 0.28 GB. The whole machine peaked at 95.5% processor use, with at least 1.43 GB
+free. These runs lasted minutes, so they do not show how it behaves over many hours.
+
+## Trading replays on real past prices
+
+`scripts/benchmark.py --jobs 3 --no-ledger`, 193 s, up to 0.64 GB. The Sharpe ratios match the
+project's recorded baseline for this version.
+
+| Window | Sharpe | Yearly return | Largest fall | Trades | Profit factor |
+|---|---|---|---|---|---|
+| TUNE (2001-2008) | 0.55 | +1.27% | -4.4% | 105 | 1.43 |
+| HOLDOUT (2009-2013) | 0.72 | +1.25% | -3.1% | 66 | 1.46 |
+| HOLDOUT2 (2013-2017) | 0.01 | +0.01% | -2.3% | 65 | 1.02 |
+
+The software runs reliably here, but the strategy made very little, and nothing in the last window.
+
+The graphics chip was not used: tests and replays run on the processor.
