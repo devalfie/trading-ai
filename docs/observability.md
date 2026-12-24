@@ -91,3 +91,12 @@ tests/pg/local_pg.sh stop
 Separately, a daily decision is skipped, and retried until the close, when the
 price feed has no bar for the latest session. Deciding on the previous day's
 prices would trade something that was never tested.
+
+## Backup price source
+
+With `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` set, and Yahoo as the price
+source, Alpaca's free IEX feed stands in when Yahoo fails or lacks the latest
+day. It is used only if its recent closes are within 1% of the last ones Yahoo
+gave; otherwise the engine does not decide. Your phone is told when it starts
+and stops being used. Without keys there is no second source: none that needs no
+key was found fit to use.
