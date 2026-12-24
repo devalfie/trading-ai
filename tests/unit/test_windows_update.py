@@ -33,7 +33,9 @@ def git(cwd: Path, *args: str) -> str:
                           capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
 
-def release(origin: Path, version: str, schema: int = 8) -> str:
+def release(origin: Path, version: str, schema: int = 8, packages: bool = True) -> str:
+    if packages:            # this version needs a reinstall
+        (origin / "pyproject.toml").write_text(f"# {version}\n", encoding="utf-8")
     (origin / SCHEMA).parent.mkdir(parents=True, exist_ok=True)
     (origin / SCHEMA).write_text(f"SCHEMA_VERSION = {schema}\n", encoding="utf-8")
     (origin / "VERSION").write_text(version, encoding="utf-8")
@@ -147,6 +149,15 @@ def test_engine_comes_back_when_putting_the_old_version_back_fails(tmp_path: Pat
         up.update(m.app)
     assert m.events[-1] == "start" and m.version() == "v1"
     assert "restore data/backups/before.sqlite.gz" in m.events   # before the install
+
+
+def test_code_only_update_and_rollback_need_no_reinstall(tmp_path: Path) -> None:
+    """A reinstall needs the network, so none is run when the packages are the same."""
+    m = Machine(tmp_path)
+    release(m.origin, "v2", packages=False)
+    assert up.update(m.app).startswith("Updated")
+    assert up.rollback(m.app).startswith("Back on version")
+    assert m.events == ["stop", "start", "stop", "start"] and m.version() == "v1"
 
 
 @pytest.mark.parametrize("error", [OSError("disk"), ValueError("bad backup output")])

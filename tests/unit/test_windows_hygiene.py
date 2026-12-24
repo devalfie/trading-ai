@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -49,3 +52,13 @@ def test_sqlite_uses_wal_and_waits_for_locks(tmp_path: Path) -> None:
             assert conn.exec_driver_sql("PRAGMA busy_timeout").scalar() == 30_000
     finally:
         store.dispose()
+
+
+def test_commands_survive_redirected_output_on_windows() -> None:
+    """Captured output is cp1252 there, which cannot hold the banner or the tick."""
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from trading_ai.cli import ui; ui.print_banner(); ui.success('ok')"],
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        capture_output=True, timeout=60)
+    assert result.returncode == 0, result.stderr.decode("cp1252", "replace")
