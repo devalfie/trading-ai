@@ -94,7 +94,7 @@ private fun FundingCard(f: FundingSummary, canMove: Boolean, hasToken: Boolean, 
         if (f.pendingDeposits != 0.0) LabelValue("Deposits on the way", Format.money(f.pendingDeposits, c))
         if (f.pendingWithdrawals != 0.0) LabelValue("Withdrawals on the way", Format.money(f.pendingWithdrawals, c))
         LabelValue("Withdrawn today", Format.money(f.withdrawnToday, c))
-        f.limits.forEach { (k, v) -> LabelValue(Insights.limitLabel(k), Format.limitValue(k, v)) }
+        Insights.fundingLimits(f.limits, c).forEach { (label, value) -> LabelValue(label, value) }
         if (f.provider == "manual") {
             Text(
                 "Deposit and Withdraw here only keep a note of what you do on Alpaca.",
