@@ -90,9 +90,10 @@ class BackupProvider(DataProvider):
         df, error = self._ask_primary(symbol, timeframe, start, end)
         behind = daily and df is not None and not df.empty and missing_session(
             df, symbol, self._clock(), timeframe, self._calendar, self._lead) is not None
+        if daily and df is not None and not df.empty:
+            self._remember(symbol, df)      # its days are good even when one is missing
         if df is not None and not df.empty and not behind:
             if daily:
-                self._remember(symbol, df)
                 self._main_is_back(symbol)
         else:
             substitute = self._substitute(symbol, timeframe, start, end, df)

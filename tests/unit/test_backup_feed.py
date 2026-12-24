@@ -144,3 +144,11 @@ def test_phone_is_told() -> None:
                            message="AAPL: backup in use", data={}, id="1", timestamp=None)
     alert = NotifyingSubscriber(None).to_alert(item)  # type: ignore[arg-type]
     assert alert is not None and alert.title == "Backup price source: AAPL"
+
+
+def test_history_from_a_behind_answer_is_kept_for_a_full_outage(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, Source(daily(18)), Source(daily(21)))   # first fetch lacks a day
+    rig.get()
+    rig.main.df = None
+    rig.provider = rig.build()
+    assert rig.get().index[-1].day == 21
