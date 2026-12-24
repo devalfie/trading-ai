@@ -1064,3 +1064,25 @@ $37.60 at 3.82%, and about $1,007 comes home after the second fee: **+0.7%**. A 
 account pays [about 4.5% or more](https://www.moneysavingexpert.com/news/2026/12/base-rate-hold-mortgage-savings/)
 (Bank Rate 4%), so roughly +$45 on the same money. Pounds moved into dollars only to earn
 interest lose to savings at home, before any exchange-rate risk.
+
+## W-01 — Whole shares only on a $1,000 account: pass marks, 2026-12-24
+
+Written before any replay. Why: Alpaca takes part shares for day orders only, so
+only a whole-share position can have a stop that stays at the broker while the
+laptop is off.
+
+Tuning periods 2006-03..2008-12 and 2020-02..2022-12, account $1,000, today's
+composite. Pool: the 100 most traded S&P 500 members on the first day of each
+period (point in time). A name's price is what one share cost on the last day
+before the period, not the split-adjusted price in the data.
+
+Two candidate lists: the 8 most traded in the pool at $75 or less (one share fits
+a 7.5% position; the main candidate), and at $37.50 or less (two fit).
+Comparisons: today's AAPL,MSFT with part shares and with whole shares, the $75
+list with part shares, and 16 random 8-name lists from the $75 pool with whole
+shares.
+
+A list passes only if, in **both** periods, it (a) makes money, (b) has a Sharpe
+at least that of today's part-share AAPL,MSFT, (c) has a worst fall no more than
+1 point deeper than today's, (d) loses at most 1 buy in 10 to rounding, and its
+mean Sharpe over the two periods (e) beats at least 12 of the 16 random lists.
