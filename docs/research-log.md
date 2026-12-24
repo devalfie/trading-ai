@@ -1038,3 +1038,29 @@ settings):
   of selling the same symbol, but waiting before buying back did not help (above).
 * Order type and fill timing were studied before (`research/real_records/`): no
   gain found. No change made.
+
+## I-01 — Interest on idle cash: the replay, and what a UK customer can get, 2026-12-24
+
+**Replay.** `SimRunner(sweep_closes=...)` and `run_window(..., sweep_closes=...)` pay idle cash
+through the paper account's own `CashSweep`. Off by default, so benchmark figures are unchanged.
+SGOV starts in 2020; for earlier windows pass a series built from a T-bill rate. Alpaca paper does
+not pay it.
+
+**Alpaca's published pages (read 24 Dec 2026, some from cached copies).**
+
+- Cash: Trading API users who are not pattern day traders can enrol in a High-Yield Cash Program,
+  [up to 3.82% APY](https://alpaca.markets/blog/alpaca-launches-high-yield-cash-program-for-trading-api-users-enabling-growth-on-deposits/)
+  on uninvested dollars (as of 11 Dec), variable. The [sweep terms](https://files.alpaca.markets/disclosures/Alpaca+FDIC+Bank+Sweep+Program+Terms+and+Conditions.pdf)
+  set no minimum balance; the [docs](https://docs.alpaca.markets/us/docs/fdic-sweep-program)
+  require a dollar account. **Not confirmed:** that a UK resident is eligible. No page read says so
+  either way.
+- Currency: [1.5% each way on local-currency transfers, capped at $40](https://files.alpaca.markets/disclosures/library/BrokFeeSched.pdf).
+- T-bill funds: **not confirmed** whether a UK retail account at Alpaca can buy SGOV or BIL. US
+  funds are [generally not sold to UK retail](https://www.justetf.com/academy/us-etfs-how-to-buy-the-best-equivalent-etfs-in-the-uk.html)
+  (a third-party page, not Alpaca's).
+
+**A year on $1,000, exchange rate unchanged, before tax.** $985 arrives after the fee, earns about
+$37.60 at 3.82%, and about $1,007 comes home after the second fee: **+0.7%**. A UK easy-access
+account pays [about 4.5% or more](https://www.moneysavingexpert.com/news/2026/12/base-rate-hold-mortgage-savings/)
+(Bank Rate 4%), so roughly +$45 on the same money. Pounds moved into dollars only to earn
+interest lose to savings at home, before any exchange-rate risk.
