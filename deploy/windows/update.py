@@ -87,6 +87,10 @@ class Appliance:
             raise UpdateError("cannot read the database version from the code")
         return int(found.group(1))
 
+    def packages_changed(self, old: str, new: str) -> bool:
+        """Only then is a reinstall, which needs the network, worth doing."""
+        return bool(self.git("diff", "--name-only", old, new, "--", "pyproject.toml"))
+
     def stopped_by_owner(self) -> bool:
         return (self.root / "data" / "appliance.stop").exists()
 
@@ -155,7 +159,8 @@ def update(app: Appliance) -> str:
             {"previous": old, "schema": old_schema, "backup": backup}), encoding="utf-8")
         app.git("merge", "--ff-only", "--quiet", "origin/main")
         try:
-            app.install()
+            if app.packages_changed(old, new):
+                app.install()
             if not keep_stopped:
                 app.start()
                 running = True
@@ -179,13 +184,15 @@ def update(app: Appliance) -> str:
 
 def _go_back(app: Appliance, commit: str, schema: int, backup: str | None,
              restore: bool) -> None:
+    reinstall = app.packages_changed("HEAD", commit)
     app.git("reset", "--keep", "--quiet", commit)
     if restore:       # before install(), which needs the network and may fail
         if backup is None:
             raise UpdateError(f"the database changed to a newer version than {schema} "
                               "and there is no backup to restore")
         app.restore(backup)
-    app.install()
+    if reinstall:
+        app.install()
 
 
 def rollback(app: Appliance, restore_database: bool = False) -> str:

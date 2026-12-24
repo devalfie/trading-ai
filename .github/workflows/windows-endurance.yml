@@ -1,0 +1,65 @@
+name: Windows endurance
+
+# Installs the appliance on a Windows machine the way the owner would, then kills,
+# hangs, disconnects, updates and rolls it back (scripts/windows_endurance.py).
+# The short run checks changes to what is installed; the weekly one runs for hours.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "deploy/windows/**"
+      - "scripts/windows_endurance.py"
+      - ".github/workflows/windows-endurance.yml"
+  schedule:
+    - cron: "17 2 * * 6"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "How long to keep breaking it (0: every test once)"
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  endurance:
+    runs-on: windows-latest
+    timeout-minutes: 355
+    env:
+      HOURS: ${{ github.event.inputs.hours || (github.event_name == 'schedule' && '4') || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # the update tests need real history
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # No .env and no keys: the one-line installer, then Enter at every question.
+      - name: Install as the owner would
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:TRADING_AI_FOLDER = (Get-Location).Path
+          $env:TRADING_AI_UNATTENDED = "1"
+          Get-Content -Raw deploy\windows\bootstrap.ps1 | Invoke-Expression
+          & .venv\Scripts\python.exe -c "import sys; from pathlib import Path; sys.path.insert(0, 'deploy/windows'); import configure; configure.configure(Path('.env'), ask=lambda p: 'skip' if 'subscribed' in p else '', ask_secret=lambda p: '')"
+          if ($LASTEXITCODE -ne 0) { throw "The settings questions failed" }
+          .\deploy\windows\stop.ps1
+          .\deploy\windows\start.ps1
+      - name: Break it and check it heals
+        shell: powershell
+        run: |
+          pip install --quiet "psutil>=5.9"
+          # A long run uses real prices, so that losing the network matters.
+          $data = if ([double]$env:HOURS -gt 0) { "yfinance" } else { "synthetic" }
+          python scripts\windows_endurance.py --hours $env:HOURS --data $data --yes-this-machine-is-disposable
+          exit $LASTEXITCODE
+      - name: Show appliance logs
+        if: always()
+        shell: powershell
+        run: |
+          Get-ChildItem logs -ErrorAction SilentlyContinue | ForEach-Object {
+            "===== $($_.Name)"; Get-Content $_.FullName -Tail 150
+          }
+          Get-ScheduledTaskInfo -TaskName TradingAI -ErrorAction SilentlyContinue

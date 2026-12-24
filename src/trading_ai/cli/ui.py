@@ -10,6 +10,7 @@ across command files.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
@@ -30,6 +31,14 @@ from rich.progress import (
 from rich.rule import Rule
 from rich.table import Table
 from rich.theme import Theme
+
+# Windows writes redirected output as cp1252, which cannot hold the banner or the
+# tick marks: print "?" for those instead of crashing the command.
+for _stream in (sys.stdout, sys.stderr):
+    if (getattr(_stream, "encoding", None) or "utf-8").lower() != "utf-8":
+        _reconfigure = getattr(_stream, "reconfigure", None)
+        if _reconfigure is not None:
+            _reconfigure(errors="replace")
 
 # ── Palette ──────────────────────────────────────────────────
 PALETTE = {
