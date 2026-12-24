@@ -564,6 +564,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var lostContact = false
+
     /** Polls the activity feed (only new entries, via after_id) and the engine status while unlocked. */
     private fun startPolling() {
         pollJob?.cancel()
@@ -584,7 +586,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 (result.exceptionOrNull() as? ApiException)?.takeIf { it.status == 429 }?.let { e ->
                     wait = maxOf(POLL_MS, (e.retryAfterSeconds ?: 60) * 1000)
                 }
+                noteContact(result.exceptionOrNull())
             }
+        }
+    }
+
+    /**
+     * Says so when the computer stops answering while the app is open: old figures and
+     * "nothing needs you" must not stay up as if they were current. Reloads once it answers again.
+     */
+    private fun noteContact(failure: Throwable?) {
+        val gone = if (failure is ApiException) failure.status >= 500 else failure is java.io.IOException
+        if (gone) {
+            lostContact = true
+            _state.update { it.copy(error = unreachable(failure!!)) }
+        } else if (failure == null && lostContact) {
+            lostContact = false
+            refresh()
         }
     }
 
