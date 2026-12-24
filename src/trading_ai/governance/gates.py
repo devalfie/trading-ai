@@ -48,6 +48,8 @@ def _psr(returns: list[float]) -> float | None:
 
 def metric(name: str, record: StrategyRecord) -> tuple[float | None, str | None]:
     """(value, note) for one gate key."""
+    if record.unpriced and name in ("min_sharpe", "min_psr", "max_drawdown"):
+        return None, record.unpriced
     if name == "min_days":
         return float(record.days), None
     if name == "min_trades":

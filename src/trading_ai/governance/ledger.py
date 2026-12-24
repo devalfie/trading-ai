@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -29,6 +29,7 @@ from sqlalchemy.engine import Engine
 
 UNATTRIBUTED = "unattributed"
 ZERO = Decimal(0)
+MARK_MAX_AGE = timedelta(hours=36)
 
 
 def dec(x: Any) -> Decimal:
@@ -177,6 +178,16 @@ def latest_marks(engine: Engine, book: str) -> dict[str, Decimal]:
     q = select(s.positions.c.symbol, s.positions.c.last_price).where(s.positions.c.book == book)
     with engine.connect() as conn:
         return {r.symbol: dec(r.last_price) for r in conn.execute(q) if r.last_price}
+
+
+def fresh_marks(engine: Engine, book: str, now: datetime) -> dict[str, Decimal]:
+    """:func:`latest_marks` saved recently enough to count as the current price."""
+    from trading_ai.storage import schema as s
+    q = select(s.positions.c.symbol, s.positions.c.last_price, s.positions.c.updated_at
+               ).where(s.positions.c.book == book)
+    with engine.connect() as conn:
+        return {r.symbol: dec(r.last_price) for r in conn.execute(q)
+                if r.last_price and now - _aware(r.updated_at) <= MARK_MAX_AGE}
 
 
 def day_of(ts: datetime) -> date:

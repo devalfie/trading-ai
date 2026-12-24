@@ -68,6 +68,10 @@ compare with) is a **fail**, never a pass.
 | Paper vs simulator tracking error | ≤ 5% | ≤ 5% |
 | Commissions per traded value | ≤ 10 bps | ≤ 10 bps |
 
+Shares still held are valued at each day's closing price (from the forward record; today, at the
+price the engine last saved, if under 36 hours old), so a loss not yet taken counts. If a held share
+has no up-to-date price, the Sharpe, confidence and drawdown gates fail.
+
 The tracking-error gate compares the paper account with the tested engine replayed on the same
 prices (the forward record), valuing both at the same closes. It needs at least 20 compared days
 covering 90% of the market days since the stage began, drift on no more than 5% of them, and the
