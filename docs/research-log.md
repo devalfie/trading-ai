@@ -641,3 +641,25 @@ latching on 24 Feb 2020, when stocks gapped through their stops.
 
 Still different: live decides 10 minutes before the close on an unfinished bar; it runs the loss
 breaker every minute, the replay once a day; a day touching both levels counts as the stop.
+
+## L-02 — Earlier figures re-run with stops counted during the day, 2026-12-24
+
+Evaluation only. **Supersedes** the engine figures in the same-worst-fall comparison of 2026-12-23
+and, for daily and 60-minute bars, research/timeframes (its README has the corrected table).
+
+Today's engine in pounds (hedged) against a hedged S&P fund plus cash with the same worst fall,
+1994-2022, percent a year:
+
+| Symbols | | Engine | Worst fall | Fund plus cash | Difference | Sharpe over cash |
+|---|---|---|---|---|---|---|
+| AAPL, MSFT | old | +4.2 | -3.7% | +3.9 | +0.3 | 0.58 |
+| AAPL, MSFT | corrected | +3.9 | -3.3% | +3.8 | +0.1 | 0.44 |
+| SPY, QQQ | old | +3.2 | -1.7% | +3.5 | -0.3 | 0.18 |
+| SPY, QQQ | corrected | +3.1 | -1.4% | +3.4 | -0.3 | 0.04 |
+
+Cash alone made 3.0%. 1994-2000 alone: the difference moved from -0.7 to -0.9 (AAPL, MSFT) and
+stayed at -1.1 (SPY, QQQ). The share fund's Sharpe was 0.45. **Verdict: unchanged and firmer.**
+The engine adds nothing over holding a little of a share fund with the rest in cash.
+
+Engine rows before 2026-12-24 elsewhere in this log used close-only stops and were not re-run.
+
