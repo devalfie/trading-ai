@@ -229,8 +229,8 @@ class TradingService:
         try:
             self._adjust(self._now())   # a split while off: restate the stops first
             self.engine.check_exits()
-            if self.engine.sync_broker_stops():
-                self._sync()            # on record now, so a later fill is known
+            self.engine.sync_broker_stops()
+            self._sync()   # on record now, even a stop whose reply was lost
         except Exception as exc:
             logger.warning(f"Start-up exit check failed: {exc}")
 
