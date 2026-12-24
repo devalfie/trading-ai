@@ -233,7 +233,8 @@ class TradeRecorder:
             else:
                 price = float(order.filled_price)
 
-            filled_at = utc(order.filled_at) or now
+            filled_at = self.store.free_fill_time(
+                conn, self.book, order.symbol, utc(order.filled_at) or now)
             fill = {
                 "fill_id": f"{order.order_id}:{new_qty:.8f}",
                 "order_id": order.order_id,
