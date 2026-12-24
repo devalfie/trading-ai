@@ -33,6 +33,17 @@ if (-not $NonInteractive) {
     if ($LASTEXITCODE -ne 0) { throw "The settings step did not finish. Run setup.ps1 again." }
 }
 
+# Days recorded on GitHub so far. Only on a laptop with no database yet, and
+# before the engine creates one: the two can't be merged later.
+& $Python (Join-Path $Root "scripts\forward_report.py") adopt
+if ($LASTEXITCODE -ne 0) {
+    if ($NonInteractive) { Write-Warning "Starting without the record kept on GitHub." }
+    else {
+        $answer = Read-Host "Start without it? The year of proof would begin again [y/N]"
+        if ($answer -ne "y") { throw "Stopped. Check the internet connection and run setup.ps1 again." }
+    }
+}
+
 # A second run must restart the engine so that new settings are used.
 if (Test-Path (Join-Path $Root "data\supervisor.pid")) { & (Join-Path $PSScriptRoot "stop.ps1") }
 & (Join-Path $PSScriptRoot "start.ps1")

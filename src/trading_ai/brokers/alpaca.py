@@ -400,6 +400,9 @@ class AlpacaBroker(AbstractBroker):
                             f"shortable={asset_info.shortable}",
                         )
 
+            elif not float(order.quantity).is_integer():
+                self._whole_shares_if_required(order)
+
             bracket = self._use_bracket(order)
             request = self._build_request(order, bracket)
         except OrderRejectedError:
@@ -434,6 +437,30 @@ class AlpacaBroker(AbstractBroker):
         order.status       = OrderStatus.SUBMITTED
         order.submitted_at = datetime.now(UTC)
         return order
+
+    def _whole_shares_if_required(self, order: Order) -> None:
+        """
+        Some stocks can't be bought in parts, and Alpaca refuses a fractional
+        order for them. Round such a buy down to whole shares, never up: the
+        quantity was sized to fit the risk limits.
+        """
+        try:
+            asset = self._api.get_asset(order.symbol)
+        except Exception as exc:  # noqa: BLE001 - send as sized; Alpaca decides
+            logger.warning(f"Could not check whether {order.symbol} is fractionable: {exc}")
+            return
+        if getattr(asset, "fractionable", True):
+            return
+        whole = float(int(order.quantity))
+        if whole < 1:
+            raise OrderRejectedError(
+                order.order_id,
+                f"{order.symbol} can't be bought in parts and the order is for less "
+                "than one share.",
+            )
+        logger.info(f"{order.symbol} can't be bought in parts: "
+                    f"{order.quantity:g} rounded down to {whole:g} shares.")
+        order.quantity = whole
 
     def _refused(self, order: Order, exc: Exception) -> OrderRejectedError:
         order.status = OrderStatus.REJECTED

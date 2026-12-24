@@ -275,6 +275,9 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
         }
         return Snapshot(
             forward = demoForward(today, now),
+            notices = NoticesDto(
+                realMoney = RealMoneyDto(true, listOf("Only 25 of the 252 trading days needed (about a year).")),
+            ),
             account = AccountSummary(
                 accountId = "demo", cash = 61_250.40, equity = 104_870.15, buyingPower = 122_500.80,
                 totalPnl = 4_870.15, dailyPnl = -312.60, weeklyPnl = 1_045.20, unrealisedPnl = 358.50,

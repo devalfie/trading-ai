@@ -95,8 +95,9 @@ class PortfolioRiskOverlay:
         new_w = sign * max(allowed_abs, 0.0)
         qty = (new_w - w0) * equity / price * sign
         qty = max(0.0, min(proposed, qty))
-        if not self.fractional:
-            qty = float(math.floor(qty + 1e-9))
+        # Always round down: to whole shares, or to the risk manager's four decimals.
+        step = 10_000 if self.fractional else 1
+        qty = math.floor(qty * step + 1e-6) / step
         if qty >= proposed - 1e-9:
             return OverlayResult(proposed, proposed)
         if qty <= 0:
@@ -111,7 +112,8 @@ class PortfolioRiskOverlay:
         _MAX_SECTOR (0.30), _MAX_CLUSTER (0.15), _CORR_THRESHOLD (0.80),
         _MAX_GROSS (1.0), _MAX_NET (1.0), _TARGET_VOL (0.12; 0 = off),
         _SECTORS_FILE (config/sectors.yaml), _ALLOW_SHORT (false),
-        _FRACTIONAL (false).
+        _FRACTIONAL (true; false floors every order to
+        whole shares, which blocks nearly all of them on a small account).
         """
         import os
 
@@ -136,7 +138,7 @@ class PortfolioRiskOverlay:
         return cls(constraints=constraints,
                    sectors=SectorMap.load(e.get("TRADING_PORTFOLIO_SECTORS_FILE") or None),
                    target_vol=target if target > 0 else None,
-                   fractional=flag("FRACTIONAL", False))
+                   fractional=flag("FRACTIONAL", True))
 
     # ── helpers ──────────────────────────────────────────────
     def _model(self, returns: pd.DataFrame | None, symbols: set[str]) -> RiskModel | None:

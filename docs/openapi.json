@@ -1395,6 +1395,56 @@
         "title": "LimitsOut",
         "type": "object"
       },
+      "NoticeOut": {
+        "description": "One thing the owner should know, already in plain words.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "info",
+              "warning"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "level",
+          "title",
+          "detail"
+        ],
+        "title": "NoticeOut",
+        "type": "object"
+      },
+      "NoticesOut": {
+        "properties": {
+          "as_of": {
+            "title": "As Of"
+          },
+          "notices": {
+            "title": "Notices"
+          },
+          "real_money": {}
+        },
+        "required": [
+          "notices",
+          "as_of"
+        ],
+        "title": "NoticesOut",
+        "type": "object"
+      },
       "PairIn": {
         "properties": {
           "code": {
@@ -1746,6 +1796,27 @@
           "vapid_public_key"
         ],
         "title": "PushOut",
+        "type": "object"
+      },
+      "RealMoneyOut": {
+        "properties": {
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "locked",
+          "reasons"
+        ],
+        "title": "RealMoneyOut",
         "type": "object"
       },
       "ReasonOut": {
@@ -3747,6 +3818,27 @@
           }
         },
         "summary": "Confirm Transfer"
+      }
+    },
+    "/api/v1/notices": {
+      "get": {
+        "operationId": "notices_api_v1_notices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Notices",
+        "tags": [
+          "notices"
+        ]
       }
     },
     "/api/v1/orders/{client_id}/explanation": {

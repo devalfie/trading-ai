@@ -12,6 +12,7 @@ Endpoints (all under /api/v1, all need `Authorization: Bearer <token>`):
   GET  /trades           closed trades, newest first, cursor-paginated
   GET  /status           paused / halted state
   GET  /risk             hard limits, usage, circuit breaker, recent rejections
+  GET  /notices          what needs the owner's attention, in plain words
   GET  /forward          engine against cash and a share fund, in pounds       [needs database]
   GET  /equity           equity curve (?range=1d|1w|1m|3m|1y|all)        [needs database]
   GET  /pnl/daily        P&L per day (?days=30)                          [needs database]
@@ -211,6 +212,8 @@ def create_app(
         app.include_router(reports_router(reports[0], reports[1], dependencies=read))
         from trading_ai.api.forward import forward_router
         app.include_router(forward_router(reports[0], dependencies=read))
+        from trading_ai.api.notices import notices_router
+        app.include_router(notices_router(engine.activity, reports[0], dependencies=read))
 
     def _why(signal_ids: list[str | None]) -> dict[str, str]:
         if explanations is None:

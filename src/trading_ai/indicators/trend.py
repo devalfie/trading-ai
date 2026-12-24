@@ -207,14 +207,16 @@ def ichimoku(
     """
     _require_bars(df, senkou, "Ichimoku")
 
-    def midpoint(n: int) -> pd.Series:
-        return (df["high"].rolling(n).max() + df["low"].rolling(n).min()) / 2
+    high, low = ar.values(df, "high"), ar.values(df, "low")
+
+    def midpoint(n: int) -> np.ndarray:
+        return (ar.rolling_max(high, n) + ar.rolling_min(low, n)) / 2
 
     tenkan_sen = midpoint(tenkan)
     kijun_sen  = midpoint(kijun)
-    senkou_a   = ((tenkan_sen + kijun_sen) / 2).shift(kijun)
-    senkou_b   = midpoint(senkou).shift(kijun)
-    chikou_span = df["close"].shift(-chikou)
+    senkou_a   = ar.shift((tenkan_sen + kijun_sen) / 2, kijun)
+    senkou_b   = ar.shift(midpoint(senkou), kijun)
+    chikou_span = df["close"].shift(-chikou).to_numpy()
 
     return pd.DataFrame({
         "tenkan_sen":  tenkan_sen,

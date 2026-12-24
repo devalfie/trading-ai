@@ -46,12 +46,16 @@ fun LazyListScope.overviewItems(
     hasControls: Boolean,
     busyAction: String?,
     controls: ControlCallbacks,
+    live: Boolean = true,
 ) {
     val c = snapshot.account.currency
+    item(key = "needs-you") { NeedsYouCard(snapshot, live) }
+    item(key = "account") { AccountCard(snapshot.account, snapshot.positions.size) }
     // The server's own book only: the forward record is not per account.
     snapshot.forward?.takeIf { snapshot.book == null }?.let { f -> item(key = "forward") { ForwardCard(f) } }
-    item(key = "account") { AccountCard(snapshot.account, snapshot.positions.size) }
-    snapshot.execution?.takeIf { it.fills > 0 }?.let { ex -> item(key = "execution") { ExecutionCard(ex, c) } }
+    snapshot.notices?.realMoney?.takeIf { snapshot.book == null && snapshot.account.mode != "live" }?.let { r ->
+        item(key = "real-money") { RealMoneyCard(r) }
+    }
     if (hasControls) {
         item(key = "controls") { ControlsCard(snapshot.status, snapshot.risk, busyAction, controls) }
     } else {
@@ -60,6 +64,7 @@ fun LazyListScope.overviewItems(
     snapshot.equity?.let { curve -> item(key = "equity") { EquityCard(curve, c, equityRange, onRange) } }
     snapshot.performance?.let { perf -> item(key = "performance") { PerformanceCard(perf, c) } }
     snapshot.risk?.let { risk -> item(key = "risk") { RiskCard(risk, c) } }
+    snapshot.execution?.takeIf { it.fills > 0 }?.let { ex -> item(key = "execution") { ExecutionCard(ex, c) } }
     if (!snapshot.analyticsAvailable) {
         item(key = "no-analytics") {
             Text(
@@ -68,38 +73,6 @@ fun LazyListScope.overviewItems(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-@Composable
-private fun AccountCard(account: AccountSummary, openPositions: Int) {
-    val c = account.currency
-    SectionCard {
-        Text("Equity", style = MaterialTheme.typography.labelLarge)
-        Text(Format.money(account.equity, c), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        val pounds = account.gbp
-        pounds?.let { Text("About ${Format.money(it.equity, "GBP")}", style = MaterialTheme.typography.titleMedium) }
-        Text("Today ${Format.signedMoney(account.dailyPnl, c)}", color = pnlColor(account.dailyPnl))
-        account.weeklyPnl?.let { LabelValue("This week", Format.signedMoney(it, c), pnlColor(it)) }
-        LabelValue("Cash", Format.money(account.cash, c) + (pounds?.let { " (about ${Format.money(it.cash, "GBP")})" } ?: ""))
-        LabelValue("Buying power", Format.money(account.buyingPower, c))
-        LabelValue(
-            "Total P&L",
-            Format.signedMoney(account.totalPnl, c) + (pounds?.let { " (about ${Format.signedMoney(it.totalPnl, "GBP")})" } ?: ""),
-            pnlColor(account.totalPnl),
-        )
-        account.unrealisedPnl?.let { LabelValue("Unrealised P&L", Format.signedMoney(it, c), pnlColor(it)) }
-        LabelValue("Drawdown from peak", Format.percent(-account.currentDrawdown))
-        account.maxDrawdown?.let { LabelValue("Worst drawdown", Format.percent(-it)) }
-        LabelValue("Open positions", openPositions.toString())
-        LabelValue("Mode", account.mode.replaceFirstChar { it.uppercase() })
-        pounds?.let {
-            Text(
-                "Pounds at ${String.format(java.util.Locale.ROOT, "$%.4f", it.rate)} to £1, the rate on ${Format.date(it.rateDate)}.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Text("As of ${Format.timestamp(account.asOf)}", style = MaterialTheme.typography.bodySmall)
     }
 }
 

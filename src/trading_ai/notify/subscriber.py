@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 DEFAULT_KINDS: frozenset[str] = frozenset({
     "order", "blocked", "breaker", "exit", "pause", "resume", "kill",
     "funding", "reconciliation", "error", "data_outage", "split",
+    "backup_data",
 })
 
 _RANK: dict[str, int] = {"min": 1, "low": 2, "default": 3, "high": 4, "urgent": 5}
@@ -118,9 +119,16 @@ class NotifyingSubscriber:
             return "Reconciliation mismatch", "urgent", ("rotating_light",)
         if kind == "split":
             return f"Stock split{_on(item.symbol)}", "default", ("scissors",)
+        if kind == "backup_data":
+            return f"Backup price source{_on(item.symbol)}", "default", ("electric_plug",)
         if kind == "data_outage":
             if item.level == "critical":
-                title = "Stop-loss not being checked" if item.symbol else "Price data is down"
+                if not item.symbol:
+                    title = "Price data is down"
+                elif "stop-loss" in msg:
+                    title = "Stop-loss not being checked"
+                else:
+                    title = f"No price data{_on(item.symbol)}"
                 return title, "urgent", ("rotating_light",)
             return "Price data is back", "default", ("white_check_mark",)
         if kind == "error":

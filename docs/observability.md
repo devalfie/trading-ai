@@ -78,3 +78,25 @@ eval "$(tests/pg/local_pg.sh start)"     # throwaway cluster on port 55432
 python -m pytest tests/pg
 tests/pg/local_pg.sh stop
 ```
+
+## Appliance health: stopped trading and a stopped forward record
+
+`python -m trading_ai.runtime.health` (and the daily "still alive" message) also warns when:
+
+- **trading**: the newest run's account is paused or halted. It stays in the
+  daily message until you resume.
+- **forward record**: three or more trading days have closed since the last day
+  written to the forward record. Days missed cannot be filled in later.
+
+Separately, a daily decision is skipped, and retried until the close, when the
+price feed has no bar for the latest session. Deciding on the previous day's
+prices would trade something that was never tested.
+
+## Backup price source
+
+With `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` set, and Yahoo as the price
+source, Alpaca's free IEX feed stands in when Yahoo fails or lacks the latest
+day. It is used only if its recent closes are within 1% of the last ones Yahoo
+gave; otherwise the engine does not decide. Your phone is told when it starts
+and stops being used. Without keys there is no second source: none that needs no
+key was found fit to use.

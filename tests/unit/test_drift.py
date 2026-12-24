@@ -173,3 +173,58 @@ def test_a_drifting_real_money_account_alerts(url: str, monkeypatch: pytest.Monk
     sent: list[str] = []
     assert drift.check_and_alert(db, lambda title, message: sent.append(title))
     assert sent == ["Real-money trading has drifted from the test"]
+
+
+def test_a_missed_record_day_compares_two_days_with_two(
+        url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import dataclasses
+
+    from trading_ai.research.forward import recorder
+
+    db = build(url, monkeypatch)
+    rows = recorder.load_records(db)
+    one_day = {d.day: d.tested for d in drift.compare(db, BOOK)}
+    gone, after = rows[20], rows[21]
+    joined = dataclasses.replace(
+        after, bars={s: gone.bars.get(s, []) + r for s, r in after.bars.items()})
+    monkeypatch.setattr(recorder, "load_records",
+                        lambda _db: [*rows[:20], joined, *rows[22:]])
+    day = next(d for d in drift.compare(db, BOOK) if d.day == after.asof)
+    assert day.tested == pytest.approx(
+        (1 + one_day[gone.asof]) * (1 + one_day[after.asof]) - 1, abs=1e-3)
+
+
+def test_days_the_owner_stopped_trading_are_not_drift(
+        url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trading_ai.funding import store as funding_store
+    from trading_ai.storage.engine_state import EngineStateStore
+
+    db = build(url, monkeypatch, stop_copying=30)
+    days = sessions(DAYS)
+    state = EngineStateStore(db, BOOK)
+    monkeypatch.setattr(funding_store, "_now", lambda: at(days[30], 12))
+    state.save(True, True, "kill switch")
+    state.save(True, True, "kill switch")          # unchanged: logged once
+    assert drift.check_and_alert(db, lambda *a: pytest.fail("the owner did this")) is None
+    assert all(d.day <= days[30] for d in drift.compare(db, BOOK))
+    assert len(funding_store.FundingStore(db).audit_entries(10, "engine.state")) == 1
+
+    monkeypatch.setattr(funding_store, "_now", lambda: at(days[33], 12))
+    state.save(False, False, None)
+    back = [d.day for d in drift.compare(db, BOOK) if d.day > days[30]]
+    assert back and min(back) > days[33]           # compared again once resumed
+    assert drift.check_and_alert(db, lambda *a: True)   # still not copying: now it is drift
+
+
+def test_stopped_days_still_count_against_the_gates_coverage(
+        url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trading_ai.funding import store as funding_store
+    from trading_ai.storage.engine_state import EngineStateStore
+
+    db = build(url, monkeypatch)
+    days, state = sessions(DAYS), EngineStateStore(db, BOOK)
+    for day, paused in ((days[25], True), (days[31], False)):
+        monkeypatch.setattr(funding_store, "_now", lambda day=day: at(day, 12))
+        state.save(paused, False, None)
+    found = drift.tracking(db, BOOK, "composite", since(), NOW)
+    assert len(found.days) >= drift.MIN_MATCHED and "could be compared" in (found.why_not or "")

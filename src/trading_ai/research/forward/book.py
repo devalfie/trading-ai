@@ -31,6 +31,8 @@ class DayRecord:
     seed: int = 0
     gbpusd: float | None = None              # dollars per pound at this close
     uk_rate: float | None = None             # Bank Rate then, a fraction a year
+    # Lists on trial: name -> {day, total, weights, ...}. Never replayed into accounts.
+    trials: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_entry(cls, entry: dict[str, Any]) -> DayRecord:
@@ -38,7 +40,7 @@ class DayRecord:
         return cls(date.fromisoformat(entry["target"]), entry["at"], d["arms"], d["bars"],
                    d.get("source", ""), tuple(d.get("shortlist", ())),
                    tuple(d.get("pool", ())), int(d.get("seed", 0)),
-                   d.get("gbpusd"), d.get("uk_rate"))
+                   d.get("gbpusd"), d.get("uk_rate"), d.get("trials", {}))
 
 
 @dataclass
