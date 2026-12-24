@@ -52,6 +52,13 @@ foreach ($name in "data", "logs") {
     New-Item -ItemType Directory -Force $dir | Out-Null
     Protect-Path $dir "(OI)(CI)"
 }
+# The task's repeating trigger can fire before start.ps1 is run. On a laptop with no
+# database yet, hold the engine until then: setup.ps1 first brings over the record
+# kept on GitHub, which can't be merged with a database the engine has made.
+if ($NoStart -and -not (Test-Path (Join-Path $Root "data\trading.db"))) {
+    Set-Content -Path (Join-Path $Root "data\appliance.stop") -Encoding ascii `
+        -Value "waiting for start.ps1"
+}
 $envFile = Join-Path $Root ".env"
 if (Test-Path $envFile) { Protect-Path $envFile "" }
 

@@ -49,3 +49,16 @@ def test_anything_but_a_sound_record_is_refused(tmp_path: Path, damage: str | No
     with pytest.raises(adopt.NotAdoptedError):
         adopt.adopt(target, source.read_bytes)
     assert not list(target.parent.iterdir())
+
+
+def test_setup_holds_the_engine_until_the_record_is_across() -> None:
+    """The task's repeating trigger must not let the engine make a database first."""
+    windows = SEED.parents[1] / "windows"
+    install = (windows / "install.ps1").read_text(encoding="utf-8")
+    hold = install.index('"data\\appliance.stop"')
+    assert "$NoStart -and -not (Test-Path" in install[:hold]
+    assert hold < install.index("Register-ScheduledTask")
+    setup = (windows / "setup.ps1").read_text(encoding="utf-8")
+    assert "NoStart = $true" in setup
+    assert setup.index("forward_report.py") < setup.index('"start.ps1"')
+    assert "appliance.stop" in (windows / "start.ps1").read_text(encoding="utf-8")
