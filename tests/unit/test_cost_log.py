@@ -69,23 +69,47 @@ def test_observe_does_not_wait_for_the_quote(tmp_path) -> None:
     log.flush()
 
 
-def test_skips_orders_without_a_decision_price_and_survives_errors(tmp_path) -> None:
+def test_skips_orders_without_a_decision_price(tmp_path) -> None:
     store = _store(tmp_path)
-
-    class Broken:
-        def get(self, symbol: str) -> Quote:
-            raise RuntimeError("no data")
-
     quotes = _Quotes()
     log = CostLog(store, quotes)
     log.observe(_order(expected_price=None))
     log.flush()
     assert quotes.calls == 0 and store.recent() == []
-    bad = CostLog(store, Broken())
-    bad.observe(_order())
-    bad.observe(_order())
-    bad.flush()                                          # the worker is still alive
-    assert store.recent() == []
+
+
+def test_a_failed_quote_keeps_the_fill_and_stays_out_of_the_spread(tmp_path) -> None:
+    store = _store(tmp_path)
+
+    class Broken:
+        def get(self, symbol: str) -> Quote:
+            raise ConnectionError("no price")
+
+    filled = dict(status=OrderStatus.FILLED, filled_qty=10.0, filled_price=101.0)
+    for quotes in (Broken(), _Quotes(100.0)):
+        log = CostLog(store, quotes)
+        log.observe(_order(**filled))
+        log.flush()
+    row = store.recent()[-1]
+    assert (row["quote_source"], row["price"], row["spread_bps"]) == ("none", 101.0, 0.0)
+    assert row["slippage_bps"] == pytest.approx(100.0)
+    total = store.summary()
+    assert total["fills"] == 2
+    assert total["avg_slice_slippage_bps"] == pytest.approx(100.0)
+    assert total["avg_spread_bps"] == pytest.approx(2.0)
+
+
+def test_a_failed_write_does_not_stop_the_log(tmp_path) -> None:
+    store = _store(tmp_path)
+    log = CostLog(store, _Quotes())
+    filled = dict(status=OrderStatus.FILLED, filled_qty=1.0, filled_price=100.0)
+    record, store.record = store.record, None            # type: ignore[assignment]
+    log.observe(_order(**filled))
+    log.flush()
+    store.record = record                                # type: ignore[method-assign]
+    log.observe(_order(**filled))
+    log.flush()
+    assert len(store.recent()) == 1
 
 
 def test_cancelled_order_leaves_no_row(tmp_path) -> None:

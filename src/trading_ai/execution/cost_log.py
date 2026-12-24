@@ -14,8 +14,11 @@ So ``/api/v1/tca/summary`` compares real fills with the replay's assumption.
 
 Nothing here can delay an order: the engine only drops a note on a queue, after
 the order is at the broker, and one background thread does the quote request and
-the database write. A full queue or any error loses the row, never the order.
-Not covered: stops resting at the broker, and orders still open at a restart.
+the database write. A full queue or an error loses the row, never the order. If
+only the quote fails, the row is kept with ``quote_source`` "none" and left out of
+the spread and at-send averages.
+Not covered: stops resting at the broker, orders still open at a restart, and
+sales whose answer from the broker was lost (they have no expected price).
 """
 
 from __future__ import annotations
@@ -93,6 +96,14 @@ class CostLog:
             finally:
                 self._queue.task_done()
 
+    def _quote(self, symbol: str, expected: float) -> Quote:
+        """A failed price request must not lose the fill's row."""
+        try:
+            return self._quotes.get(symbol)
+        except Exception as exc:  # noqa: BLE001 - any broker or data error
+            logger.warning(f"Cost log has no quote for {symbol}: {type(exc).__name__}")
+            return Quote(symbol, expected, expected, datetime.now(UTC), source="none")
+
     def _handle(self, seen: _Seen) -> None:
         pending = self._pending.get(seen.order_id)
         if pending is None:
@@ -100,7 +111,7 @@ class CostLog:
             if seen.expected is None or not seen.expected > 0:
                 return
             pending = _Pending(seen.client_id or seen.order_id, seen.expected,
-                               self._quotes.get(seen.symbol), seen.at)
+                               self._quote(seen.symbol, seen.expected), seen.at)
             self._pending[seen.order_id] = pending
             while len(self._pending) > MAX_PENDING:
                 del self._pending[next(iter(self._pending))]
