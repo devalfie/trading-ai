@@ -83,6 +83,7 @@ class ApiClient(
         val perf = async { part("Performance") { get(withBook("performance?range=all"), Performance.serializer()) } }
         val execution = async { part("Execution") { get("execution/summary?days=30", ExecutionSummary.serializer()) } }
         val forward = async { part("Cash and fund comparison") { get("forward", ForwardDto.serializer()) } }
+        val notices = async { part("Notices") { get("notices", NoticesDto.serializer()) } }
         val fundingSummary = async { part("Funding") { get("funding", FundingSummary.serializer()) } }
         val transfers = async {
             part("Transfers") { get("funding/transfers?limit=50", ListSerializer(Transfer.serializer())) }
@@ -97,6 +98,7 @@ class ApiClient(
             accounts = accountList,
             execution = execution.await(),
             forward = forward.await(),
+            notices = notices.await(),
             positions = positions.await(),
             trades = trades.await().items,
             status = status.await(),

@@ -74,6 +74,20 @@ object Insights {
         return words.joinToString(" ").replaceFirstChar { it.uppercase() }
     }
 
+    /**
+     * The server's transfer limits as sentences a person can use. Its bookkeeping ones
+     * (how many may wait, how long a confirmation lasts) are left out.
+     */
+    fun fundingLimits(limits: Map<String, kotlinx.serialization.json.JsonElement>, currency: String): List<Pair<String, String>> {
+        fun number(key: String) = (limits[key] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+        return listOfNotNull(
+            number("max_deposit")?.let { "Largest deposit" to Format.money(it, currency) },
+            number("max_withdrawal")?.let { "Largest withdrawal" to Format.money(it, currency) },
+            number("max_daily_withdrawal")?.let { "Most you can withdraw in a day" to Format.money(it, currency) },
+            number("cooling_off_hours")?.let { "Wait before using a new bank account" to "${it.toInt()} hours" },
+        )
+    }
+
     /** A bank account can receive withdrawals once its cooling-off time has passed. */
     fun withdrawalsAllowed(account: BankAccount, now: Instant = Instant.now()): Boolean {
         val from = account.withdrawalsAllowedFrom ?: return true
