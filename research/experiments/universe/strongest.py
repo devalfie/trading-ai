@@ -89,7 +89,9 @@ def main() -> None:
         variants = [(f"random{s:02d}", "multi8", a.random_k, a.lookback, s)
                     for s in range(a.seeds)]
     else:
-        variants = [("seven, ungated", "seven", 0, 0, None)]
+        variants = [("tech2", "tech2 (today)", 0, 0, None),
+                    ("eight, ungated", "multi8", 0, 0, None),
+                    ("seven, ungated", "seven", 0, 0, None)]
         variants += [(f"{n}, top {k} of {lb}d", key, k, lb, None)
                      for n, key in (("eight", "multi8"), ("seven", "seven"))
                      for k in (2, 3, 4) for lb in (126, 252)]

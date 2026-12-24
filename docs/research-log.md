@@ -750,3 +750,44 @@ A variant passes only if all hold, on 2006-03..2008-12 and 2020-02..2022-12:
 3. 7 funds (no DBC): Sharpe above AAPL, MSFT in both periods, and above Bank Rate in pounds.
 
 No 2009-17 or 2023-26 prices are traded.
+
+**Result: dropped.** No gate beat the ungated 8 funds in both periods (best: top 2 of 126 days,
+Sharpe 0.88 and 0.19 against 0.83 and 0.41), so mark 1 failed for all 6 and the random gates were
+not run. Without DBC the ungated list fell to 0.31 and -0.04, and all 6 gated versions were lower
+still or no better (0.10 to 0.38, then -0.65 to -0.15). The 8-fund lead in U-01 is mostly DBC.
+
+## U-03 — UK-listed stand-ins for the eight funds, 2026-12-24
+
+Data check only, no engine run. Marks set before looking: on Yahoo's daily history a London line is
+trustworthy if it (a) misses under 2% of London trading days over its whole history, (b) has monthly
+returns correlating over 0.95 with its US fund (0.90 where the index differs) and (c) has no unit
+glitch (a day over 20% that the US fund did not have).
+
+**Result.** US dollar lines that pass all three marks:
+
+| US fund | London line | History from | Monthly correlation |
+|---|---|---|---|
+| SPY | CSPX.L | 2010-09 | 0.965 |
+| EFA | EXUS.L (world ex US, so includes Canada) | 2024-03 | 0.978 |
+| EEM | EIMI.L | 2014-05 | 0.983 |
+| IEF | IDTM.L | 2009-01 | 0.973 |
+| TLT | IDTL.L | 2015-01 | 0.984 |
+| GLD | IGLN.L | 2011-04 | 0.987 |
+| VNQ | IDUP.L | 2009-01 | 0.960 |
+
+DBC has no passing stand-in: CMOD.L and ICOM.L correlate 0.886 and 0.887 (a different commodity
+index), and AIGC.L (0.924) hardly trades. Several pence-quoted lines have unit glitches (SGLN, IUSP,
+IBTM), so use the dollar lines. Caveat: mark (a) compared London lines with each other. Against
+NYSE days the last year shows 6 to 8 gaps per line: UK holidays, plus 18, 21 and 23 December, which
+are Yahoo's. So the history is good enough to study, and the newest days are not reliable enough to
+record from. London lines start in 2009 or later, so they cannot be used on the 2006-08 window.
+
+## U-04 — Calm stocks instead of the most traded, 2026-12-24
+
+Pass marks written before the first run (script `research/experiments/universe/calm.py`).
+
+One new variant (22 counting U-01 and U-02): of the 200 most traded S&P 500 members on each
+window's first day, trade the 20 whose daily returns varied least over the year before. Passes only
+if: Sharpe above AAPL, MSFT in both periods (0.39, 0.09); average Sharpe above at least 15 of 16
+random 20-stock picks from the same 200; deepest fall no worse than 4.2%. Membership is point in
+time; companies with no prices in the corpus are missing, which flatters all 17 lists alike.
