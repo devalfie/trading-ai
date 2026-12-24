@@ -216,6 +216,21 @@ class TradingService:
         for sym, at in sorted(self.scheduler.plan().items()):
             logger.info(f"Schedule: {sym} next at {at:%a %Y-%m-%d %H:%M:%S} UTC")
         self._restore_stops()
+        self._sell_what_fell_while_off()
+
+    def _sell_what_fell_while_off(self) -> None:
+        """
+        Check stops before the first cycle can buy anything: a price may have
+        passed one while nothing was running. (Loss limits are already checked
+        before every order.) Never raises; the cycle checks again.
+        """
+        if self.lease is not None and not self.lease.held:
+            return
+        try:
+            self.engine.check_exits()
+            self.engine.sync_broker_stops()
+        except Exception as exc:
+            logger.warning(f"Start-up exit check failed: {exc}")
 
     def _restore_stops(self) -> None:
         """

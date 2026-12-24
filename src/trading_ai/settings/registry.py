@@ -85,7 +85,7 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_ALPACA_BRACKET_ORDERS", "broker", "0",
        "1 = send stop/take-profit as Alpaca bracket orders."),
     _V("TRADING_ALPACA_DAY_STOPS", "broker", "1",
-       "1 = also rest each stop-loss at Alpaca as a day order (survives sleep/crash)."),
+       "1 = also rest each stop-loss at Alpaca (lasting for whole shares; part shares only until the close)."),
     _V("TRADING_AI_DATA_PROVIDER", "broker", "yfinance", "yfinance | alpaca | synthetic | csv."),
     # api
     _V("TRADING_API_TOKEN", "api", "", "Read token for the phone (trading-ai mobile-token). "

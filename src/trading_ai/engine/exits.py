@@ -23,10 +23,11 @@ position when one is crossed.
 * Exits keep running while the engine is paused: pause stops new entries,
   not protection. After a kill there is nothing left to protect.
 
-Alpaca also holds a copy of each stop as a day order (see
-``AlpacaBroker.sync_protective_stops``). It lapses at that day's close; take-profits
-and trailing updates still need the engine. A fast move or overnight gap can fill
-beyond the stop.
+Alpaca also holds a copy of each stop (see
+``AlpacaBroker.sync_protective_stops``): good-till-cancelled for whole shares,
+but only a day order for part of a share, which lapses at that day's close.
+Take-profits and trailing updates still need the engine. A fast move or
+overnight gap can fill beyond the stop.
 """
 
 from __future__ import annotations

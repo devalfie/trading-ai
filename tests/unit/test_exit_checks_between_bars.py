@@ -158,3 +158,19 @@ def test_new_entry_forgets_an_unconfirmed_crossing() -> None:
     exits._unconfirmed["AAPL"] = ("stop-loss", now)
     exits.set_levels("AAPL", OrderSide.BUY, 100.0, 95.0, None)
     assert exits._unconfirmed == {}
+
+
+def test_start_up_sells_what_fell_past_its_stop_while_off() -> None:
+    """Before the first cycle can buy anything."""
+    svc, broker, _, _ = setup(price=90.0)
+    broker.set_price("AAPL", 90.0)
+    svc.start()
+    assert broker.get_positions() == []
+
+
+def test_start_up_without_the_lease_sells_nothing() -> None:
+    svc, broker, _, _ = setup(price=90.0)
+    broker.set_price("AAPL", 90.0)
+    svc.lease = type("Lost", (), {"held": False})()
+    svc.start()
+    assert len(broker.get_positions()) == 1

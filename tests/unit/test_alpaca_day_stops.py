@@ -207,3 +207,10 @@ def test_one_refused_close_does_not_stop_the_kill() -> None:
 
     api.submit_order = refuse_aapl  # type: ignore[method-assign]
     assert [o.symbol for o in broker.close_all_positions()] == ["MSFT"]
+
+
+def test_whole_shares_get_a_stop_that_outlasts_the_day() -> None:
+    api, broker = held("3")
+    assert broker.sync_protective_stops({"AAPL": 95}) == 1
+    (req,) = api.sent
+    assert req.time_in_force == aenums.TimeInForce.GTC and req.qty == 3

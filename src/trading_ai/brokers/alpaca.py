@@ -584,8 +584,11 @@ class AlpacaBroker(AbstractBroker):
 
     def sync_protective_stops(self, levels: dict[str, float]) -> int:
         """
-        Make the day stops at Alpaca match ``levels`` (symbol -> stop price) for
-        the long positions held. Returns how many were placed. Stops for
+        Make the stops at Alpaca match ``levels`` (symbol -> stop price) for
+        the long positions held. A whole-share position gets a good-till-
+        cancelled stop, which still works if this computer is off tomorrow.
+        Alpaca only takes a day order for part of a share, so that stop lapses
+        at the close. Returns how many were placed. Stops for
         anything no longer held or no longer wanted are cancelled.
         """
         if not self._day_stops:
@@ -623,10 +626,12 @@ class AlpacaBroker(AbstractBroker):
                     continue
                 if self._cancel_and_wait(current.order_id) != OrderStatus.CANCELLED:
                     continue
+            lasting = float(position.quantity).is_integer()
             try:
                 self._api.submit_order(order_data=requests.StopOrderRequest(
                     symbol=symbol, qty=position.quantity, side=enums.OrderSide.SELL,
-                    time_in_force=enums.TimeInForce.DAY, stop_price=price,
+                    time_in_force=enums.TimeInForce.GTC if lasting else enums.TimeInForce.DAY,
+                    stop_price=price,
                     client_order_id=f"{STOP_PREFIX}{new_client_id()}",
                 ))
                 placed += 1
