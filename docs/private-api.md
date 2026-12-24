@@ -142,7 +142,6 @@ Pause stops new entries but **not** protective exits. Optional settings:
 | `TRADING_EXIT_TRAILING_PCT` | off | Stop follows the best price by this fraction (e.g. `0.05`) and never moves back |
 | `TRADING_EXIT_CHECK_SECONDS` | 60 | Stop/target checks between bars, sell-only; 0 = bar closes only |
 | `TRADING_EXIT_DEFAULT_STOP_PCT` | off | Stop for positions with no levels (e.g. opened by hand); off so your own holdings are never sold unless you ask |
-| `TRADING_EXIT_EMERGENCY_MULT` | 1 (off) | Long stops are placed this many times further away (watched between bars and held at the broker, and used for sizing); the signal's own stop then sells at the bar's close only. Candidate value 4, not yet proven on unseen data |
 
 Prices are checked once per cycle, so a gap can fill beyond the stop.
 

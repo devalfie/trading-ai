@@ -103,7 +103,6 @@ masked as `***` in every log line.
 | `TRADING_EXIT_TRAILING_PCT` |  |  | Trailing stop, 0-1. Empty = off. |
 | `TRADING_EXIT_DEFAULT_STOP_PCT` |  |  | Stop for positions without one, 0-1. |
 | `TRADING_EXIT_CHECK_SECONDS` | `60` |  | Stop/target checks between bars. 0 = bar closes only; else at least 15. |
-| `TRADING_EXIT_EMERGENCY_MULT` | `1` |  | Emergency stop distance as a multiple of the signal's stop, 1-10; the signal's stop then applies at the bar's close. 1 = off. |
 | `TRADING_EXIT_INTRADAY_TARGETS` | `false` |  | Also take profits between bars. Off: at the close; stops are checked either way. |
 
 ## Order execution quality

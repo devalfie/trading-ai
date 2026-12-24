@@ -831,3 +831,42 @@ small in money and a single market gives few trades, especially in 2019-22. The
 FTSE and Nikkei series leave out dividends (for the engine and the holding
 comparison alike). German prices before 1999 carry no currency move. Costs are
 the usual 5 bps commission and 2 bps slippage.
+
+## X-04 — Stop-losses re-tested with daytime stops, and a far day stop, 2026-12-24
+
+Earlier exit studies ignored stops hit during the day (L-01), so they were run
+again. 34 variants on five tuning sets (tech 2001-08; ETFs and 20 S&P 500
+stocks in 2006-08 and 2020-22), through the engine as `scripts/benchmark.py`
+builds it.
+
+**Candidate:** a long's stop placed 4x further away (watched during the day, held
+at the broker, used for sizing), with the signal's own stop acted on only at the
+closing price. Positions were sized on the far stop, so no approved order risked
+more than the 1% ceiling. The circuit breaker is switched off below for today's
+exits: left on, their 2020-22 stock replay stays paused from 2020-02-25, which
+flatters anything that trades less.
+
+| set | Sharpe today | Sharpe 4x | max fall today | max fall 4x |
+|---|---:|---:|---:|---:|
+| tech 2001-08 | 0.63 | 0.64 | -4.4% | -2.6% |
+| ETF 2006-08 | 0.01 | -0.23 | -3.1% | -3.0% |
+| ETF 2020-22 | 0.10 | 0.65 | -3.8% | -2.2% |
+| stocks 2006-08 | -0.17 | 0.37 | -9.8% | -3.6% |
+| stocks 2020-22 | 0.13 | 0.41 | -10.2% | -5.2% |
+
+**Unseen markets (UK, German and Japanese, pass mark fixed beforehand): failed.**
+Better in 6 cases, worse in 6, median Sharpe change 0.000, median worst fall
+deeper, and one fund (GBSP) 1.02 points deeper. Not merged, and no HOLDOUT run.
+The code is at commit `a004bee` (branch history of PR 200). Before any revival:
+it also set a close stop on fund-sleeve positions and restored intents that were
+never widened.
+
+Other findings on the tuning sets, none taken further:
+
+* Stops at closing prices only scored like the candidate but fell deeper than it
+  in most sets.
+* Waiting 5, 10 or 20 bars to buy back after a stop, or waiting for the price to
+  recover, did not give a dependable gain; 5 and 10 bars never helped.
+* Trailing stops, a move to break-even and a different profit target did not
+  pass (Sharpe up and fall no deeper in at least four of five sets).
+* A floor set from each stock's usual daily range changed almost nothing.
