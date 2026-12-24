@@ -829,3 +829,11 @@ list in both periods on at least 18 of the 24.
 **Result: failed.** The engine beat holding the list in both periods on 6 of 24 random lists
 (mark: 18). By period it was ahead on 12 and 10, with a median of +0.1 and -0.3 points a year. So
 U-05 is a property of this list, not evidence that the engine times funds better than holding.
+
+## U-07 — Eight funds picked for moving differently, 2026-12-24
+
+Pass mark written before the run (script `research/experiments/universe/unlike.py`). One new
+variant: on each window's first day, from the ETFs with 200 days of earlier prices, start with the
+pair whose daily returns were least correlated over the year before, then add the fund with the
+lowest average absolute correlation with those chosen, up to 8. Passes only if: Sharpe above AAPL,
+MSFT in both periods, and average Sharpe above at least 22 of the 24 random lists of U-01.
