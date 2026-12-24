@@ -23,7 +23,7 @@ def test_newest_backup_entry_decides() -> None:
     feed.record("stale_data", "no price", level="warning", symbol="GLD")
     found = {n.key: n.title for n in data_notices(feed, datetime.now(UTC))}
     assert found == {"backup_prices": "Price source trouble: TLT",
-                     "missing_prices": "No fresh prices for GLD"}
+                     "missing_prices": "Prices were missing for GLD"}
 
 
 def test_old_entries_are_dropped() -> None:

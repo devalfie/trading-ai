@@ -16,6 +16,18 @@ class NoticesTest {
         assertEquals(listOf("Not yet."), dto.realMoney?.reasons)
     }
 
+    @Test fun transferLimitsReadAsMoneyAndHideBookkeeping() {
+        val limits = mapOf(
+            "max_daily_withdrawal" to kotlinx.serialization.json.JsonPrimitive(2500.0),
+            "cooling_off_hours" to kotlinx.serialization.json.JsonPrimitive(48.0),
+            "challenge_ttl_seconds" to kotlinx.serialization.json.JsonPrimitive(300),
+        )
+        assertEquals(
+            listOf("Most you can withdraw in a day" to "$2,500.00", "Wait before using a new bank account" to "48 hours"),
+            Insights.fundingLimits(limits, "USD"),
+        )
+    }
+
     @Test fun realMoneyMayBeAbsent() {
         assertNull(json.decodeFromString(NoticesDto.serializer(), """{"notices":[],"real_money":null}""").realMoney)
     }

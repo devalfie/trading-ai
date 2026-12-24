@@ -127,7 +127,11 @@ def test_crashed_engine_is_restarted(tmp_path: Path, monkeypatch: pytest.MonkeyP
         starts.append(1)
         if len(starts) == 3:
             s.stopping.set()
-        s.child = subprocess.Popen([sys.executable, "-c", "raise SystemExit(1)"])
+        # Its own process group, as start_engine gives the real engine: stopping sends
+        # CTRL_BREAK on Windows, which otherwise reaches the whole console (CI's shell too).
+        s.child = subprocess.Popen(
+            [sys.executable, "-c", "raise SystemExit(1)"],
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
         sup.write_pid(s.engine_pid, os.getpid())
 
     monkeypatch.setattr(s, "start_engine", fake_start)

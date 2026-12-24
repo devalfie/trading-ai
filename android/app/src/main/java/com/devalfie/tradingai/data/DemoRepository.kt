@@ -322,7 +322,10 @@ class DemoRepository(private val clock: () -> Instant = Instant::now) : TradingR
             funding = FundingSummary(
                 currency = "USD", provider = "simulated", transfersEnabled = true,
                 availableToWithdraw = availableCents / 100.0, netDeposited = 5_000.0,
-                limits = mapOf("max_withdrawal_per_day" to JsonPrimitive(2_500.0), "max_transfer" to JsonPrimitive(10_000.0)),
+                limits = mapOf(
+                    "max_deposit" to JsonPrimitive(10_000.0), "max_withdrawal" to JsonPrimitive(1_000.0),
+                    "max_daily_withdrawal" to JsonPrimitive(2_500.0), "cooling_off_hours" to JsonPrimitive(48.0),
+                ),
                 accounts = listOf(
                     BankAccount("ba_demo_main", "Main current account", "4821", now.minus(30, ChronoUnit.DAYS).toString()),
                     BankAccount("ba_demo_new", "New savings", "0937", now.plus(2, ChronoUnit.DAYS).toString()),
