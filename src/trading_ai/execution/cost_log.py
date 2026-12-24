@@ -17,9 +17,9 @@ the order is at the broker, and one background thread does the quote request and
 the database write. A full queue or an error loses the row, never the order. If
 only the quote fails, the row is kept with ``quote_source`` "none" and left out of
 the spread and at-send averages.
-Not covered: stops resting at the broker, orders still open at a restart,
-kill-switch sales (nothing may slow the kill), and sales whose answer from the
-broker was lost (those two have no expected price).
+Not covered: stops resting at the broker, orders still open at a restart, and a
+kill-switch sale of something no exit check has priced in the last three minutes
+(nothing may slow the kill to ask).
 """
 
 from __future__ import annotations
