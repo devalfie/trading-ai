@@ -206,6 +206,12 @@ def collect(database_url: str | None = None, backup_dir: Path | str | None = Non
             checks.append(step())
         except Exception as exc:  # noqa: BLE001 - a broken sensor must not stop the rest
             checks.append(Check(name, UNKNOWN, f"check failed: {type(exc).__name__}"))
+    try:
+        from trading_ai.observability.ledger_health import checks as ledger_checks
+
+        checks += ledger_checks(url)
+    except Exception as exc:  # noqa: BLE001
+        checks.append(Check("trading", UNKNOWN, f"check failed: {type(exc).__name__}"))
     return Report(datetime.now(UTC).isoformat(timespec="seconds"), worst(checks), checks)
 
 

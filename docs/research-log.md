@@ -686,3 +686,69 @@ skip the same share of days at random. 17 variants.
 **Read.** Across all periods the volume gate sits inside the range of random skipping, so it is not
 proven. On tech-4 2001-08 all five volume windows (0.79 to 1.02) beat all six random draws (0.53 to
 0.78), against 0.63 with no gate. 5/50 was fixed before running and is kept, not the best window.
+
+## U-01 — Which markets to trade by default, 2026-12-24
+
+Question: does a spread-out list serve the engine better than AAPL, MSFT, which were picked with
+hindsight? Script: `research/experiments/universe/study.py`. Tuning years only (2006-03..2008-12 and
+2020-02..2022-12), live engine replay, costs as in the bench. Neither 2009-17 nor 2023-26 was traded.
+
+Lists were fixed before the first run. 8 variants: the 6 below plus a 4-fund list with the
+largest ETF position at 15% and 30%. Averages of the two periods; "over Bank Rate" is in pounds,
+sterling-hedged, with idle cash earning Bank Rate.
+
+| List | Sharpe | Deepest fall | Over Bank Rate, points a year |
+|---|---|---|---|
+| AAPL, MSFT (today) | 0.24 | -2.8% | +0.35 |
+| 8 funds: SPY EFA EEM IEF TLT GLD VNQ DBC | 0.62 | -2.7% | +1.07 |
+| 4 funds: SPY EFA IEF GLD (old-engine run) | -0.07 | -2.1% | -0.13 |
+| 10 arena ETFs (old-engine run) | -0.02 | -4.1% | -0.35 |
+| 9 US sector funds (old-engine run) | -0.42 | -4.1% | -1.23 |
+| 9 sectors + EFA IEF GLD (old-engine run) | -0.31 | -4.1% | -1.19 |
+| 20 S&P stocks picked point in time (old-engine run) | -0.32 | -9.8% | -1.56 |
+
+"old-engine" rows ran before PR 188 reached the branch; the first two were re-run after it
+(they moved from 0.24/0.55 to 0.24/0.62).
+
+Luck check: the 8-fund list had a higher Sharpe than 23 of 24 random 8-ETF lists (median 0.15).
+But the commodity fund DBC made most of its profit (73% of 2006-08; more than all of 2020-22), and
+both periods contain a commodity boom. It was also the best of 6 lists, so its figure flatters it.
+
+**Verdict: default unchanged.** The lead rests on one fund in two commodity booms. No HOLDOUT run.
+
+- Sector limit: never the tightest ceiling for any fund list; it bound 13 times for the 20 stocks,
+  where unlabelled names share one 30% allowance. No label change needed for the funds tested.
+- No correlation limit applies by default (the portfolio overlay is off; `max_correlation` is unused).
+- UK: US-listed ETFs are generally not sold to UK retail investors (they need UCITS versions, listed
+  in London, which the Alpaca adapter does not trade). An ETF list is paper-only as things stand.
+
+## H8 — A learned filter that skips weak buys (meta-labelling), 2026-12-24
+
+- Question: can a small model trained on past buy signals tell which ones are worth taking?
+- Data: tuning years only (2001-08, 2006-08 and 2020-22; no 2009-17, no 2023-26). 226 price
+  series (tech-4, SPX, COMP, 10 ETFs and the 100 most traded point-in-time S&P stocks per window),
+  11,384 buy signals at or above the 55% floor. Label: did it make money after 7 bps a side, out on
+  its stop (day's low), its target (close) or a sell signal. 18 inputs known at the signal's close.
+- Walk-forward by year, training only on trades closed 30+ days before the year starts. 9 variants:
+  logistic regression, ridge on return per unit of risk, shallow random forest, each keeping the
+  best 80%, 60% or 40%.
+- Offline: logistic and ridge do no better than chance (mean AUC 0.52 and 0.50). The forest is a
+  little better (AUC 0.53; keeping 60%, -0.07% a trade against -0.20% for all, p 0.007 against the
+  same choices slid in time, about 0.06 after allowing for 9 tries). Signal-day rows overlap, so
+  this is weaker evidence than the trade count suggests.
+- In the engine (forest, 3 keep levels, tech-4, etf and crisis windows), against skipping the same
+  share of signals at random (20 seeds, a symbol's month at a time):
+
+| mean over 9 windows | Sharpe | worst-fall average | random: Sharpe (share of seeds at least as good) |
+|---|---|---|---|
+| take everything | 0.11 | -3.9% | |
+| keep 80% | 0.14 | -3.5% | 0.18 (75%) |
+| keep 60% | 0.15 | -3.7% | 0.20 (50%) |
+| keep 40% | 0.13 | -3.6% | 0.19 (65%) |
+
+- **Verdict: nothing beat it; not built, no holdout run.** Random skipping does as well or better
+  and falls less deeply at 60% and 40% kept. The offline edge does not survive the engine's limits
+  and ordering. The best arm (keep 80%) moves tech-4 2001-08 from 0.61 to 0.65, inside the noise,
+  and still earns about 1.5% a year in pounds, well under Bank Rate then (3.5% or more).
+- Replays used signals computed once per bar (tech-4 take-everything 0.61 against the bench's
+  0.64), on main before PR 188. Scripts: project files `research/meta_label/`.
