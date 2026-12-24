@@ -227,8 +227,10 @@ class TradingService:
         if self.lease is not None and not self.lease.held:
             return
         try:
+            self._adjust(self._now())   # a split while off: restate the stops first
             self.engine.check_exits()
-            self.engine.sync_broker_stops()
+            if self.engine.sync_broker_stops():
+                self._sync()            # on record now, so a later fill is known
         except Exception as exc:
             logger.warning(f"Start-up exit check failed: {exc}")
 

@@ -87,3 +87,20 @@ class SafetyView:
 
         value: set[str] = self._cached("broker stops", fetch, set())
         return value
+
+    def lasting_stop_quantities(self) -> dict[str, float]:
+        """Shares per symbol whose stop at the broker outlasts today (empty if unknown)."""
+
+        def fetch() -> dict[str, float]:
+            broker = self._engine.broker
+            if not hasattr(broker, "sync_protective_stops"):
+                return {}
+            covered: dict[str, float] = {}
+            for o in broker.get_open_orders():
+                if (o.side == OrderSide.SELL and (o.client_id or "").startswith(STOP_PREFIX)
+                        and o.time_in_force == "gtc"):
+                    covered[o.symbol] = covered.get(o.symbol, 0.0) + o.quantity
+            return covered
+
+        value: dict[str, float] = self._cached("lasting stops", fetch, {})
+        return value

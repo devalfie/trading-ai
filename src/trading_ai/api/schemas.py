@@ -101,6 +101,9 @@ class PositionOut(_UtcModel):
     opened_at: datetime | None
     # v1.5: a stop order for this position is resting at the broker (False if unknown)
     broker_stop: bool = False
+    # Shares whose stop at the broker still works after today. Less than the
+    # quantity means only partly protected while the engine is off.
+    lasting_stop_quantity: float = 0.0
     # held by the monthly fund mix (the sleeve), not bought on a signal
     sleeve: bool = False
 
