@@ -203,6 +203,25 @@ class KillIn(BaseModel):
     reason: str = "kill switch from phone"
 
 
+class NoticeOut(BaseModel):
+    """One thing the owner should know, already in plain words."""
+    key: str
+    level: Literal["info", "warning"]
+    title: str
+    detail: str
+
+
+class RealMoneyOut(BaseModel):
+    locked: bool
+    reasons: list[str]
+
+
+class NoticesOut(_UtcModel):
+    notices: list[NoticeOut]
+    real_money: RealMoneyOut | None = None      # absent without a database
+    as_of: datetime
+
+
 class RejectionOut(_UtcModel):
     at: datetime
     symbol: str

@@ -68,8 +68,8 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
         }
     }
 
-    // The Money tab only exists when the server has funding set up (404 hides it).
-    val tabs = Tab.entries.filter { it != Tab.Money || state.snapshot?.funding != null }
+    // Money is always there: even with nothing set up on the server it says where money moves.
+    val tabs = Tab.entries
     val current = tabs.getOrElse(tab) { Tab.Overview }
 
     LaunchedEffect(state.requestedTab, tabs) {
@@ -166,6 +166,7 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                             onLimits = viewModel::openLimits,
                             onStrategies = viewModel::openPromotion,
                         ),
+                        live = !state.offline && state.error == null,
                     )
                     Tab.Positions -> positionItems(snapshot)
                     Tab.History -> historyItems(snapshot, showDaily, { showDaily = it }, onWhy = { viewModel.openWhy(tradeId = it.tradeId) })
@@ -175,6 +176,7 @@ fun DashboardScreen(state: UiState, viewModel: AppViewModel, authenticate: Authe
                         onDeposit = { viewModel.startTransfer("deposit") },
                         onWithdraw = { viewModel.startTransfer("withdrawal") },
                         onCancel = viewModel::cancelTransfer,
+                        onOpenAlpaca = { uriHandler.openUri(ALPACA_URL) },
                     )
                 }
                 if (state.offline) {

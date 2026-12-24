@@ -101,7 +101,7 @@ class ScreensTest {
     @Test fun `locked app shows only the lock screen`() {
         start(unlock = false, demo = false)
         rule.onNodeWithText("Trading AI is locked").assertIsDisplayed()
-        rule.onAllNodesWithText("Equity").assertCountEquals(0)
+        rule.onAllNodesWithText("What you have").assertCountEquals(0)
         rule.onNodeWithText("Unlock").performClick()
         settle()
         rule.onNodeWithText("Connect to your server").assertIsDisplayed()
@@ -119,7 +119,7 @@ class ScreensTest {
 
     @Test fun `overview shows equity and engine controls`() {
         start()
-        rule.onNodeWithText("Equity").assertIsDisplayed()
+        rule.onNodeWithText("What you have").assertIsDisplayed()
         scrollTo("Kill switch")
         rule.onNodeWithText("Kill switch").assertIsDisplayed()
     }
