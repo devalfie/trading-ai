@@ -43,6 +43,7 @@ from trading_ai.core.models import (
     OrderStatus,
     OrderType,
     PortfolioSnapshot,
+    Position,
     RiskParameters,
     Signal,
     SignalDirection,
@@ -59,6 +60,8 @@ from trading_ai.risk.policy import MAX_DRAWDOWN_FROM_HIGH, reached
 from trading_ai.risk.risk_manager import RiskManager
 
 _RESTART_PREFIX = "still paused from before restart: "
+# A mark older than this is not what a kill-switch sale expected (checks run each minute).
+MARK_MAX_AGE = 180.0
 
 # ══════════════════════════════════════════════════════════════
 #  Engine configuration
@@ -310,7 +313,11 @@ class DecisionEngine:
         self._lock      = threading.Lock()
         # One close at a time: the run loop's exit checks vs the API's kill switch.
         self._close_lock = threading.RLock()
-        self._close_marks: dict[str, float] = {}    # last mark seen before a close
+        # symbol -> (mark, monotonic time) seen just before a close
+        self._close_marks: dict[str, tuple[float, float]] = {}
+        # symbol -> (mark, monotonic time) from the latest exit check, so the
+        # kill switch knows what it expected without asking the broker first.
+        self._seen_marks: dict[str, tuple[float, float]] = {}
         self._close_failed: set[str] = set()      # already reported to the phone
         # Entries whose submit outcome is unknown: client id -> (order, signal).
         self._awaiting: dict[str, tuple[Order, Signal]] = {}
@@ -693,6 +700,9 @@ class DecisionEngine:
                 if filled and entry is not None:
                     self._protect_and_publish(order, *entry)
                 elif filled:
+                    if order.side == OrderSide.SELL and order.expected_price is None:
+                        # A close whose answer was lost: the mark it was decided on.
+                        order.expected_price = self._recent_mark(order.symbol)
                     self._bus.publish(OrderEvent(order=order, action="created"))
 
     def process_market_event(self, event: MarketDataEvent) -> None:
@@ -726,7 +736,17 @@ class DecisionEngine:
                                   symbol=symbol)
             self._close_position(symbol, reason=reason)
 
+        self._note_marks(positions)
         return self._exits.check(positions, self._safe_price, close, self._report_unprotected)
+
+    def _note_marks(self, positions: list[Position]) -> None:
+        now = time.monotonic()
+        self._seen_marks = {p.symbol: (p.last_price, now) for p in positions if p.last_price}
+
+    def _recent_mark(self, symbol: str) -> float | None:
+        """The mark a close was decided on; an old one is from some other sale."""
+        price, at = self._close_marks.get(symbol, (0.0, float("-inf")))
+        return price if time.monotonic() - at <= MARK_MAX_AGE else None
 
     def _report_unprotected(self, symbol: str) -> None:
         if not policy.is_cash_sweep(symbol):
@@ -765,6 +785,7 @@ class DecisionEngine:
                     set_price(symbol, price)
                 self._close_position(symbol, reason=reason)
 
+            self._note_marks(positions)
             return self._exits.check_between_bars(positions, quotes, now, close)
 
     @property
@@ -786,7 +807,12 @@ class DecisionEngine:
         failure = ""
         with self._close_lock:     # not between a sleeve trade's read and its order
             try:
+                # From memory only: nothing here may slow the kill.
+                fresh = time.monotonic() - MARK_MAX_AGE
+                self._close_marks = {s: mark for s, mark in self._seen_marks.items()
+                                     if mark[1] >= fresh}
                 for order in self._broker.close_all_positions():
+                    order.expected_price = self._recent_mark(order.symbol)
                     self._bus.publish(OrderEvent(order=order, action="created"))
             except Exception as exc:
                 failure = str(exc)
@@ -1056,7 +1082,7 @@ class DecisionEngine:
             try:
                 order = self._broker.close_position(symbol, notes=reason)
                 if order:
-                    order.expected_price = self._close_marks.get(symbol)
+                    order.expected_price = self._recent_mark(symbol)
                     self._bus.publish(OrderEvent(order=order, action="created"))
                     logger.info(f"Closed {symbol} position: {reason}")
             except Exception as exc:
@@ -1076,7 +1102,7 @@ class DecisionEngine:
             if position is None:
                 return False
             if position.last_price:
-                self._close_marks[symbol] = position.last_price
+                self._close_marks[symbol] = (position.last_price, time.monotonic())
             return any(o.symbol == symbol and o.order_type == OrderType.MARKET
                        and o.side != position.side
                        for o in self._broker.get_open_orders(symbol))
