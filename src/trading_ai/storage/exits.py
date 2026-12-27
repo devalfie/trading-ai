@@ -37,6 +37,7 @@ protective_exits = Table(
     Column("trail_pct", Float(precision=53)),
     Column("best_price", Float(precision=53)),           # high-water mark for trailing
     Column("broker_managed", Boolean, default=False),    # bracket legs at the broker hold them
+    Column("dividends_to", String(10)),                  # newest ex-date already taken off
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
@@ -58,9 +59,10 @@ class ExitStore:
         self.book = book
         metadata.create_all(engine)
         cols = {c["name"] for c in inspect(engine).get_columns("protective_exits")}
-        if "broker_managed" not in cols:  # table created before this column existed
-            with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE protective_exits ADD COLUMN broker_managed BOOLEAN"))
+        for name, kind in (("broker_managed", "BOOLEAN"), ("dividends_to", "VARCHAR(10)")):
+            if name not in cols:  # table created before this column existed
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE protective_exits ADD COLUMN {name} {kind}"))
 
     def load(self) -> list[dict[str, Any]]:
         with self.engine.connect() as conn:

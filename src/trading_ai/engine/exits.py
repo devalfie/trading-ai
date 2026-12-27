@@ -36,7 +36,7 @@ import os
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 
 from loguru import logger
@@ -50,6 +50,9 @@ MAX_QUOTE_AGE = timedelta(seconds=180)
 CONFIRM_WINDOW = timedelta(seconds=300)
 MIN_CHECK_SECONDS = 15.0
 INTENT_TTL = timedelta(days=4)     # covers an order sent before a long weekend
+# Largest dividend taken off a stop, as a share of it. US exchanges move the
+# ex-date of anything bigger to after payment, so one here is more likely an error.
+MAX_DIVIDEND = 0.25
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,8 @@ class ExitLevels:
     trail_pct: float | None = None
     best_price: float | None = None
     broker_managed: bool = False      # bracket legs at the broker enforce them
+    # Newest ex-date (ISO) whose dividend has been taken off these levels.
+    dividends_to: str | None = None
 
     def effective_stop(self) -> float | None:
         stops = [s for s in (self.stop_loss, self._trail_stop()) if s is not None]
@@ -155,7 +160,8 @@ class ExitManager:
                     side=row["side"], stop_loss=row["stop_loss"],
                     take_profit=row["take_profit"], trail_pct=row["trail_pct"],
                     best_price=row["best_price"],
-                    broker_managed=bool(row.get("broker_managed")))
+                    broker_managed=bool(row.get("broker_managed")),
+                    dividends_to=row.get("dividends_to"))
 
     # ── registration ────────────────────────────────────────
 
@@ -169,6 +175,9 @@ class ExitManager:
             self.forget_intent(symbol)
             return
         with self._lock:
+            old = self._levels.get(symbol)
+            if old is not None:      # or the same dividend would come off twice
+                lv.dividends_to = old.dividends_to
             self._levels[symbol] = lv
             self._unconfirmed.pop(symbol, None)
         self._persist(symbol, lv)
@@ -280,6 +289,29 @@ class ExitManager:
                     setattr(lv, name, value / ratio)
             self._unconfirmed.pop(symbol, None)
         self._persist(symbol, lv)
+
+    def apply_dividend(self, symbol: str, per_share: float, ex_date: date) -> bool:
+        """
+        Take a cash dividend off the saved levels, once per ex-date. The price
+        falls by the dividend that morning without the holder losing anything.
+        False = nothing to do. Raises ValueError for an amount too large to
+        trust: the stop then stays where it is, which can only sell too early.
+        """
+        with self._lock:
+            lv = self._levels.get(symbol)
+            if (lv is None or lv.broker_managed or symbol in self._on_hold
+                    or (lv.dividends_to is not None and lv.dividends_to >= ex_date.isoformat())):
+                return False
+            old = {name: value for name in ("stop_loss", "take_profit", "best_price")
+                   if (value := getattr(lv, name)) is not None}
+            if not (old and 0 < per_share < MAX_DIVIDEND * min(old.values())):
+                raise ValueError(f"dividend of {per_share:g} a share is not usable")
+            for name, value in old.items():
+                setattr(lv, name, value - per_share)
+            lv.dividends_to = ex_date.isoformat()    # saved in the same row as the levels
+            self._unconfirmed.pop(symbol, None)
+        self._persist(symbol, lv)
+        return True
 
     # ── per-cycle check ─────────────────────────────────────
 

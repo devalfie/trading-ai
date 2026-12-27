@@ -45,6 +45,32 @@ class Holding:
     price: float | None = None     # average entry price in our records
 
 
+def checked_lately(last: datetime | None, now: datetime, wait: timedelta | None = None) -> bool:
+    """
+    Whether a feed answer from ``last`` still counts. One from an earlier day
+    never does: today may be the ex-date.
+    """
+    if last is None:
+        return False
+    local = now.astimezone(NEW_YORK)
+    if wait is None:
+        wait = RECHECK_EARLY if local.time() < SETTLED else RECHECK
+    return last.astimezone(NEW_YORK).date() == local.date() and now - last < wait
+
+
+def list_holdings(broker: Any, recorder: Any) -> list[Holding]:
+    """What is held and since when, from the trade ledger if there is one."""
+    try:
+        if recorder is not None:
+            return [Holding(s, lot.quantity, lot.opened_at.date(), lot.avg_price)
+                    for s, lot in recorder.open_lots().items()]
+        return [Holding(p.symbol, p.quantity, p.opened_at.date() if p.opened_at else None)
+                for p in broker.get_positions()]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"Could not list holdings: {exc}")
+        return []
+
+
 class SplitAdjuster:
     """
     Parameters
@@ -72,9 +98,7 @@ class SplitAdjuster:
         self._done: set[tuple[str, date]] = set()    # used when nothing is recorded
 
     def __call__(self, now: datetime) -> None:
-        local = now.astimezone(NEW_YORK)
-        today = local.date()
-        keep = RECHECK_EARLY if local.time() < SETTLED else RECHECK
+        today = now.astimezone(NEW_YORK).date()
         holdings = self._holdings()
         # Sold in the meantime: a later purchase has levels in today's prices.
         for gone in self._on_hold - {h.symbol for h in holdings}:
@@ -83,11 +107,9 @@ class SplitAdjuster:
             sym = held.symbol
             if "-" in sym or "/" in sym:
                 continue
-            last = self._checked.get(sym)
-            # A check from an earlier day never counts: today may be the ex-date.
             # A broker that already shows a split is asked about again soon.
-            wait = RECHECK_EARLY if sym in self._unlisted else keep
-            if last is not None and last.astimezone(NEW_YORK).date() == today and now - last < wait:
+            if checked_lately(self._checked.get(sym), now,
+                              RECHECK_EARLY if sym in self._unlisted else None):
                 continue
             if sym in self._failed and now - self._failed[sym] < RETRY:
                 continue
@@ -173,15 +195,7 @@ class SplitAdjuster:
             self.alert(message, sym, True)
 
     def _holdings(self) -> list[Holding]:
-        try:
-            if self.recorder is not None:
-                return [Holding(s, lot.quantity, lot.opened_at.date(), lot.avg_price)
-                        for s, lot in self.recorder.open_lots().items()]
-            return [Holding(p.symbol, p.quantity, p.opened_at.date() if p.opened_at else None)
-                    for p in self.broker.get_positions()]
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(f"Splits: could not list holdings: {exc}")
-            return []
+        return list_holdings(self.broker, self.recorder)
 
     def _apply(self, held: Holding, ex: date, ratio: float) -> bool | None:
         """True = adjusted now, False = already done, None = broker not there yet."""
