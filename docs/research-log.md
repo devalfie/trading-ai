@@ -1171,3 +1171,17 @@ with all prices multiplied by 1 + 3e-13.
   gate's ceilings (1e-6 slack) and quantity rounding down to 4 decimals.
 - Not changed: `scripts/benchmark.py`'s pass/fail compares drawdowns with no tolerance, so it can
   print FAIL for a difference in the ninth decimal.
+
+## R-13 — Removing four parts of the score together, 2026-12-27
+
+R-10 found the volume score, momentum score, agreement shrink and volatility veto each removable
+alone. Removing all four at once, on main 958a498 with the pinned versions, pass mark fixed first:
+
+| nine tuning periods, mean | today | all four removed | today, confidence floor 0.45 (same trade count) |
+|---|---|---|---|
+| Sharpe | 0.12 | 0.16 | 0.11 |
+| worst fall | -3.85% | -4.22% | -3.96% |
+| trades | 485 | 643 | 636 |
+
+**Verdict: failed, nothing changed.** Lower in 5 of 9 periods (3 allowed) and a deeper mean fall.
+Passing one at a time did not mean they pass together. No unseen years were looked at.
