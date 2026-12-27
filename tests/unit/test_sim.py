@@ -60,35 +60,36 @@ def test_sim_clock_normalises_to_utc():
     assert c.now() == datetime(2024, 1, 2, 9, 30, tzinfo=UTC)
 
 
+class _Idle:
+    symbols = ["X"]
+
+    def __init__(self, broker):
+        self.broker = broker
+
+    def heartbeat(self, max_age_seconds=None):
+        pass
+
+    def on_bar(self, sym, df):
+        return None
+
+    def check_exits(self):
+        return []
+
+    def sync_broker_stops(self):
+        return 0
+
+    def check_risk(self):
+        return None
+
+    def reconcile(self):
+        pass
+
+
 def test_runner_replays_a_tape_longer_than_max_history():
     from trading_ai.sim import SimRunner
 
     idx = pd.date_range("2024-01-01", periods=30, freq="D", tz="UTC")
     df = pd.DataFrame({c: 100.0 for c in ("open", "high", "low", "close", "volume")}, index=idx)
-
-    class _Idle:
-        symbols = ["X"]
-
-        def __init__(self, broker):
-            self.broker = broker
-
-        def heartbeat(self, max_age_seconds=None):
-            pass
-
-        def on_bar(self, sym, df):
-            return None
-
-        def check_exits(self):
-            return []
-
-        def sync_broker_stops(self):
-            return 0
-
-        def check_risk(self):
-            return None
-
-        def reconcile(self):
-            pass
 
     res = SimRunner(lambda b, c: _Idle(b), warmup_bars=5, max_history=10).run({"X": df})
     assert len(res.equity) == 25 and not res.errors
@@ -139,3 +140,22 @@ def test_intraday_stock_replay_gets_the_full_history():
     SimRunner(lambda broker, clock: _Idle(broker), timeframe=TimeFrame.M30,
               warmup_bars=500, max_history=400).run({"X": df})
     assert seen and set(seen) == {400}
+
+
+def test_replay_pays_the_paper_sweep_on_idle_cash_only_when_asked():
+    from trading_ai.sim import SimRunner
+
+    index = pd.date_range("2025-01-06", periods=30, freq="B", tz="UTC")
+    df = pd.DataFrame({c: 100.0 for c in ("open", "high", "low", "close")}
+                      | {"volume": 1e6}, index=index)
+    fund = pd.Series([100 * 1.0002 ** i for i in range(30)], index=index)
+
+    def replay(**kwargs):
+        return SimRunner(lambda b, c: _Idle(b), warmup_bars=5, max_history=10,
+                         **kwargs).run({"X": df}).equity
+
+    plain, swept = replay(), replay(sweep_closes=fund)
+    assert (plain == 100_000).all()
+    # 95% of the account (the sweep keeps 5% back) earns 2 bps each finished day.
+    days = len(swept) - 1
+    assert swept.iloc[-1] == pytest.approx(100_000 + 95_000 * 0.0002 * (days - 1), rel=2e-2)
