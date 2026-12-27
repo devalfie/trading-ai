@@ -301,6 +301,7 @@ class DecisionEngine:
         self._reconciler: Reconciler | None = None
         self._activity  = ActivityLog()
         self._exits     = exits or ExitManager(ExitConfig())
+        self._exits.clock = lambda: self._now()
         self._state_store: Any = None
         self._saved_baselines: dict[str, Any] | None = None
         self._saved_marks: dict[str, float] | None = None
@@ -652,7 +653,9 @@ class DecisionEngine:
             self._exits.set_levels(symbol, order.side,
                                    submitted.filled_price or signal.entry_price,
                                    order.stop_loss, order.take_profit,
-                                   broker_managed=submitted.broker_exits)
+                                   broker_managed=submitted.broker_exits,
+                                   # An unknown order can be confirmed days later.
+                                   as_of=self._last_signal.get(symbol))
         except Exception as exc:
             logger.error(f"Could not set protective exits for {symbol}: {exc}")
             self._activity.record("error", f"Protective exits not set for {symbol}: {exc}",

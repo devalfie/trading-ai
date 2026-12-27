@@ -38,6 +38,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 from loguru import logger
 
@@ -53,6 +54,16 @@ INTENT_TTL = timedelta(days=4)     # covers an order sent before a long weekend
 # Largest dividend taken off a stop, as a share of it. US exchanges move the
 # ex-date of anything bigger to after payment, so one here is more likely an error.
 MAX_DIVIDEND = 0.25
+NEW_YORK = ZoneInfo("America/New_York")
+LEVEL_DATES = {"stop_loss": "stop_from", "take_profit": "target_from", "best_price": "best_from"}
+
+
+def _utc(at: datetime) -> datetime:
+    return at if at.tzinfo else at.replace(tzinfo=UTC)      # SQLite drops the zone
+
+
+def _price_day(at: datetime) -> str:
+    return _utc(at).astimezone(NEW_YORK).date().isoformat()
 
 
 @dataclass(frozen=True)
@@ -78,8 +89,11 @@ class ExitLevels:
     trail_pct: float | None = None
     best_price: float | None = None
     broker_managed: bool = False      # bracket legs at the broker enforce them
-    # Newest ex-date (ISO) whose dividend has been taken off these levels.
-    dividends_to: str | None = None
+    # The day (ISO, New York) whose prices each level is in: a dividend with an
+    # ex-date up to then is already in it.
+    stop_from: str | None = None
+    target_from: str | None = None
+    best_from: str | None = None
 
     def effective_stop(self) -> float | None:
         stops = [s for s in (self.stop_loss, self._trail_stop()) if s is not None]
@@ -132,6 +146,7 @@ class ExitManager:
     def __init__(self, config: ExitConfig | None = None, store: _ExitStore | None = None) -> None:
         self.config = config or ExitConfig()
         self._store = store
+        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)   # the engine sets its own
         self._lock = threading.Lock()
         self._levels: dict[str, ExitLevels] = {}
         # symbol -> (which level, quote time) of an unconfirmed between-bar crossing
@@ -156,18 +171,24 @@ class ExitManager:
             return
         with self._lock:
             for row in rows:
+                # A row from before these dates existed can't be in newer prices
+                # than its last save. Too late a date only leaves a stop as it was.
+                saved = _price_day(row["updated_at"]) if row.get("updated_at") else None
                 self._levels[row["symbol"]] = ExitLevels(
                     side=row["side"], stop_loss=row["stop_loss"],
                     take_profit=row["take_profit"], trail_pct=row["trail_pct"],
                     best_price=row["best_price"],
                     broker_managed=bool(row.get("broker_managed")),
-                    dividends_to=row.get("dividends_to"))
+                    stop_from=row.get("stop_from") or saved,
+                    target_from=row.get("target_from") or saved,
+                    best_from=row.get("best_from") or saved)
 
     # ── registration ────────────────────────────────────────
 
     def set_levels(self, symbol: str, side: OrderSide, entry_price: float | None,
                    stop_loss: float | None, take_profit: float | None,
-                   broker_managed: bool = False) -> None:
+                   broker_managed: bool = False, as_of: datetime | None = None) -> None:
+        """``as_of``: when these prices were current, if not now."""
         lv = ExitLevels(side=side.value, stop_loss=stop_loss, take_profit=take_profit,
                         trail_pct=None if broker_managed else self.config.trailing_pct,
                         best_price=entry_price, broker_managed=broker_managed)
@@ -176,8 +197,10 @@ class ExitManager:
             return
         with self._lock:
             old = self._levels.get(symbol)
-            if old is not None:      # or the same dividend would come off twice
-                lv.dividends_to = old.dividends_to
+            day = _price_day(as_of or self.clock())
+            for name, dated in LEVEL_DATES.items():     # a level carried over keeps its day
+                same = old is not None and getattr(old, name) == getattr(lv, name)
+                setattr(lv, dated, getattr(old, dated) if same else day)
             self._levels[symbol] = lv
             self._unconfirmed.pop(symbol, None)
         self._persist(symbol, lv)
@@ -216,7 +239,7 @@ class ExitManager:
                     and self._fresh(row)):
                 logger.warning(f"Restoring the stop for {symbol}, saved before its order")
                 self.set_levels(symbol, pos.side, row["entry_price"], row["stop_loss"],
-                                row["take_profit"])
+                                row["take_profit"], as_of=_utc(row["created_at"]))
                 return self.levels(symbol)
         return None
 
@@ -233,9 +256,7 @@ class ExitManager:
 
     @staticmethod
     def _fresh(row: dict[str, Any]) -> bool:
-        at = row["created_at"]
-        at = at if at.tzinfo else at.replace(tzinfo=UTC)      # SQLite drops the zone
-        return bool(datetime.now(UTC) - at <= INTENT_TTL)
+        return bool(datetime.now(UTC) - _utc(row["created_at"]) <= INTENT_TTL)
 
     def levels(self, symbol: str) -> ExitLevels | None:
         with self._lock:
@@ -292,23 +313,27 @@ class ExitManager:
 
     def apply_dividend(self, symbol: str, per_share: float, ex_date: date) -> bool:
         """
-        Take a cash dividend off the saved levels, once per ex-date. The price
-        falls by the dividend that morning without the holder losing anything.
-        False = nothing to do. Raises ValueError for an amount too large to
-        trust: the stop then stays where it is, which can only sell too early.
+        Take a cash dividend off the saved levels that are in prices from before
+        ``ex_date``. The price falls by the dividend that morning without the
+        holder losing anything. False = nothing to do. Raises ValueError for an amount too large to
+        trust: the stop then stays where it is, so a holding may be sold too early
+        (and a short bought back too late).
         """
         with self._lock:
             lv = self._levels.get(symbol)
-            if (lv is None or lv.broker_managed or symbol in self._on_hold
-                    or (lv.dividends_to is not None and lv.dividends_to >= ex_date.isoformat())):
+            if lv is None or lv.broker_managed or symbol in self._on_hold:
                 return False
-            old = {name: value for name in ("stop_loss", "take_profit", "best_price")
-                   if (value := getattr(lv, name)) is not None}
-            if not (old and 0 < per_share < MAX_DIVIDEND * min(old.values())):
+            day = ex_date.isoformat()
+            old = {name: value for name, dated in LEVEL_DATES.items()
+                   if (value := getattr(lv, name)) is not None
+                   and (getattr(lv, dated) or "") < day}
+            if not old:
+                return False
+            if not (0 < per_share < MAX_DIVIDEND * min(old.values())):
                 raise ValueError(f"dividend of {per_share:g} a share is not usable")
             for name, value in old.items():
                 setattr(lv, name, value - per_share)
-            lv.dividends_to = ex_date.isoformat()    # saved in the same row as the levels
+                setattr(lv, LEVEL_DATES[name], day)      # saved in the same row as the levels
             self._unconfirmed.pop(symbol, None)
         self._persist(symbol, lv)
         return True
@@ -414,6 +439,7 @@ class ExitManager:
                   or (lv.side == "sell" and price < lv.best_price))
         if better:
             lv.best_price = price
+            lv.best_from = _price_day(self.clock())
             self._persist(sym, lv)
 
     @staticmethod

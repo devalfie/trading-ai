@@ -147,7 +147,8 @@ Prices are checked once per cycle, so a gap can fill beyond the stop.
 
 On a dividend's ex-date the price falls by the amount paid, so the engine takes the
 same amount off the saved stop and target, once. If Yahoo lists the dividend late or
-can't be read, the levels stay as they were and may sell too early.
+can't be read, the levels stay as they were, so a holding may be sold too early. A level
+set on or after the ex-date is already in the new prices and is left alone.
 
 ### Broker-side brackets (Alpaca, opt-in)
 

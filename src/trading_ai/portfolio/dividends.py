@@ -95,7 +95,9 @@ class DividendStops:
 
     Run it after the split adjuster: the feed's amounts are per share of today.
     Until the feed lists a dividend, or if it can't be read, stops stay where
-    they are: they may sell too early, never too late.
+    they are, so a holding may be sold too early, and a short (off
+    by default) bought back too late. A level set on or after the
+    ex-date is already in the new prices and is left alone.
     """
 
     def __init__(self, broker: Any, exits: Any, recorder: Any,
@@ -140,7 +142,7 @@ class DividendStops:
                     continue
                 self._refused.add((sym, ex))
                 message = (f"{sym} stop-loss left as it was on {ex}: {exc}. "
-                           "It may sell too early: check the position")
+                           "It may act at the wrong price: check the position")
                 logger.warning(message)
                 if self.alert is not None:
                     self.alert(message, sym, True)
