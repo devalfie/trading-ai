@@ -21,6 +21,20 @@ SCAN = "scan"           # the champion, opening only names on that day's market-
 SPREAD = "spread"
 SPREAD_FUNDS = ("SPY", "EFA", "EEM", "IEF", "TLT", "GLD", "VNQ", "DBC")
 
+# A pair on trial (added 27 Dec 2026): the champion on a wider list of large US
+# stocks, as it is and buying only while the VIX closed below its 20-day average.
+# The list is the two stocks in each of Yahoo's 11 sectors with the most dollar
+# volume (close x volume) from 1 Jul to 30 Sep 2026, among NYSE and Nasdaq stocks
+# worth over $20bn, reporting in dollars and trading since before 1 Jul 2024.
+# Frozen, with the VIX setting below: changing either starts a new trial.
+WIDE, WIDE_CALM = "wide", "wide_calm"
+WIDE_STOCKS = ("LIN", "FCX", "META", "GOOGL", "TSLA", "AMZN", "WMT", "COST", "XOM", "CVX",
+               "JPM", "V", "LLY", "MRNA", "BE", "GEV", "WELL", "EQIX", "MU", "NVDA",
+               "NEE", "CEG")
+VIX, VIX_DAYS = "^VIX", 20
+# No verdict on the pair before both of these, written down before its first day.
+WIDE_MIN_DAYS, WIDE_MIN_BUYS = 252, 100
+
 # Random-pick control: the champion's trades, same days and sizes, but the names
 # drawn from this list. Fixed before any result, so it cannot be chosen to flatter.
 POOL = ("AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "BRK-B", "JPM", "V", "MA",

@@ -70,6 +70,7 @@ def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
             db_engine, default_provider(cache_ttl_seconds=0, disk_cache=False),  # type: ignore[arg-type]
             names, arms.engine_candidates(), arms.benchmarks(), trend=arms.TrendRule(),
             shortlist=shortlist, pool=arms.POOL, spread=arms.SPREAD_FUNDS,
+            wide=arms.WIDE_STOCKS,
             calendar=calendar, now=now)
     except recorder.NotRecordedError as exc:
         click.echo(f"Not recorded: {exc}")

@@ -1172,6 +1172,20 @@ with all prices multiplied by 1 + 3e-13.
 - Not changed: `scripts/benchmark.py`'s pass/fail compares drawdowns with no tolerance, so it can
   print FAIL for a difference in the ninth decimal.
 
+## R-13 — Removing four parts of the score together, 2026-12-27
+
+R-10 found the volume score, momentum score, agreement shrink and volatility veto each removable
+alone. Removing all four at once, on main 958a498 with the pinned versions, pass mark fixed first:
+
+| nine tuning periods, mean | today | all four removed | today, confidence floor 0.45 (same trade count) |
+|---|---|---|---|
+| Sharpe | 0.12 | 0.16 | 0.11 |
+| worst fall | -3.85% | -4.22% | -3.96% |
+| trades | 485 | 643 | 636 |
+
+**Verdict: failed, nothing changed.** Lower in 5 of 9 periods (3 allowed) and a deeper mean fall.
+Passing one at a time did not mean they pass together. No unseen years were looked at.
+
 ## S-01 — New signals from four directions, one shared count of luck, 2026-12-27
 
 - Question: does any new kind of signal predict prices well enough to help the engine? Four lanes
@@ -1209,6 +1223,34 @@ with all prices multiplied by 1 + 3e-13.
   volatility burst from p 0.015 to 0.0005 for one setting.
 - Tool: `trading_ai.research.signals`, `scripts/signal_luck.py`, docs/signal-testing.md. It gives the
   same effects as the scripts first used for the price and event ideas.
+
+## R-14 — Buying only while market fear is falling, put on trial on new days, 2026-12-27
+
+On the tuning periods, buying only while the VIX (the US market's "fear index") closed below its
+20-day average lifted the mean Sharpe from 0.12 to 0.30 on main 099d855 and beat six shifted-date
+controls. It was not adopted: the gain went when the reading was one day old (0.07), and the ETF
+suite's worst fall was slightly deeper. Days that have not happened yet can settle it, so the
+forward record now follows a pair, record only. Neither trades, and no engine setting changed.
+
+- **The pair.** `wide` is today's champion on 22 stocks. `wide_calm` is the same, buying only when
+  that day's VIX close is strictly below the mean of the last 20 closes, today's included. Sells are
+  never blocked. Both are written on the same days from the same prices, or not at all.
+- **The list** (frozen): the two stocks in each of Yahoo's 11 sectors with the most dollar volume
+  from 1 Jul to 30 Sep 2026, among NYSE and Nasdaq stocks worth over $20bn, reporting in dollars and
+  trading since before 1 Jul 2024. It was picked with today's knowledge, so judge the difference
+  between the two, not either one's return.
+- **A day is left out** if the VIX has no bar for it, or less than an hour has passed since the
+  stock close. Only the yes or no is stored, never the VIX value.
+- **No verdict before** 252 paired days and 100 buys by `wide`. The rule may be adopted only if a
+  97.5% block-bootstrap interval of the mean daily difference, `wide_calm` minus `wide`, lies above
+  zero, at that first look or at a second and last one at 504 days. There are two looks, so each is
+  stricter than a single 95% test. If neither passes, it is not proven and stays off.
+- **What to expect.** The tuning periods say this will probably end as not proven. The daily
+  difference is noisy (0.05% to 0.4% of equity) and small, and the periods would have needed from
+  about 3,400 to millions of days to show it. After 504 days only an edge of a few percent a year
+  would be visible.
+- **Watch for** a replay that hits the drawdown circuit breaker: it stays paused, and that arm then
+  stops teaching anything.
 
 ## I-01 — Interest on idle cash: the replay, and what a UK customer can get, 2026-12-24
 
