@@ -27,21 +27,22 @@ fresh_copy() {      # the record as origin has it now, in $work
   db="sqlite:///$work/forward.db"
 }
 
-save() {            # commit what changed and push it; fails only if the push does
+save() {            # commit what changed and push it
+  # Called under `if` and `||`, where `set -e` is off: each step says so if it fails.
   timeout 5m python "$script" --db "$db" report --out "$work/forward_report.md" \
     || echo "::warning::the report could not be written; saving the record without it"
-  git -C "$work" add -f forward.db
-  if [ -f "$work/forward_report.md" ]; then git -C "$work" add -f forward_report.md; fi
+  git -C "$work" add -f forward.db || return 1
+  if [ -f "$work/forward_report.md" ]; then git -C "$work" add -f forward_report.md || return 1; fi
   if git -C "$work" diff --cached --quiet; then
     echo "nothing new to save"
     return 0
   fi
   git -C "$work" -c user.name="forward record" -c user.email="actions@users.noreply.github.com" \
-    commit -qm "Forward record $(date -u +%F)"
+    commit -qm "Forward record $(date -u +%F)" || return 1
   timeout 2m git -C "$work" push -q origin "HEAD:refs/heads/$branch"
 }
 
-# The day. If the push fails (network, or someone else pushed), start from origin again.
+# The day. If it cannot be saved (say someone else pushed), start from origin again.
 for attempt in 1 2 3; do
   fresh_copy
   if ! timeout 10m python "$script" --db "$db" record --no-trials 2>&1 | tee "$log"; then
@@ -50,7 +51,7 @@ for attempt in 1 2 3; do
   fi
   if save; then break; fi
   if [ "$attempt" = 3 ]; then
-    echo "::error::the record could not be pushed, so this try saved nothing"
+    echo "::error::the record could not be saved, so this try saved nothing"
     exit 1
   fi
   sleep "$pause"

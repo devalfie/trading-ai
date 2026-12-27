@@ -18,12 +18,18 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("tim
 FAKE = """#!/usr/bin/env bash
 db="${3#sqlite:///}"
 case " $* " in
-  *" report "*) [ -z "$REPORT_FAILS" ] ;;
+  *" report "*) [ -z "$REPORT_FAILS" ] && echo report >> "$6" ;;
   *" --no-trials "*) [ -z "$DAY_FAILS" ] || exit 1
      echo day >> "$db"; [ -z "$LOST" ] || echo "::error::DAY LOST: no record for 2026-12-28" ;;
   *) [ -z "$TRIALS_FAIL" ] || { echo junk >> "$db"; exit 1; }
      echo trials >> "$db" ;;
 esac
+"""
+
+# git, except for the one step named in GIT_FAILS.
+GIT = """#!/usr/bin/env bash
+if [ -n "$GIT_FAILS" ] && [[ " $* " == *" $GIT_FAILS "* ]]; then exit 1; fi
+exec "$REAL_GIT" "$@"
 """
 
 
@@ -32,7 +38,7 @@ def git(cwd: Path, *args: str) -> str:
                           check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
-def run(tmp_path: Path, reject_pushes: int = 0, **faults: str):
+def make(tmp_path: Path, reject_pushes: int = 0) -> None:
     origin, repo, bin_dir = tmp_path / "origin.git", tmp_path / "repo", tmp_path / "bin"
     git(tmp_path, "init", "-q", "--bare", str(origin))
     git(tmp_path, "clone", "-q", str(origin), str(repo))
@@ -46,10 +52,15 @@ def run(tmp_path: Path, reject_pushes: int = 0, **faults: str):
                     f'[ "$n" -ge {reject_pushes} ]\n', encoding="utf-8")
     bin_dir.mkdir()
     (bin_dir / "python").write_text(FAKE, encoding="utf-8")
-    for f in (hook, bin_dir / "python"):
+    (bin_dir / "git").write_text(GIT, encoding="utf-8")
+    for f in (hook, bin_dir / "python", bin_dir / "git"):
         f.chmod(0o755)
+
+
+def record(tmp_path: Path, **faults: str):
+    origin, repo, bin_dir = tmp_path / "origin.git", tmp_path / "repo", tmp_path / "bin"
     env = {**os.environ, **faults, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-           "FORWARD_RETRY_SECONDS": "0"}
+           "FORWARD_RETRY_SECONDS": "0", "REAL_GIT": shutil.which("git")}
     done = subprocess.run(["bash", "deploy/forward/record.sh"], cwd=repo, env=env,
                           capture_output=True, text=True, encoding="utf-8", timeout=60)
     try:
@@ -57,6 +68,11 @@ def run(tmp_path: Path, reject_pushes: int = 0, **faults: str):
     except subprocess.CalledProcessError:
         saved = []
     return done.returncode, saved
+
+
+def run(tmp_path: Path, reject_pushes: int = 0, **faults: str):
+    make(tmp_path, reject_pushes)
+    return record(tmp_path, **faults)
 
 
 def test_a_good_run_saves_the_day_then_the_trials(tmp_path):
@@ -83,3 +99,10 @@ def test_a_day_that_cannot_be_recorded_fails_the_job(tmp_path):
 
 def test_a_lost_day_fails_the_job_after_saving(tmp_path):
     assert run(tmp_path, LOST="1") == (1, ["seed", "day", "trials"])
+
+
+@pytest.mark.parametrize("step", ["add -f forward.db", "add -f forward_report.md", "commit"])
+def test_a_day_that_cannot_be_committed_fails_the_job(tmp_path, step):
+    make(tmp_path)
+    _, before = record(tmp_path)                      # the branch exists already
+    assert record(tmp_path, GIT_FAILS=step) == (1, before)
