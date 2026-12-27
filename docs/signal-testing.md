@@ -32,6 +32,9 @@ print(self_check(hold_after(make_signals(panel.prices), 10), opens,
                  members=panel.members, halves=half))
 ```
 
+If you try more than one setting of an idea, multiply the best p by the number of settings before
+you write it in the row (1 at most). `register_cells()` gives the p for one setting only.
+
 Use both halves for a real test: reindex the two panels to the same columns (members with
 `fill_value=False`), join them with `pd.concat`, and leave `halves` at its default. The example
 uses one half to stay short.
@@ -47,7 +50,7 @@ For dates known in advance, such as Fed meetings, build the held days yourself a
 | `by_holding` | the same, each name held on each day counting the same |
 | `effect` | bps a day. Several symbols: over the members' average. One symbol: over its other days |
 | `extra_lag` | the effect if everything is done one trading day later |
-| `net` | after 14 bps a round trip, charged when a holding starts. None for "minus" ideas |
+| `net` | after 14 bps a round trip, charged on a holding's first scored day. None for "minus" ideas |
 | `p` | share of random date shifts, each 30 days or more, that do at least as well |
 | `detectable` | an effect this size would be found about 80% of the time. Smaller ones can be missed |
 
@@ -69,7 +72,8 @@ python scripts/signal_luck.py
 
 This reads every file in the register and applies the Benjamini-Hochberg rule at a 10%
 false-discovery rate. Unfinished ideas count towards the total as if they had failed. A row it
-cannot read stops the command, because skipping one would lower the bar.
+cannot read stops the command, because skipping one would lower the bar. So does a table row with no
+heading above it, such as one below a blank line, so keep other tables out of these files.
 
 Clearing this rule is only the first step. The command does not read the signs, the lag or the
 costs, so check those in the row.

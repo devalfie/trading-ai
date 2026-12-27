@@ -156,6 +156,8 @@ def score_held(held: pd.DataFrame, opens: pd.DataFrame, direction: Direction, *,
     sign = 1.0 if direction == "plus" else -1.0
     late = [_Half(_delay(h.held), h.returns, h.ok) for h in parts]
     charged = [_charge(h, cost_bps) for h in parts] if direction == "plus" else None
+    if not all(np.isfinite(_effect([h], by_day)) for h in parts for by_day in (True, False)):
+        raise ValueError("held on every scored day of a half, so there is nothing to compare with")
     weighted = []
     for by_day in (True, False):
         shifted = [_all_shifts(h, by_day) for h in parts]
@@ -167,9 +169,9 @@ def score_held(held: pd.DataFrame, opens: pd.DataFrame, direction: Direction, *,
         weighted.append(Weighted(
             effect=real * _BPS, halves=tuple(_effect([h], by_day) for h in parts),
             extra_lag=_effect(late, by_day), net=net, net_halves=net_halves,
-            p=_p(real, null, sign, _distinct(parts)), detectable=float(null.std() * _POWER * _BPS)))
+            p=_p(real, null, sign, _distinct(parts)), detectable=float(np.nanstd(null) * _POWER * _BPS)))
     return Score(direction, weighted[0], weighted[1],
-                 tuple(int((_entries(h.held) & h.ok).sum()) for h in parts),
+                 tuple(int(_entries(h).sum()) for h in parts),
                  tuple(int((h.held & h.ok).any(axis=1).sum()) for h in parts), shuffles)
 
 
@@ -187,7 +189,7 @@ def self_check(held: pd.DataFrame, opens: pd.DataFrame, *, members: pd.DataFrame
                   h.returns, h.ok) for h in parts]
     shifted = [_all_shifts(h, True) for h in away]
     _, null = _real_and_null(shifted, shuffles, seed)
-    size = 2 * _POWER * float(null.std())
+    size = 2 * _POWER * float(np.nanstd(null))
     planted = [_Half(h.held, h.returns + size * (h.held & h.ok), h.ok) for h in away]
     real, planted_null = _real_and_null([_all_shifts(h, True) for h in planted], shuffles, seed)
     planted_p = _p(real, planted_null, 1.0, _distinct(parts))
@@ -273,13 +275,23 @@ def _delay(held: np.ndarray) -> np.ndarray:
     return np.vstack([np.zeros((1, held.shape[1]), dtype=bool), held[:-1]])
 
 
-def _entries(held: np.ndarray) -> np.ndarray:
-    return held & ~_delay(held)
+def _entries(h: _Half) -> np.ndarray:
+    """The first scored day of each unbroken holding.
+
+    A holding that starts before the name has a usable return still pays, on its first scored day,
+    and a gap in the prices part way through does not make it pay twice.
+    """
+    out = np.zeros_like(h.held)
+    paid = np.zeros(h.held.shape[1], dtype=bool)
+    for t in range(len(h.held)):
+        out[t] = h.held[t] & h.ok[t] & ~paid
+        paid = h.held[t] & (paid | out[t])
+    return out
 
 
 def _charge(h: _Half, cost_bps: float) -> _Half:
-    """The whole round trip is charged on the first day of each holding."""
-    return _Half(h.held, h.returns - cost_bps / _BPS * (_entries(h.held) & h.ok), h.ok)
+    """The whole round trip is charged on the first scored day of each holding."""
+    return _Half(h.held, h.returns - cost_bps / _BPS * _entries(h), h.ok)
 
 
 def _all_shifts(h: _Half, by_day: bool) -> _Shifts:
@@ -319,7 +331,7 @@ def _real_and_null(shifted: Sequence[_Shifts], shuffles: int, seed: int) -> tupl
     pick = [rng.integers(MIN_SHIFT, len(s.total) - MIN_SHIFT + 1, shuffles) for s in shifted]
     null = _combine(shifted, pick)
     real = _combine(shifted, [np.array([0])] * len(shifted))[0]
-    return float(real), null[np.isfinite(null)]
+    return float(real), null
 
 
 def _distinct(parts: Sequence[_Half]) -> int:
@@ -330,8 +342,13 @@ def _distinct(parts: Sequence[_Half]) -> int:
 
 
 def _p(real: float, null: np.ndarray, sign: float, distinct: int) -> float:
-    """Never below what the number of different shifts can support."""
-    beaten_by = int((sign * null >= sign * real).sum())
+    """Never below what the number of different shifts can support.
+
+    A shift with no figure counts as doing better, so gaps can only make a result look worse.
+    """
+    if not np.isfinite(real):
+        raise ValueError("the effect cannot be worked out, so it has no p")
+    beaten_by = int((np.isnan(null) | (sign * null >= sign * real)).sum())
     return max((1 + beaten_by) / (1 + len(null)), 1 / (1 + distinct))
 
 
@@ -351,5 +368,5 @@ def _effect(parts: Sequence[_Half], by_day: bool, before_costs: Sequence[_Half] 
         return float("nan")
     out = total / weight
     if parts[0].held.shape[1] == 1:
-        out -= rest / rest_n if rest_n else 0.0
+        out -= rest / rest_n if rest_n else float("nan")
     return out * _BPS

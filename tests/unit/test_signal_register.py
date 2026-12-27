@@ -70,6 +70,16 @@ def test_broken_tables_stop_everything(tmp_path: Path):
         read_register(tmp_path)
 
 
+def test_rows_cut_off_from_their_table_are_never_dropped(tmp_path: Path):
+    lane = tmp_path / "one.md"
+    for text in (HEAD + row("A1", "0.04") + "\n" + row("A2", "0.9") + row("A3", "0.9"),
+                 HEAD + row("A1", "0.04") + row("A2", "0.9").lstrip("| "),
+                 "| lane | notes |\n|---|---|\n" + HEAD + row("A1", "0.04")):
+        lane.write_text(text, encoding="utf-8")
+        with pytest.raises(RegisterError, match="one.md:"):
+            read_register(tmp_path)
+
+
 def test_the_command(tmp_path: Path, capsys):
     path = Path(__file__).resolve().parents[2] / "scripts" / "signal_luck.py"
     spec = importlib.util.spec_from_file_location("signal_luck", path)

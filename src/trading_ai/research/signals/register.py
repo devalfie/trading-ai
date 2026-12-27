@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 RATE = 0.10
+_PIPE = re.compile(r"(?<!\\)\|")
 _NUMBER = re.compile(r"(?:below |under |[<~≈] ?)?(\d*\.?\d+(?:e-\d+)?)(?!\.?\w|%)", re.IGNORECASE)
 
 
@@ -83,7 +84,7 @@ def read_register(folder: Path) -> list[Idea]:
 
 
 def _cells(line: str) -> list[str]:
-    return [c.strip().replace(r"\|", "|") for c in re.split(r"(?<!\\)\|", line.strip())[1:-1]]
+    return [c.strip().replace(r"\|", "|") for c in _PIPE.split(line.strip())[1:-1]]
 
 
 def _read_file(path: Path) -> list[Idea]:
@@ -91,20 +92,24 @@ def _read_file(path: Path) -> list[Idea]:
     columns: dict[str, int] | None = None
     for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.lstrip().startswith("|"):
+            if len(_PIPE.findall(line)) > 2:
+                raise RegisterError(f"{path.name}:{n}: a table row must start with '|'")
             columns = None
             continue
         cells = _cells(line)
         if columns is None:
             heads = [c.lower() for c in cells]
-            if heads and heads[0] == "#":
-                columns = {}
-                for key, start in (("id", "#"), ("idea", "idea"), ("variants", "variants"),
-                                   ("p", "p ("), ("result", "result")):
-                    match = [i for i, h in enumerate(heads) if h.startswith(start)]
-                    if len(match) != 1:
-                        raise RegisterError(f"{path.name}:{n}: expected one '{start}' column")
-                    columns[key] = match[0]
-                width = len(cells)
+            if not heads or heads[0] != "#":
+                raise RegisterError(f"{path.name}:{n}: a table row with no '#' heading above it. "
+                                    "Is there a blank line inside the table?")
+            columns = {}
+            for key, start in (("id", "#"), ("idea", "idea"), ("variants", "variants"),
+                               ("p", "p ("), ("result", "result")):
+                match = [i for i, h in enumerate(heads) if h.startswith(start)]
+                if len(match) != 1:
+                    raise RegisterError(f"{path.name}:{n}: expected one '{start}' column")
+                columns[key] = match[0]
+            width = len(cells)
             continue
         if all(set(c) <= set("-: ") for c in cells):
             continue

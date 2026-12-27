@@ -17,6 +17,7 @@ from trading_ai.research.signals import (
     self_check,
 )
 from trading_ai.research.signals import panel as panel_module
+from trading_ai.research.signals.scoring import _p
 
 HALVES = (("2006-01-02", "2006-12-29"), ("2021-01-04", "2021-12-31"))
 DAYS = pd.DatetimeIndex([d for a, b in HALVES for d in pd.bdate_range(a, b, tz="UTC")])
@@ -144,6 +145,50 @@ def test_missing_prices_are_left_out():
     opens.iloc[100:120, 2] = np.nan
     out = score_signals(signals(5, 0.1), opens, "plus", hold=3, halves=HALVES)
     assert np.isfinite([out.by_day.effect, out.by_day.p, out.by_holding.effect]).all()
+
+
+def flat_holding(gap: slice) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """One five-day holding in each half, flat prices, S0 not a member during ``gap``."""
+    held = pd.DataFrame(False, index=DAYS, columns=["S0", "S1"])
+    members = pd.DataFrame(True, index=DAYS, columns=held.columns)
+    for start in (40, 301):
+        held.iloc[start:start + 5, 0] = True
+        members.iloc[start + gap.start:start + gap.stop, 0] = False
+    return held, opens_from(np.zeros((len(DAYS), 2))), members
+
+
+@pytest.mark.parametrize("gap,days", [
+    (slice(0, 0), 5),    # no gap
+    (slice(0, 1), 4),    # joins on the second day: still pays
+    (slice(2, 3), 4),    # a gap part way through: pays once, not twice
+])
+def test_each_holding_pays_its_costs_exactly_once(gap, days):
+    held, opens, members = flat_holding(gap)
+    out = score_held(held, opens, "plus", halves=HALVES, members=members, cost_bps=14)
+    assert out.entries == (1, 1) and out.days_held == (days, days)
+    assert out.by_day.net == pytest.approx(-14 / days, abs=1e-6)
+    assert out.by_holding.net == pytest.approx(-14 / days, abs=1e-6)
+
+
+def test_buying_again_after_selling_pays_again():
+    held, opens, members = flat_holding(slice(0, 0))
+    held.iloc[42, 0] = held.iloc[303, 0] = False
+    out = score_held(held, opens, "plus", halves=HALVES, members=members)
+    assert out.entries == (2, 2)
+
+
+def test_held_on_every_scored_day_is_refused():
+    opens = opens_from(noise(1))
+    opens.iloc[100:110] = np.nan
+    held = opens.notna() & opens.shift(-1).notna()
+    with pytest.raises(ValueError, match="nothing to compare"):
+        score_held(held, opens, "plus", halves=HALVES)
+
+
+def test_a_missing_effect_has_no_p_and_missing_shifts_count_against():
+    with pytest.raises(ValueError, match="no p"):
+        _p(float("nan"), np.zeros(9), 1.0, 1000)
+    assert _p(1.0, np.array([0.0] * 5 + [np.nan] * 4), 1.0, 1000) == pytest.approx(0.5)
 
 
 def test_the_same_seed_gives_the_same_answer():
