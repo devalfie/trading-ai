@@ -15,6 +15,16 @@ The account is in dollars, so these include the exchange rate.
 - **Level with** cash in a UK account at Bank Rate: engine +0.02%, other +0.01%. Too early to say: 1 trading days, at least 40 needed.
 - **Behind** an S&P 500 fund in pounds plus that cash, with the same worst drop (100% in the fund): engine +0.02%, other +0.44%. Too early to say: 1 trading days, at least 40 needed.
 
+## With interest on idle cash
+
+Interest is not trading profit. It is shown here only, and no score, comparison or proof on this page counts it.
+
+- Trading alone: +0.00%
+- Interest on idle cash: -0.01% (95% of the account on average, at the T-bill fund's return after costs)
+- Together: -0.01%, over 1 trading days. All of it in T-bills: -0.01%
+
+The built-in paper account pays this. Alpaca's paper account does not, and it is not confirmed that a UK customer can get it at Alpaca.
+
 ## Lists on trial
 
 Followed by the same engine, for the record only: never traded, not scored below and no part of the real-money proof. Dollar returns.
@@ -47,4 +57,4 @@ Intervals are 95%. Sharpe is measured over T-bills.
 - rsi_reversion_14: too few days (1) to say anything.
 - sma_trend_200: too few days (1) to say anything.
 - tsmom_12_1: too few days (1) to say anything.
-- Fills are modelled (next open plus costs). Idle cash in engine arms earns nothing.
+- Fills are modelled (next open plus costs). Idle cash in engine arms earns nothing in every figure except the section on interest.
