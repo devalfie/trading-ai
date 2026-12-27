@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.engine import Engine
 
+from trading_ai.portfolio.cash_sweep import SweepConfig
 from trading_ai.research.forward.arms import (
     PICKERS,
     WIDE,
@@ -63,6 +64,21 @@ class Yardstick:
     beat: tuple[int, int] | None = None       # random pickers beaten, of how many
 
 
+@dataclass(frozen=True)
+class IdleCash:
+    """What the engine's idle cash would have earned, kept apart from its trading."""
+
+    days: int
+    idle: float                               # average share of the account swept
+    trading: float                            # total return of the engine alone
+    together: float                           # the same with interest added
+    tbills: float                             # all the money in the T-bill fund
+
+    @property
+    def interest(self) -> float:
+        return self.together - self.trading
+
+
 @dataclass
 class Report:
     chain: ChainReport
@@ -77,6 +93,7 @@ class Report:
     engine_days: int = 0
     pounds: list[Yardstick] = field(default_factory=list)
     trials: list[str] = field(default_factory=list)     # one line per list on trial
+    idle: IdleCash | None = None
 
 
 def _quantiles(values: np.ndarray) -> Interval:
@@ -183,6 +200,42 @@ def yardsticks(records: Sequence[DayRecord], book: Book,
     if cash is not None:
         out.append(against("leaving the money in T-bills", mine, cash))
     return out
+
+
+def idle_cash(book: Book, sweep: SweepConfig | None = None) -> IdleCash | None:
+    """
+    The champion's idle cash at the T-bill fund's return, on the terms of the
+    paper account's sweep: part kept back, a cost on every change, and nothing
+    for cash spent that day. Worked out from the record; nothing is stored, and
+    no score, yardstick or proof uses it.
+    """
+    sweep = sweep or SweepConfig()
+    champion, fund = book.accounts.get(ENGINE), book.accounts.get("tbill")
+    if champion is None or fund is None or len(champion.curve) < 2:
+        return None
+    mine = pd.Series(dict(champion.curve)).pct_change().dropna()
+    bills = pd.Series(dict(fund.curve)).pct_change().reindex(mine.index).fillna(0.0)
+    free = 1 - np.array([0.0, *champion.invested]) - sweep.reserve_pct
+    free = np.maximum(free, 0.0)              # at each close, from the first record on
+    earning = np.minimum(free[:-1], free[1:])
+    # The fund's own first purchase is already charged in its first return.
+    costs = np.abs(np.diff(free)) * sweep.cost_bps / 10_000
+    both = mine + earning * bills.to_numpy() - costs
+    return IdleCash(len(mine), float(earning.mean()), float((1 + mine).prod() - 1),
+                    float((1 + both).prod() - 1), float((1 + bills).prod() - 1))
+
+
+def idle_lines(i: IdleCash) -> list[str]:
+    return ["## With interest on idle cash", "",
+            "Interest is not trading profit. It is shown here only, and no score, comparison "
+            "or proof on this page counts it.", "",
+            f"- Trading alone: {_pct(i.trading)}",
+            f"- Interest on idle cash: {_pct(i.interest)} ({i.idle:.0%} of the account on "
+            "average, at the T-bill fund's return after costs)",
+            f"- Together: {_pct(i.together)}, over {i.days} trading days. All of it in T-bills: "
+            f"{_pct(i.tbills)}", "",
+            "The built-in paper account pays this. Alpaca's paper account does not, and it is "
+            "not confirmed that a UK customer can get it at Alpaca.", ""]
 
 
 @dataclass(frozen=True)
@@ -353,7 +406,8 @@ def build(engine: Engine, calendar: MarketCalendar | None = None) -> Report:
                   yardsticks(records, book, calendar),
                   champion.trades if champion else 0,
                   len(champion.curve) - 1 if champion else 0,
-                  pound_yardsticks(records, book), trial_lines(records, book))
+                  pound_yardsticks(records, book), trial_lines(records, book),
+                  idle_cash(book))
 
 
 def _pct(x: float) -> str:
@@ -377,6 +431,8 @@ def markdown(rep: Report) -> str:
         lines += ["## In pounds", "",
                   "The account is in dollars, so these include the exchange rate.", "",
                   *[_compare(y) for y in rep.pounds], ""]
+    if rep.idle:
+        lines += idle_lines(rep.idle)
     if rep.trials:
         lines += ["## Lists on trial", "",
                   "Followed by the same engine, for the record only: never traded, not scored "
@@ -410,5 +466,5 @@ def markdown(rep: Report) -> str:
     if mixed:
         lines.append(f"- The record mixes several configurations: {', '.join(mixed)}.")
     lines.append("- Fills are modelled (next open plus costs). Idle cash in engine arms earns "
-                 "nothing.")
+                 "nothing in every figure except the section on interest.")
     return "\n".join(lines)
