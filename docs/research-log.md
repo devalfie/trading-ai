@@ -1171,3 +1171,35 @@ with all prices multiplied by 1 + 3e-13.
   gate's ceilings (1e-6 slack) and quantity rounding down to 4 decimals.
 - Not changed: `scripts/benchmark.py`'s pass/fail compares drawdowns with no tolerance, so it can
   print FAIL for a difference in the ninth decimal.
+
+## S-01 — New signals from four directions, one shared count of luck, 2026-12-27
+
+- Question: does any new kind of signal predict prices well enough to help the engine? Four lanes
+  registered 52 ideas before testing them: how prices move (12, plus 5 scheduled events), market-wide
+  warning signs (12), company data (10), and news and public attention (12, plus one second setting
+  of a price idea).
+- Method: tuning years only (to 2008, and 2019-22); fills at the next open or later; 14 bps a round
+  trip where costs apply; p from random date shifts. No holdout or reserved year was opened, and no
+  engine code changed. Pass marks: a 10% false-discovery rate over all 52, the expected sign in both
+  halves by day and by holding, and half the effect left after one more day.
+- **State: 32 finished, 20 not run yet. No finished idea passes.**
+
+| Lane | Finished | Best results | Verdict |
+|---|---|---|---|
+| Price moves | 13 of 13 | Volatility burst: p 0.0011 after two settings, but the sign reverses when each holding counts equally. Lagging the leaders: p 0.008, +0.8 bp a day against 1.4 bp of costs, and mostly dip buying (A-03, A-04) | dropped |
+| Scheduled events (SPY) | 5 of 5 | Around Fed decisions: p 0.05; +40 bp an event after costs in 2001-08, -23 in 2019-22. Before holidays: p 0.16, the gain only pays the costs | dropped |
+| Market warnings (SPY) | 9 of 12 | Best p 0.32 (MOVE, bond-market fear), with opposite signs in the two halves | finished ones dropped |
+| Company data | 5 of 10 | Run-up before results: p 0.089, under half left after one more day. Drift after good news: p 0.14, +1.2 bp a day | finished ones dropped |
+| News and attention | 0 of 12 | none yet | not finished |
+
+- Not run: credit spread, futures positioning and put/call ratio; insider trades, accounts trouble
+  and short selling; every news and Wikipedia idea. Ten of these wait for sites this environment
+  blocks. Stocks joining the S&P 500 were never registered: no official announcement dates were found.
+- Limits: company-data ideas 1 to 5 use today's index members, so failed companies are missing. The
+  rarer price signals could hide an effect under about 5 to 8 bp a day. Company-data and
+  market-warning p values used shifts of 20 days or more, the others 30.
+- Two traps found. An average that weights every day equally can be made by a few names on quiet
+  days. Date shifts too close to the real date contain the signal's own move: this alone moved the
+  volatility burst from p 0.015 to 0.0005 for one setting.
+- Tool: `trading_ai.research.signals`, `scripts/signal_luck.py`, docs/signal-testing.md. It gives the
+  same effects as the scripts first used for the price and event ideas.

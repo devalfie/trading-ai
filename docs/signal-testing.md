@@ -1,0 +1,75 @@
+# Testing a signal idea
+
+Every signal idea is scored by the same code, `trading_ai.research.signals`, so results from
+different people can be compared and pooled. Prices are not in this repository
+(see [price-corpus.md](price-corpus.md)).
+
+## 1. Write the idea down first
+
+Add a row to your own file in the shared register (`/mnt/project-files/research/register/`)
+before looking at any result: the idea, the expected direction ("plus" or "minus"), when the data
+is really known, and how many settings you will try.
+
+## 2. Score it
+
+```python
+from trading_ai.research.signals import (
+    future_leaks, hold_after, members_panel, score_signals, self_check)
+
+panel = members_panel("stocks_2019", "2020-02-03", "2022-12-30")   # one half
+opens = panel.prices["open"]
+
+def make_signals(prices):                      # True where the signal fires at that day's close
+    volume = prices["volume"]
+    return volume > 3 * volume.rolling(50).median().shift(1)
+
+assert future_leaks(make_signals, panel.prices) == 0
+half = (("2020-02-03", "2022-12-30"),)
+score = score_signals(make_signals(panel.prices), opens, "plus", hold=10,
+                      members=panel.members, halves=half)
+print(score.register_cells())                  # paste into the row: p, then the result
+print(self_check(hold_after(make_signals(panel.prices), 10), opens,
+                 members=panel.members, halves=half))
+```
+
+Use both halves for a real test: reindex the two panels to the same columns (members with
+`fill_value=False`), join them with `pd.concat`, and leave `halves` at its default. The example
+uses one half to stay short.
+
+For dates known in advance, such as Fed meetings, build the held days yourself and use
+`score_held`. For anything worked out from prices use `score_signals`, which enforces the lag.
+
+## What the score contains
+
+| Figure | Meaning |
+|---|---|
+| `by_day` | average return a day held, each day counting the same |
+| `by_holding` | the same, each name held on each day counting the same |
+| `effect` | bps a day. Several symbols: over the members' average. One symbol: over its other days |
+| `extra_lag` | the effect if everything is done one trading day later |
+| `net` | after 14 bps a round trip, charged when a holding starts. None for "minus" ideas |
+| `p` | share of random date shifts, each 30 days or more, that do at least as well |
+| `detectable` | an effect this size would be found about 80% of the time. Smaller ones can be missed |
+
+`right_sign`, `survives_lag` and `pays_costs` apply the project's pass marks to both averages.
+The two averages can disagree. On 27 December 2026 a volatility signal looked strong by day
+(p 0.0005) and had the wrong sign by holding, because a few names on quiet days made the score.
+
+It refuses 2009-18 and 2023 onward, which are kept unseen for final checks, and it refuses a lag
+of zero.
+
+`self_check` plants an effect the test should find and scores random dates it should not. Run it
+once for each new kind of holding pattern.
+
+## 3. Allow for luck across all ideas
+
+```bash
+python scripts/signal_luck.py
+```
+
+This reads every file in the register and applies the Benjamini-Hochberg rule at a 10%
+false-discovery rate. Unfinished ideas count towards the total as if they had failed. A row it
+cannot read stops the command, because skipping one would lower the bar.
+
+Clearing this rule is only the first step. The command does not read the signs, the lag or the
+costs, so check those in the row.
