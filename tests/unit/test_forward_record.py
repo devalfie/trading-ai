@@ -522,3 +522,71 @@ def test_a_lost_day_is_named_by_the_next_record(db, monkeypatch):
         record(db, monkeypatch, d1, FakeProvider(), now=next_open(CAL, d1) + timedelta(minutes=1))
     assert record(db, monkeypatch, d1, FakeProvider()).lost == ()
     assert record(db, monkeypatch, d3, FakeProvider()).lost == (dates("2026-03-03", 1)[0],)
+
+
+# ── interest on idle cash ─────────────────────────────────────
+
+def _champion_and_bills(weights, bill=1.0002, move=1.01):
+    """A champion holding X at ``weights`` beside a T-bill account, one record a day."""
+    days = dates("2026-03-02", len(weights))
+    out = []
+    for i, (day, weight) in enumerate(zip(days, weights, strict=True)):
+        orders = [{"symbol": "X", "weight": weight}] if i == 0 or weight != weights[i - 1] else []
+        x, b = 100 * move ** i, 100 * bill ** i
+        out.append(DayRecord(day, evening(day), {
+            "champion": {"cost_bps": 7.0, "orders": orders},
+            "tbill": {"cost_bps": 2.0, "orders": [{"symbol": "SGOV", "weight": 1.0}] if not i else []},
+        }, {"X": [[day.isoformat(), x / move, x / move, x]],
+            "SGOV": [[day.isoformat(), b / bill, b / bill, b]]}))
+    return out
+
+
+def test_idle_cash_interest_matches_the_paper_accounts_own_sweep():
+    from trading_ai.brokers.paper import PaperBroker
+    from trading_ai.portfolio.cash_sweep import CashSweep
+
+    n = 60
+    idle = report.idle_cash(replay(_champion_and_bills([0.0] * n), CAL))
+    broker = PaperBroker(initial_capital=100_000.0)
+    broker.connect()
+    fund = pd.Series([100 * 1.0002 ** i for i in range(n)],
+                     index=pd.DatetimeIndex(dates("2026-03-02", n)))
+    today = [0]
+    sweep = CashSweep(broker, lambda: fund.iloc[:today[0] + 1])
+    for i in range(n):
+        today[0] = i
+        sweep.accrue()
+    assert idle.trading == 0.0
+    # The sweep leaves its own interest out until it adds up to half a percent.
+    assert idle.together == pytest.approx(broker.get_account().equity / 100_000 - 1, rel=0.01)
+
+
+def test_invested_money_earns_no_interest_and_trading_is_left_alone():
+    records = _champion_and_bills([0.0] * 10 + [0.6] * 10)
+    book = replay(records, CAL)
+    idle = report.idle_cash(book)
+    assert idle.trading == pytest.approx(book.accounts["champion"].equity - 1)
+    assert 0 < idle.interest < idle.tbills
+    assert 0.35 < idle.idle < 0.95
+    full = report.idle_cash(replay(_champion_and_bills([1.0] * 20), CAL))
+    assert full.idle == 0.0 and full.interest <= 0      # only the cost of leaving the fund
+
+
+def test_report_keeps_interest_apart_from_every_score(db, monkeypatch):
+    provider = FakeProvider()
+    for d in dates("2026-01-05", 45):
+        record(db, monkeypatch, d, provider, [BUILTINS["champion"]])
+    rep = report.build(db, CAL)
+    champion = next(s for s in rep.scores if s.name == "champion")
+    text_ = report.markdown(rep)
+    assert "## With interest on idle cash" in text_
+    assert rep.idle.trading == pytest.approx(champion.total_return)
+    monkeypatch.setattr(report, "idle_cash", lambda book: None)
+    without = report.build(db, CAL)
+    assert "## With interest" not in report.markdown(without)
+    assert without.scores == rep.scores and without.yardsticks == rep.yardsticks
+    assert without.pounds == rep.pounds
+
+
+def test_no_interest_line_before_there_is_a_day_to_pay():
+    assert report.idle_cash(replay(_champion_and_bills([0.0]), CAL)) is None
