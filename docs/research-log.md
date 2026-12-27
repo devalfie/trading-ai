@@ -1293,3 +1293,27 @@ mostly companies since bought or closed, which flatters the cheap lists. The
 replay checks stops daily for part and whole shares alike, so it does not measure
 what a stop left at the broker is worth with the laptop off. 2009-17 and the
 reserved years were not traded.
+
+## R-15 — Per-trade cap 5% against 7.5%, re-measured, 2026-12-27
+
+Main 958a498, pinned versions, after the rounding and daytime-stop fixes. Two variants, one run each.
+Pass mark fixed before any result: worst fall shallower in at least 7 of 9 tuning cells and 9 of 13
+foreign cases, mean yearly return at most 0.05 points lower. No HOLDOUT, no 2023 onward. Each pair is
+7.5%, then 5%.
+
+| set | return a year | mean worst fall | fall shallower | Sharpe | return per unit of fall |
+|---|---|---|---|---|---|
+| 9 tuning cells | +0.23%, +0.19% | -3.85%, -3.07% | 8 of 9 | 0.12, 0.16 | 0.059, 0.062 |
+| the 8 where no breaker latched | +0.45%, +0.27% | -3.46%, -2.46% | 8 of 8 | 0.19, 0.18 | 0.129, 0.108 |
+| 13 foreign cases, pounds, over cash | -0.09%, -0.06% | -0.56%, -0.35% | 13 of 13 | -0.24, -0.24 | -0.168, -0.170 |
+| 12 lists of 20 random S&P stocks (shown, not judged) | -0.43%, -0.25% | -6.62%, -4.81% | 12 of 12 | -0.16, -0.11 | -0.065, -0.052 |
+
+- **It meets the mark, but only because of one cell.** In stocks 2020-22 the 7.5% run lost 3.61% on
+  24 February 2020, the daily breaker latched, and it stopped at 13 trades; the 5% run made 188.
+  Without that cell 5% earns 0.18 points a year less, beyond the 0.05 allowed.
+- The breaker latched in 1 of 34 runs at 7.5% and in none at 5%.
+- Where the engine makes money 5% makes less; where it loses 5% loses less. That is scale, not skill.
+- On the random lists 5% made more trades (1,554 against 1,447). The cause was not traced.
+
+**Verdict: less risk for less money, not a better engine.** The default stays 7.5%; the size of fall to
+accept is Alfie's choice. Script and full tables: project files `research/cap-retest/`.
