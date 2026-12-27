@@ -1135,3 +1135,119 @@ an always-on laptop:
 | 10 years | $15,244 | $2,567 |
 
 tech4 is four shares chosen with hindsight, so its column is the generous one.
+
+## R-11 — Rounding decided some trades, so a pandas patch version moved the benchmark, 2026-12-24
+
+On one commit, TUNE gave Sharpe 0.63 on pandas 3.1.2 (pinned) and 0.51 on 3.0.5. Signals matched to
+1e-9 on every day. The first different order was GOOG on 2005-06-03: the risk manager refused it
+with "Risk/reward 1.5:1 < minimum 1.5:1". The sideways, high-volatility and unknown regimes build
+exits at exactly 1.5, and `(atr*3)/(atr*2)` rounds to 1.4999999999999998 for 7-16% of ATR values,
+so the last bit of the ATR decided the trade. About a quarter of TUNE buy signals that pass the
+confidence floor are in those regimes (170 of 695).
+
+Fix: the check allows 1e-9 of rounding (1.49 and 1.499999 are still refused).
+
+| TUNE | pandas 3.0.5 | pandas 3.1.2 |
+|---|---|---|
+| before | 0.51, 104 trades | 0.63, 103 trades |
+| after | 0.55, 105 trades | 0.55, 105 trades |
+
+The fixed figure sits between the two old ones: the pinned version's 0.63 was partly luck in which
+trades rounding refused. Earlier scores in this log include the same coin flips. No holdout run.
+
+## R-12 — Limits and stops at exactly their level, 2026-12-24
+
+After R-11, every comparison the engine trades on was read for the same fault, and replays were run
+with all prices multiplied by 1 + 3e-13.
+
+- Two safety faults, both only when a value sits exactly on its level. A loss of exactly 2% (or 5%)
+  in whole cents computes below the limit for 40-48% of starting balances, so the breaker did not
+  trip. A price nudged by 1e-13 past an exact stop level did not sell.
+- Fix: a limit counts as reached within 1e-9, and a stop counts as crossed within 1e-12 of its
+  price, always towards stopping or selling. Live and replay use the same rule.
+- TUNE is unchanged (0.55, 105 trades): neither happens in that replay.
+- TUNE nudged: the same 210 orders.
+- Left alone, rounding can only make them stricter or the gap is allowed on purpose: the order
+  gate's ceilings (1e-6 slack) and quantity rounding down to 4 decimals.
+- Not changed: `scripts/benchmark.py`'s pass/fail compares drawdowns with no tolerance, so it can
+  print FAIL for a difference in the ninth decimal.
+
+## R-13 — Removing four parts of the score together, 2026-12-27
+
+R-10 found the volume score, momentum score, agreement shrink and volatility veto each removable
+alone. Removing all four at once, on main 958a498 with the pinned versions, pass mark fixed first:
+
+| nine tuning periods, mean | today | all four removed | today, confidence floor 0.45 (same trade count) |
+|---|---|---|---|
+| Sharpe | 0.12 | 0.16 | 0.11 |
+| worst fall | -3.85% | -4.22% | -3.96% |
+| trades | 485 | 643 | 636 |
+
+**Verdict: failed, nothing changed.** Lower in 5 of 9 periods (3 allowed) and a deeper mean fall.
+Passing one at a time did not mean they pass together. No unseen years were looked at.
+
+## S-01 — New signals from four directions, one shared count of luck, 2026-12-27
+
+- Question: does any new kind of signal predict prices well enough to help the engine? Four lanes
+  registered 52 ideas before testing them: how prices move (12, plus 5 scheduled events), market-wide
+  warning signs (12), company data (10), and news and public attention (12, plus one second setting
+  of a price idea).
+- Method: tuning years only (to 2008, and 2019-22); fills at the next open or later; 14 bps a round
+  trip where costs apply; p from random date shifts. No holdout or reserved year was opened, and no
+  engine code changed. Pass marks: a 10% false-discovery rate over all 52, the expected sign in both
+  halves by day and by holding, and half the effect left after one more day.
+- **State: 32 finished, 20 not run yet. No finished idea passes.**
+
+| Lane | Finished | Best results | Verdict |
+|---|---|---|---|
+| Price moves | 13 of 13 | Volatility burst: p 0.0011 after two settings, but the sign reverses when each holding counts equally. Lagging the leaders: p 0.008, +0.8 bp a day against 1.4 bp of costs, and mostly dip buying (A-03, A-04) | dropped |
+| Scheduled events (SPY) | 5 of 5 | Around Fed decisions: p 0.05; +40 bp an event after costs in 2001-08, -23 in 2019-22. Before holidays: p 0.16, the gain only pays the costs | dropped |
+| Market warnings (SPY) | 9 of 12 | Best p 0.32 (MOVE, bond-market fear), with opposite signs in the two halves | finished ones dropped |
+| Company data | 5 of 10 | Run-up before results: p 0.089, under half left after one more day. Drift after good news: p 0.14, +1.2 bp a day | finished ones dropped |
+| News and attention | 0 of 12 | none yet | not finished |
+
+- **Rules changed after a result was seen.** The volatility burst first scored p 0.030 after two
+  settings, under the rules fixed beforehand (any date shift, days weighted equally). Two rules were
+  added after that, because of what it showed: shifts of 30 days or more, which took it to 0.0011 and
+  over the pooled bar of 0.0019, and the expected sign by holding as well, which it fails. It stays
+  dropped because the engine holds single stocks, and the typical flagged stock went the wrong way
+  in both halves.
+- Not run: credit spread, futures positioning and put/call ratio; insider trades, accounts trouble
+  and short selling; every news and Wikipedia idea. Ten of these wait for sites this environment
+  blocks. Stocks joining the S&P 500 were never registered: no official announcement dates were found.
+- Limits: company-data ideas 1 to 5 use today's index members, so failed companies are missing. The
+  rarer price signals could hide an effect under about 5 to 8 bp a day. Company-data and
+  market-warning p values used shifts of 20 days or more, the others 30.
+- Two traps found. An average that weights every day equally can be made by a few names on quiet
+  days. Date shifts too close to the real date contain the signal's own move: this alone moved the
+  volatility burst from p 0.015 to 0.0005 for one setting.
+- Tool: `trading_ai.research.signals`, `scripts/signal_luck.py`, docs/signal-testing.md. It gives the
+  same effects as the scripts first used for the price and event ideas.
+
+## R-14 — Buying only while market fear is falling, put on trial on new days, 2026-12-27
+
+On the tuning periods, buying only while the VIX (the US market's "fear index") closed below its
+20-day average lifted the mean Sharpe from 0.12 to 0.30 on main 099d855 and beat six shifted-date
+controls. It was not adopted: the gain went when the reading was one day old (0.07), and the ETF
+suite's worst fall was slightly deeper. Days that have not happened yet can settle it, so the
+forward record now follows a pair, record only. Neither trades, and no engine setting changed.
+
+- **The pair.** `wide` is today's champion on 22 stocks. `wide_calm` is the same, buying only when
+  that day's VIX close is strictly below the mean of the last 20 closes, today's included. Sells are
+  never blocked. Both are written on the same days from the same prices, or not at all.
+- **The list** (frozen): the two stocks in each of Yahoo's 11 sectors with the most dollar volume
+  from 1 Jul to 30 Sep 2026, among NYSE and Nasdaq stocks worth over $20bn, reporting in dollars and
+  trading since before 1 Jul 2024. It was picked with today's knowledge, so judge the difference
+  between the two, not either one's return.
+- **A day is left out** if the VIX has no bar for it, or less than an hour has passed since the
+  stock close. Only the yes or no is stored, never the VIX value.
+- **No verdict before** 252 paired days and 100 buys by `wide`. The rule may be adopted only if a
+  97.5% block-bootstrap interval of the mean daily difference, `wide_calm` minus `wide`, lies above
+  zero, at that first look or at a second and last one at 504 days. There are two looks, so each is
+  stricter than a single 95% test. If neither passes, it is not proven and stays off.
+- **What to expect.** The tuning periods say this will probably end as not proven. The daily
+  difference is noisy (0.05% to 0.4% of equity) and small, and the periods would have needed from
+  about 3,400 to millions of days to show it. After 504 days only an edge of a few percent a year
+  would be visible.
+- **Watch for** a replay that hits the drawdown circuit breaker: it stays paused, and that arm then
+  stops teaching anything.

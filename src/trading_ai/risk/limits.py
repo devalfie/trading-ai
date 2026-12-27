@@ -343,10 +343,10 @@ class CircuitBreaker:
             if s.tripped:
                 return None
             reason = None
-            if s.daily_loss_pct >= self.limits.daily_loss_limit_pct:
+            if policy.reached(s.daily_loss_pct, self.limits.daily_loss_limit_pct):
                 reason = (f"daily loss {s.daily_loss_pct:.2%} reached limit "
                           f"{self.limits.daily_loss_limit_pct:.2%}")
-            elif s.drawdown_pct >= self.limits.max_drawdown_pct:
+            elif policy.reached(s.drawdown_pct, self.limits.max_drawdown_pct):
                 reason = (f"drawdown {s.drawdown_pct:.2%} reached limit "
                           f"{self.limits.max_drawdown_pct:.2%}")
             if reason:

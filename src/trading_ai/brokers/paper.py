@@ -325,8 +325,10 @@ class PaperBroker(AbstractBroker):
         else:
             actual_price = fill_price - slippage_amount
 
-        notional   = actual_price * fill_qty
-        commission = self._commission.calculate(notional)
+        # The database keeps 8 decimals. Use the same figures here, or cash slowly
+        # drifts from what the stored fills add up to on orders of many shares.
+        actual_price = round(actual_price, 8)
+        commission   = round(self._commission.calculate(actual_price * fill_qty), 8)
 
         fill = Fill(
             order_id   = order.order_id,

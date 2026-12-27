@@ -396,3 +396,64 @@ def test_a_trial_without_prices_does_not_lose_the_day(db, monkeypatch):
                     [BUILTINS["champion"]], spread=("MSFT", "GONE"))
     assert result.trials == {} and "champion" in result.orders
     assert recorder.load_records(db)[0].trials == {}
+
+
+# ── the VIX pair on trial ─────────────────────────────────────
+
+def _vix(path) -> pd.DataFrame:
+    close = np.asarray(path, dtype=float)
+    return pd.DataFrame({"open": close, "high": close, "low": close, "close": close,
+                         "volume": 0.0}, index=pd.DatetimeIndex(DAYS))
+
+
+def test_calm_means_below_its_own_20_day_average():
+    close = [20.0] * 20 + [19.0, 25.0, 25.0]
+    frame = _vix(close + [25.0] * (len(DAYS) - len(close)))
+    tape = {"X": frame}
+    calm = recorder.calm_days(frame.drop(frame.index[21]), tape)
+    days = [d.date() for d in DAYS[:23]]
+    assert not calm[days[18]] and not calm[days[19]]   # too little history, then level
+    assert calm[days[20]]
+    assert calm[days[21]]                              # no reading: the last one stands
+    assert not calm[days[22]]
+
+
+def test_vix_pair_holds_back_only_the_gated_list_and_stores_no_prices(db, monkeypatch,
+                                                                      tmp_path):
+    plain = create_engine(f"sqlite:///{tmp_path / 'plain.db'}")
+    tsmom = [Candidate("champion", strategies=BUILTINS["tsmom_12_1"].strategies)]
+    provider = FakeProvider()
+    provider.frames["^VIX"] = _vix(np.linspace(10, 30, len(DAYS)))     # always rising
+    for d in dates("2026-02-02", 4):
+        record(plain, monkeypatch, d, FakeProvider(), tsmom)
+        result = record(db, monkeypatch, d, provider, tsmom, wide=("MSFT", "NVDA"))
+    with_pair, without = recorder.load_records(db), recorder.load_records(plain)
+    assert [(r.arms, r.bars) for r in with_pair] == [(r.arms, r.bars) for r in without]
+    open_, gated = result.trials["wide"], result.trials["wide_calm"]
+    assert open_["weights"] and gated["weights"] == {} and gated["total"] == 0
+    assert gated["calm"] is False and "^VIX" not in gated["symbols"]
+    lines = report.trial_lines(with_pair, replay(with_pair, CAL))
+    assert "Too early to judge" in lines[-1] and "3 of 252 paired days" in lines[-1]
+
+
+def test_vix_pair_matches_the_plain_list_when_the_vix_only_falls(db, monkeypatch):
+    provider = FakeProvider()
+    provider.frames["^VIX"] = _vix(np.linspace(30, 10, len(DAYS)))
+    tsmom = [Candidate("champion", strategies=BUILTINS["tsmom_12_1"].strategies)]
+    for d in dates("2026-02-02", 3):
+        result = record(db, monkeypatch, d, provider, tsmom, wide=("MSFT", "NVDA"))
+    open_, gated = result.trials["wide"], result.trials["wide_calm"]
+    assert open_["weights"] == gated["weights"] and open_["total"] == gated["total"]
+    assert gated["calm"] is True
+
+
+@pytest.mark.parametrize("fault", ["stale", "early"])
+def test_vix_pair_is_refused_without_a_settled_reading(db, monkeypatch, fault):
+    day = dates("2026-02-02", 1)[0]
+    provider = FakeProvider()
+    frame = _vix(np.linspace(30, 10, len(DAYS)))
+    provider.frames["^VIX"] = frame[frame.index.date < day] if fault == "stale" else frame
+    now = CAL.session_on(day).close + timedelta(minutes=40) if fault == "early" else None
+    result = record(db, monkeypatch, day, provider, [BUILTINS["champion"]], now=now,
+                    wide=("MSFT", "NVDA"))
+    assert result.trials == {} and "champion" in result.orders

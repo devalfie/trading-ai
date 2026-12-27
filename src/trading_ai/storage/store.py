@@ -19,7 +19,7 @@ import os
 import sqlite3
 import uuid
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -184,10 +184,16 @@ class TradingStore:
     def start_run(self, run_id: str, broker: str, mode: str, book: str,
                   symbols: Iterable[str] = (), initial_capital: float | None = None) -> None:
         with self.engine.begin() as conn:
+            # Readers take the newest started_at as the current run. Windows clocks can
+            # give two quick starts the same time, so keep the later one strictly later.
+            started = _now()
+            while conn.execute(select(s.runs.c.run_id)
+                               .where(s.runs.c.started_at == started)).first():
+                started += timedelta(microseconds=1)
             conn.execute(insert(s.runs).values(
                 run_id=run_id, broker=broker, mode=mode, book=book,
                 symbols=",".join(symbols), initial_capital=initial_capital,
-                started_at=_now(),
+                started_at=started,
             ))
 
     def end_run(self, run_id: str) -> None:
@@ -211,6 +217,21 @@ class TradingStore:
 
     def insert_fill(self, conn: Connection, values: Mapping[str, Any]) -> None:
         self._upsert(conn, s.fills, values, keys=["fill_id"])
+
+    def free_fill_time(self, conn: Connection, book: str, symbol: str,
+                       at: datetime) -> datetime:
+        """``at``, or the first moment after it that sorts behind the symbol's other fills.
+
+        Fills are replayed by time, and two in quick succession can share one (Windows
+        clocks tick coarsely): a sale would then be able to replay before its purchase.
+        The microsecond before stays free too, for a split entered just ahead of a fill.
+        """
+        step = timedelta(microseconds=1)
+        while conn.execute(select(s.fills.c.fill_id).where(
+                s.fills.c.book == book, s.fills.c.symbol == symbol,
+                s.fills.c.timestamp.between(at - step, at))).first():
+            at += step
+        return at
 
     def insert_trade(self, conn: Connection, values: Mapping[str, Any]) -> None:
         self._upsert(conn, s.trades, values, keys=["trade_id"])

@@ -87,6 +87,9 @@ class RiskCheckResult:
 #  Risk Manager
 # ══════════════════════════════════════════════════════════════
 
+# Slack for the reward:risk minimum (see check 7).
+RR_TOLERANCE = 1e-9
+
 # What each limit does, for the phone alert.
 _BREACH_EFFECT = {
     "daily_loss": "no new buys for the rest of the day",
@@ -226,7 +229,7 @@ class RiskManager:
         # ── 3. Daily loss limit ──────────────────────────────
         checks_run.append("daily_loss_limit")
         daily_loss_pct = -self._daily_pnl / portfolio.equity if portfolio.equity > 0 else 0
-        if daily_loss_pct >= self.params.max_daily_loss_pct:
+        if policy.reached(daily_loss_pct, self.params.max_daily_loss_pct):
             self._fire_breach("daily_loss", daily_loss_pct, self.params.max_daily_loss_pct,
                               portfolio.timestamp)
             return self._reject(
@@ -237,7 +240,7 @@ class RiskManager:
         # ── 4. Weekly loss limit ─────────────────────────────
         checks_run.append("weekly_loss_limit")
         weekly_loss_pct = -self._weekly_pnl / portfolio.equity if portfolio.equity > 0 else 0
-        if weekly_loss_pct >= self.params.max_weekly_loss_pct:
+        if policy.reached(weekly_loss_pct, self.params.max_weekly_loss_pct):
             self._fire_breach("weekly_loss", weekly_loss_pct, self.params.max_weekly_loss_pct,
                               portfolio.timestamp)
             return self._reject(
@@ -247,7 +250,7 @@ class RiskManager:
 
         # ── 5. Drawdown limit ────────────────────────────────
         checks_run.append("drawdown_floor")
-        if portfolio.drawdown_from_high >= policy.MAX_DRAWDOWN_FROM_HIGH:
+        if policy.reached(portfolio.drawdown_from_high, policy.MAX_DRAWDOWN_FROM_HIGH):
             reason = (f"Account is {portfolio.drawdown_from_high:.2%} below its high; "
                       f"the {policy.MAX_DRAWDOWN_FROM_HIGH:.0%} floor blocks new trades")
             self._fire_breach("drawdown_floor", portfolio.drawdown_from_high,
@@ -257,7 +260,7 @@ class RiskManager:
 
         checks_run.append("drawdown_limit")
         max_dd_limit = self.max_drawdown_pct
-        if portfolio.current_drawdown >= max_dd_limit:
+        if policy.reached(portfolio.current_drawdown, max_dd_limit):
             self._fire_breach("max_drawdown", portfolio.current_drawdown, max_dd_limit,
                               portfolio.timestamp)
             self.emergency_stop(f"Drawdown {portfolio.current_drawdown:.2%} > {max_dd_limit:.2%}")
@@ -272,7 +275,7 @@ class RiskManager:
         exposure = (sum(v for s, (v, _) in book.items() if not policy.is_cash_sweep(s))
                     / portfolio.equity if portfolio.equity > 0 else 0.0)
         if (not policy.is_cash_sweep(signal.symbol)
-                and exposure >= self.params.max_portfolio_exposure):
+                and policy.reached(exposure, self.params.max_portfolio_exposure)):
             return self._reject(
                 f"Portfolio exposure {exposure:.1%} >= "
                 f"limit {self.params.max_portfolio_exposure:.1%}",
@@ -281,7 +284,10 @@ class RiskManager:
 
         # ── 7. Risk/reward minimum ───────────────────────────
         checks_run.append("risk_reward")
-        if signal.risk_reward is not None and signal.risk_reward < self.params.min_risk_reward:
+        # Exits are built at exactly the minimum in three regimes ((atr*3)/(atr*2)), which
+        # rounds to 1.4999999999999998 for some prices: rounding must not decide a trade.
+        if (signal.risk_reward is not None
+                and signal.risk_reward < self.params.min_risk_reward - RR_TOLERANCE):
             return self._reject(
                 f"Risk/reward {signal.risk_reward:.1f}:1 < minimum {self.params.min_risk_reward}:1",
                 checks_run,

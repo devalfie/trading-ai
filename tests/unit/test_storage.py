@@ -142,6 +142,13 @@ class TestTradeRecorder:
         assert store.trade_summary(rec.book) == {
             "trades": 1, "winners": 1, "win_rate": 1.0, "realised_pnl": pytest.approx(50.0)}
 
+    def test_runs_started_in_the_same_instant_keep_their_order(self, store, monkeypatch):
+        instant = datetime(2026, 12, 24, 21, 0, tzinfo=UTC)
+        monkeypatch.setattr("trading_ai.storage.store._now", lambda: instant)
+        for run_id in ("r0", "r1", "r2"):
+            store.start_run(run_id, "paper", "paper", f"paper:{run_id}")
+        assert [r["run_id"] for r in store.recent_runs()] == ["r2", "r1", "r0"]
+
     def test_replaying_same_order_does_not_duplicate_fill(self, store):
         broker = _paper_broker()
         rec = TradeRecorder(store, broker_name="paper", mode="paper")
@@ -163,6 +170,44 @@ class TestTradeRecorder:
         fills = store.fills_for_book("alpaca:acct1")
         assert [f["quantity"] for f in fills] == [4, 6]
         assert fills[1]["price"] == pytest.approx(105.0)   # (103*10 - 100*4) / 6
+
+    def test_fills_in_the_same_instant_keep_their_order(self, store):
+        """Ids here sort against the order of events, so only the times can keep it."""
+        rec = TradeRecorder(store, broker_name="paper", mode="paper", book="b")
+        o = Order("AAPL", OrderSide.BUY, 10, order_id="z", filled_at=T0)
+        for filled in (4, 10):
+            o.filled_qty, o.filled_price, o.status = filled, 100.0, OrderStatus.PARTIAL
+            rec.record_order(o)
+        rec.record_order(Order("AAPL", OrderSide.SELL, 10, order_id="a", filled_at=T0,
+                               filled_qty=10, filled_price=110.0, status=OrderStatus.FILLED))
+        assert [(f["side"], f["quantity"]) for f in store.fills_for_book("b")] == [
+            ("buy", 4), ("buy", 6), ("sell", 10)]
+
+    def test_round_trip_in_one_instant_is_flat_after_restart(self, store):
+        rec = TradeRecorder(store, broker_name="paper", mode="paper", book="b")
+        for order_id, side, price in (("m", OrderSide.BUY, 90.0), ("z", OrderSide.SELL, 95.0),
+                                      ("y", OrderSide.BUY, 100.0), ("a", OrderSide.SELL, 110.0)):
+            rec.record_order(Order("AAPL", side, 10, order_id=order_id, filled_at=T0,
+                                   filled_qty=10, filled_price=price, status=OrderStatus.FILLED))
+        again = TradeLedger()
+        profits = [t["net_pnl"] for f in store.fills_for_book("b") for t in again.apply(f)]
+        assert profits == [pytest.approx(50.0), pytest.approx(100.0)]
+
+    def test_cash_matches_stored_fills_on_huge_cheap_orders(self, store):
+        broker = PaperBroker(initial_capital=1_000_000.0,
+                             commission=CommissionModel(),
+                             slippage=SlippageModel(max_bps=0.0))
+        broker.connect()
+        rec = TradeRecorder(store, broker_name="paper", mode="paper", book="b")
+        for _ in range(40):
+            for side, price in ((OrderSide.BUY, 0.016123454), (OrderSide.SELL, 0.016123456)):
+                broker.set_price("AAPL", price)
+                rec.record_order(broker.submit_order(Order("AAPL", side, 272_738)))
+        cash = 1_000_000.0
+        for f in store.fills_for_book("b"):
+            sign = -1 if f["side"] == "buy" else 1
+            cash += sign * f["quantity"] * f["price"] - f["commission"]
+        assert broker.get_account().cash == pytest.approx(cash, abs=1e-4)
 
     def test_open_lot_survives_restart(self, db_url):
         st1 = TradingStore(db_url)

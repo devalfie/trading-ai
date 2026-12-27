@@ -38,7 +38,18 @@ from trading_ai.research.arena.engine import (
     engine_factory,
     env_overrides,
 )
-from trading_ai.research.forward.arms import COST_BPS, SCAN, SEED, SPREAD, Benchmark, TrendRule
+from trading_ai.research.forward.arms import (
+    COST_BPS,
+    SCAN,
+    SEED,
+    SPREAD,
+    VIX,
+    VIX_DAYS,
+    WIDE,
+    WIDE_CALM,
+    Benchmark,
+    TrendRule,
+)
 from trading_ai.research.forward.book import ACTION, Book, DayRecord, next_open, replay
 from trading_ai.runtime.calendar import MarketCalendar
 from trading_ai.sim import FixedSlippage, SimRunner
@@ -48,6 +59,7 @@ SETTLE = timedelta(minutes=30)        # after the close, for the day's bar to be
 LOOKBACK = timedelta(days=900)        # calendar days of history before the first record
 SCAN_WAIT = timedelta(hours=3)        # after the close, how long to wait for the market scan
 FX = fx.SYMBOL
+VIX_SETTLE = timedelta(hours=1)     # the VIX closes 15 minutes after the stock market
 
 
 UK_BANK_RATE_PERCENT = 4.0       # held at 4% on 17 Dec 2026
@@ -295,8 +307,18 @@ def _git_commit() -> str:
         return ""
 
 
-def trial_entry(candidate: Candidate, provider: Any, symbols: Sequence[str],
-                name: str, records: Sequence[DayRecord], asof: date) -> dict[str, Any]:
+def _trial_tape(provider: Any, symbols: Sequence[str], name: str,
+                records: Sequence[DayRecord],
+                asof: date) -> tuple[date, datetime, dict[str, pd.DataFrame]]:
+    """A trial's first recorded day, and the bars its replay needs."""
+    start = next((r.asof for r in records if name in r.trials), asof)
+    first = datetime.combine(start, datetime.min.time()) - LOOKBACK
+    return start, first, {s: fetch(provider, s, first, asof) for s in sorted(symbols)}
+
+
+def trial_entry(candidate: Candidate, tape: dict[str, pd.DataFrame], start: date,
+                name: str, records: Sequence[DayRecord], asof: date,
+                allowed: dict[date, set[str]] | None = None) -> dict[str, Any]:
     """One day of a list on trial: what it holds and how it has done. Only shares of
     equity are kept, never prices, because the record may be published.
 
@@ -304,29 +326,57 @@ def trial_entry(candidate: Candidate, provider: Any, symbols: Sequence[str],
     same replay, and ``total`` compounds those, so a later change to the code or to
     adjusted prices cannot rewrite days already recorded."""
     mine = [r for r in records if name in r.trials]
-    start = mine[0].asof if mine else asof
-    first = datetime.combine(start, datetime.min.time()) - LOOKBACK
-    tape = {s: fetch(provider, s, first, asof) for s in sorted(symbols)}
-    sent, weights, curve = engine_intents(candidate, tape, start, asof)
+    sent, weights, curve = engine_intents(candidate, tape, start, asof, allowed)
     day = float(curve[asof] / curve[mine[-1].asof] - 1) if mine else 0.0
     total = (1 + (mine[-1].trials[name]["total"] if mine else 0.0)) * (1 + day) - 1
     return {"since": start.isoformat(), "day": round(day, 8), "total": round(total, 8),
-            "symbols": sorted(symbols), "config": candidate.config_hash(),
+            "symbols": sorted(tape), "config": candidate.config_hash(),
             "weights": {s: round(w, 6) for s, w in sorted(weights.items())},
             "sent": [{k: o[k] for k in ("symbol", "side", "status")} for o in sent]}
+
+
+def calm_days(vix: pd.DataFrame, tape: dict[str, pd.DataFrame]) -> dict[date, bool]:
+    """For each day of ``tape``: did the VIX close below its own average of the
+    last ``VIX_DAYS`` closes, that day included? A day without a VIX bar takes
+    the last reading before it."""
+    close = vix["close"]
+    calm = close < close.rolling(VIX_DAYS).mean()
+    calm.index = pd.DatetimeIndex(calm.index).date
+    days = sorted({t.date() for df in tape.values() for t in df.index})
+    flags = calm.reindex(sorted(set(calm.index) | set(days))).ffill()
+    return {d: bool(flags[d] == 1) for d in days}
+
+
+def wide_pair(candidate: Candidate, provider: Any, symbols: Sequence[str],
+              records: Sequence[DayRecord], asof: date) -> dict[str, dict[str, Any]]:
+    """The wide list as the engine trades it, and buying only on calm days. Both
+    come from the same bars and are written together or not at all, so their
+    days stay paired. Only the yes/no of the VIX reading is kept."""
+    start, first, tape = _trial_tape(provider, symbols, WIDE, records, asof)
+    vix = fetch(provider, VIX, first, asof)        # refuses a missing or stale reading
+    if len(vix) < VIX_DAYS:
+        raise NotRecordedError(f"only {len(vix)} VIX closes, the rule needs {VIX_DAYS}")
+    calm = calm_days(vix, tape)
+    allowed = {d: set(tape) if ok else set() for d, ok in calm.items()}
+    out = {WIDE: trial_entry(candidate, tape, start, WIDE, records, asof),
+           WIDE_CALM: trial_entry(candidate, tape, start, WIDE_CALM, records, asof, allowed)}
+    out[WIDE_CALM]["calm"] = calm[asof]
+    return out
 
 
 def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
                candidates: Sequence[Candidate], benches: Sequence[Benchmark], *,
                trend: TrendRule | None = None, shortlist: Sequence[str] = (),
                pool: Sequence[str] = (), spread: Sequence[str] = (),
+               wide: Sequence[str] = (),
                calendar: MarketCalendar | None = None,
                now: datetime | None = None) -> RecordResult:
     """Write one row holding every arm, or nothing (:class:`NotRecordedError`).
 
     ``shortlist`` adds the ``scan`` arm and ``pool`` feeds the random-pick
-    control; ``spread`` follows a trial list (stored apart from the arms). None of
-    them can stop the row from being written."""
+    control; ``spread`` follows a trial list and ``wide`` a pair of them, with and
+    without the VIX rule (trials are stored apart from the arms). None of them
+    can stop the row from being written."""
     calendar = calendar or MarketCalendar()
     now = now or datetime.now(UTC)
     asof = completed_session(calendar, now)
@@ -388,9 +438,18 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
     trials: dict[str, dict[str, Any]] = {}
     if champion is not None and spread:
         try:
-            trials[SPREAD] = trial_entry(champion, provider, spread, SPREAD, records, asof)
+            start, _, tape = _trial_tape(provider, spread, SPREAD, records, asof)
+            trials[SPREAD] = trial_entry(champion, tape, start, SPREAD, records, asof)
         except Exception as exc:  # noqa: BLE001 - a trial must not lose the day
             logger.warning(f"Forward record: no {SPREAD} trial for {asof}: {exc}")
+    if champion is not None and wide:
+        try:
+            session = calendar.session_on(asof)
+            if session is None or now < session.close + VIX_SETTLE:
+                raise NotRecordedError("the VIX has not had an hour to settle")
+            trials |= wide_pair(champion, provider, wide, records, asof)
+        except Exception as exc:  # noqa: BLE001 - a trial must not lose the day
+            logger.warning(f"Forward record: no {WIDE} pair for {asof}: {exc}")
 
     # Only what is needed to score: the replay's other names stay out of the row.
     keep = set(bars) | ((set(pool) | scan_held) & set(every))
