@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
@@ -457,3 +458,67 @@ def test_vix_pair_is_refused_without_a_settled_reading(db, monkeypatch, fault):
     result = record(db, monkeypatch, day, provider, [BUILTINS["champion"]], now=now,
                     wide=("MSFT", "NVDA"))
     assert result.trials == {} and "champion" in result.orders
+
+
+# ── trials must never cost a day ──────────────────────────────
+
+class TrialFault(FakeProvider):
+    """Misbehaves only for the symbol ``BAD``, and notes whether the day was saved."""
+
+    def __init__(self, db, fault: str) -> None:
+        super().__init__()
+        self.db, self.fault, self.saved_first = db, fault, None
+        self.release = threading.Event()
+
+    def get_bars(self, symbol, *args, **kwargs):
+        if symbol != "BAD" or self.fault == "none":
+            return super().get_bars(symbol, *args, **kwargs)
+        self.saved_first = bool(recorder.load_records(self.db))
+        if self.fault == "hang":
+            self.release.wait(30)
+        if self.fault == "crash":
+            raise RuntimeError("vendor fell over")
+        df = super().get_bars(symbol, *args, **kwargs).copy()
+        df.iloc[-1, df.columns.get_loc("close")] = np.nan      # half a bar
+        return df
+
+
+@pytest.mark.parametrize("fault", ["hang", "crash", "partial"])
+def test_the_day_is_saved_first_and_a_broken_trial_is_noted_then_filled(db, monkeypatch, fault):
+    monkeypatch.setattr(recorder, "SPREAD_LIMIT", 1.0)
+    day = dates("2026-02-02", 1)[0]
+    provider = TrialFault(db, fault)
+    champion = [BUILTINS["champion"]]
+    result = record(db, monkeypatch, day, provider, champion, spread=("MSFT", "BAD"))
+    provider.release.set()
+    assert provider.saved_first and result.trials == {} and "champion" in result.orders
+    failed = funding_store.FundingStore(db).audit_entries(action_prefix=recorder.TRIAL_ACTION)
+    assert [(e["result"], e["detail"]["trial"]) for e in failed] == [("failed", "spread")]
+
+    provider.fault = "none"                                    # the next try
+    with pytest.raises(recorder.NotRecordedError, match="already recorded; added spread"):
+        record(db, monkeypatch, day, provider, champion, spread=("MSFT", "BAD"),
+               now=evening(day) + timedelta(hours=8))
+    rows = recorder.load_records(db)
+    assert len(rows) == 1 and rows[0].trials["spread"]["since"] == day.isoformat()
+    with pytest.raises(recorder.NotRecordedError, match="already recorded$"):
+        record(db, monkeypatch, day, provider, champion, spread=("MSFT", "BAD"),
+               now=evening(day) + timedelta(hours=9))
+
+
+def test_no_trial_is_added_once_the_next_session_has_opened(db, monkeypatch):
+    day = dates("2026-02-02", 1)[0]
+    champion = [BUILTINS["champion"]]
+    record(db, monkeypatch, day, FakeProvider(), champion)
+    with pytest.raises(recorder.NotRecordedError, match="already recorded$"):
+        record(db, monkeypatch, day, FakeProvider(), champion, spread=("MSFT",),
+               now=next_open(CAL, day) + timedelta(minutes=1))
+    assert recorder.load_records(db)[0].trials == {}
+
+
+def test_a_lost_day_is_named_by_the_next_record(db, monkeypatch):
+    d1, _, d3 = dates("2026-03-02", 3)
+    with pytest.raises(recorder.NotRecordedError, match="this day is lost"):
+        record(db, monkeypatch, d1, FakeProvider(), now=next_open(CAL, d1) + timedelta(minutes=1))
+    assert record(db, monkeypatch, d1, FakeProvider()).lost == ()
+    assert record(db, monkeypatch, d3, FakeProvider()).lost == (dates("2026-03-03", 1)[0],)
