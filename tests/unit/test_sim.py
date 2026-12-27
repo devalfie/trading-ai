@@ -158,4 +158,6 @@ def test_replay_pays_the_paper_sweep_on_idle_cash_only_when_asked():
     assert (plain == 100_000).all()
     # 95% of the account (the sweep keeps 5% back) earns 2 bps each finished day.
     days = len(swept) - 1
-    assert swept.iloc[-1] == pytest.approx(100_000 + 95_000 * 0.0002 * (days - 1), rel=2e-2)
+    # Compare the interest alone: beside $100,000 any tolerance would hide it.
+    bought = 95_000 * 0.0002                          # 2 bps for moving into the fund, once
+    assert swept.iloc[-1] - 100_000 == pytest.approx(95_000 * 0.0002 * (days - 1) - bought, rel=0.05)
