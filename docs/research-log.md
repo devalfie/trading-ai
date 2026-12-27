@@ -1192,6 +1192,12 @@ with all prices multiplied by 1 + 3e-13.
 | Company data | 5 of 10 | Run-up before results: p 0.089, under half left after one more day. Drift after good news: p 0.14, +1.2 bp a day | finished ones dropped |
 | News and attention | 0 of 12 | none yet | not finished |
 
+- **Rules changed after a result was seen.** The volatility burst first scored p 0.030 after two
+  settings, under the rules fixed beforehand (any date shift, days weighted equally). Two rules were
+  added after that, because of what it showed: shifts of 30 days or more, which took it to 0.0011 and
+  over the pooled bar of 0.0019, and the expected sign by holding as well, which it fails. It stays
+  dropped because the engine holds single stocks, and the typical flagged stock went the wrong way
+  in both halves.
 - Not run: credit spread, futures positioning and put/call ratio; insider trades, accounts trouble
   and short selling; every news and Wikipedia idea. Ten of these wait for sites this environment
   blocks. Stocks joining the S&P 500 were never registered: no official announcement dates were found.
