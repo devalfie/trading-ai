@@ -5,18 +5,27 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from tests.unit.test_runtime_service import Provider, service
+from tests.unit.test_exit_checks_between_bars import setup
+from tests.unit.test_runtime_service import Provider, ny, service
 
 pytest.importorskip("alpaca")
 
 from alpaca.common.exceptions import APIError  # noqa: E402
 
 from tests.unit.test_alpaca import _position, aenums  # noqa: E402
-from tests.unit.test_alpaca_day_stops import Book, held  # noqa: E402
+from tests.unit.test_alpaca_day_stops import Book  # noqa: E402
+from tests.unit.test_alpaca_day_stops import held as held_day  # noqa: E402
 from trading_ai.brokers.alpaca import STOP_RENEW_AFTER  # noqa: E402
 from trading_ai.core.models import Order, OrderSide  # noqa: E402
 from trading_ai.storage.recorder import TradeRecorder  # noqa: E402
 from trading_ai.storage.store import TradingStore  # noqa: E402
+
+OPEN = ny(2026, 12, 21, 11)
+SHUT = ny(2026, 12, 25, 11)                         # Christmas
+
+
+def held(qty):
+    return held_day(qty, lasting_stops=True)
 
 
 def test_start_applies_splits_before_checking_stops() -> None:
@@ -27,7 +36,7 @@ def test_start_applies_splits_before_checking_stops() -> None:
     held = broker.get_positions()[0].quantity
     broker.set_price("AAPL", 25.0)                  # 4-for-1 while the laptop was off
     svc.adjustments = [lambda now: eng.exits.hold("AAPL")]   # what SplitAdjuster does first
-    svc._sell_what_fell_while_off()
+    svc._sell_what_fell_while_off(OPEN)
     assert broker.get_positions() and broker.get_positions()[0].quantity == held
 
 
@@ -36,7 +45,7 @@ def test_stops_placed_at_start_are_recorded_at_once() -> None:
     synced: list[str] = []
     svc.engine.sync_broker_stops = lambda: 1        # a lasting stop was just placed
     svc._sync = lambda: synced.append("sync")
-    svc._sell_what_fell_while_off()
+    svc._sell_what_fell_while_off(OPEN)
     assert synced == ["sync"]
 
 
@@ -165,3 +174,53 @@ def test_a_stop_filling_between_the_two_reads_is_not_replaced(monkeypatch) -> No
     monkeypatch.setattr(api, "get_all_positions", fill_then_read)
     assert broker.sync_protective_stops({"AAPL": 97}) == 0
     assert api.get_orders() == []
+
+
+# ── switching it off, and starting while the market is shut ─
+
+
+def test_switching_stops_off_cancels_the_ones_already_resting() -> None:
+    api, broker = held("1.4")
+    broker.sync_protective_stops({"AAPL": 95})
+    broker._day_stops = False
+    assert broker.sync_protective_stops({"AAPL": 95}) == 0
+    assert _stops(api) == []
+
+
+def test_with_stops_off_a_sale_still_frees_shares_an_old_stop_holds() -> None:
+    api, broker = held("2")
+    broker.sync_protective_stops({"AAPL": 95})
+    broker._day_stops = False
+    broker.submit_order(Order(symbol="AAPL", side=OrderSide.SELL, quantity=2))
+    assert _stops(api) == [] and api.log[-1] == "market AAPL"
+
+
+def test_switching_only_lasting_off_leaves_a_day_stop_on_everything() -> None:
+    api, broker = held("1.4")
+    broker.sync_protective_stops({"AAPL": 95})
+    broker._lasting_stops = False
+    broker.sync_protective_stops({"AAPL": 95})
+    assert _stops(api) == [("day", 1.4, 95.0)]
+
+
+def test_starting_while_shut_sells_nothing_until_the_market_opens() -> None:
+    svc, broker, _, clock = setup(now=SHUT, price=90.0)
+    broker.set_price("AAPL", 90.0)                       # an old price, past the stop
+    svc.start()
+    assert len(broker.get_positions()) == 1
+    clock.advance((ny(2026, 12, 28, 11) - SHUT).total_seconds())
+    svc.engine.on_bar = lambda *a, **k: pytest.fail("bought before the stop check") \
+        if broker.get_positions() else None
+    svc.run_cycle()
+    assert broker.get_positions() == []
+
+
+def test_starting_while_shut_forgets_the_old_price_if_it_recovers() -> None:
+    svc, broker, _, clock = setup(now=SHUT, price=100.0)
+    broker.set_price("AAPL", 90.0)
+    svc.start()
+    clock.advance((ny(2026, 12, 28, 11) - SHUT).total_seconds())
+    broker.set_price("AAPL", 100.0)
+    svc.run_cycle()
+    assert len(broker.get_positions()) == 1
+    assert svc._start_check_due is False

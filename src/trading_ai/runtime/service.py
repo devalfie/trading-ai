@@ -204,6 +204,7 @@ class TradingService:
         self._quote_seen: dict[str, datetime] = {}     # last fresh price per held symbol
         self._quote_alerted: set[str] = set()
         self._stops_restored = False
+        self._start_check_due = False
         self._last_mark: dict[str, Quote] = {}     # paper marks between bars
 
     # ── lifecycle ────────────────────────────────────────────
@@ -216,19 +217,31 @@ class TradingService:
         for sym, at in sorted(self.scheduler.plan().items()):
             logger.info(f"Schedule: {sym} next at {at:%a %Y-%m-%d %H:%M:%S} UTC")
         self._restore_stops()
-        self._sell_what_fell_while_off()
+        self._start_check_due = True
+        self._sell_what_fell_while_off(self._now())
 
-    def _sell_what_fell_while_off(self) -> None:
+    def _sell_what_fell_while_off(self, now: datetime) -> None:
         """
         Check stops before the first cycle can buy anything: a price may have
         passed one while nothing was running. (Loss limits are already checked
-        before every order.) Never raises; the cycle checks again.
+        before every order.) A holding whose market is shut is not sold on its
+        old price: the check stays due, and the first cycle repeats it. Never
+        raises; the cycle checks again.
         """
         if self.lease is not None and not self.lease.held:
             return
+        waiting: list[str] = []
+
+        def may_sell(symbol: str) -> bool:
+            if self.calendar.is_open(symbol, now):
+                return True
+            waiting.append(symbol)
+            return False
+
         try:
-            self._adjust(self._now())   # a split while off: restate the stops first
-            self.engine.check_exits()
+            self._adjust(now)   # a split while off: restate the stops first
+            self.engine.check_exits(only=may_sell)
+            self._start_check_due = bool(waiting)
             self.engine.sync_broker_stops()
             self._sync()   # on record now, even a stop whose reply was lost
         except Exception as exc:
@@ -334,6 +347,8 @@ class TradingService:
         if symbols is None:
             symbols = [s for s in self.symbols if self.calendar.is_open(s, now)]
         self._adjust(now)
+        if self._start_check_due:
+            self._sell_what_fell_while_off(now)
         report = CycleReport(started_at=now)
         for sym in symbols:
             report.results.append(self._process_symbol(sym, now))

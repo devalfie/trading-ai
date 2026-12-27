@@ -286,8 +286,10 @@ class ExitManager:
 
     def check(self, positions: list[Position], price_of: Callable[[str], float | None],
               close: Callable[[str, str], None],
-              unprotected: Callable[[str], None] | None = None) -> list[str]:
-        """Close positions whose stop or target is crossed. Returns closed symbols."""
+              unprotected: Callable[[str], None] | None = None,
+              only: Callable[[str], bool] | None = None) -> list[str]:
+        """Close positions whose stop or target is crossed. Returns closed symbols.
+        ``only`` limits which positions may be sold; the rest are left as they are."""
         held = {p.symbol: p for p in positions if p.quantity > 0}
         closed: list[str] = []
         with self._lock:
@@ -297,6 +299,8 @@ class ExitManager:
 
         self._bare_alerted &= held.keys()
         for sym, pos in held.items():
+            if only is not None and not only(sym):
+                continue
             lv = self._levels_for(sym, pos)
             if lv is None:
                 self._report_bare(sym, unprotected)

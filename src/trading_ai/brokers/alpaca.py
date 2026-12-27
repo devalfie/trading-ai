@@ -157,6 +157,7 @@ class AlpacaBroker(AbstractBroker):
         bracket_orders: bool | None = None,
         data_feed: str | None = None,
         day_stops: bool | None = None,
+        lasting_stops: bool | None = None,
         allow_short: bool = False,
     ) -> None:
         self._api_key    = api_key    or os.environ.get("ALPACA_API_KEY", "")
@@ -196,6 +197,11 @@ class AlpacaBroker(AbstractBroker):
             day_stops = os.environ.get("TRADING_ALPACA_DAY_STOPS", "1").strip().lower() \
                 not in ("0", "false", "no")
         self._day_stops = day_stops
+        # Off until checked on a real paper account (scripts/check_alpaca_paper.py).
+        if lasting_stops is None:
+            lasting_stops = os.environ.get("TRADING_ALPACA_LASTING_STOPS", "0").strip().lower() \
+                in ("1", "true", "yes")
+        self._lasting_stops = lasting_stops
         self._sleep = time.sleep
         # Off: a sell is only sent for shares Alpaca says are held right now.
         self._allow_short = allow_short
@@ -585,9 +591,10 @@ class AlpacaBroker(AbstractBroker):
         """
         Cancel the symbol's day stop before any other order. Alpaca holds a
         resting stop's shares (no second sell) and refuses a buy against it as
-        a possible wash trade. ``sync_protective_stops`` puts it back.
+        a possible wash trade. ``sync_protective_stops`` puts it back. Runs with
+        the setting off too: a stop from before may still hold the shares.
         """
-        if not self._day_stops or (order.client_id or "").startswith(STOP_PREFIX):
+        if (order.client_id or "").startswith(STOP_PREFIX):
             return
         try:
             stops = [o for o in self.get_open_orders(order.symbol)
@@ -607,15 +614,15 @@ class AlpacaBroker(AbstractBroker):
         the long positions held. Returns how many were placed. Stops for
         anything no longer held or no longer wanted are cancelled.
 
-        Whole shares get a good-till-cancelled stop, which still works if this
-        computer is off tomorrow. Alpaca only takes a day order for part of a
-        share, so 1.4 shares rest as a lasting stop on 1 and a day stop on 0.4.
-        The two together never exceed what is held.
+        With lasting stops on, whole shares get a good-till-cancelled stop, which
+        still works if this computer is off tomorrow. Alpaca only takes a day
+        order for part of a share, so 1.4 shares rest as a lasting stop on 1 and
+        a day stop on 0.4. The two together never exceed what is held.
+
+        With stops at Alpaca off, any of ours still resting are cancelled.
         """
-        if not self._day_stops:
-            return 0
         with self._order_lock:
-            return self._sync_stops(levels)
+            return self._sync_stops(levels if self._day_stops else {})
 
     def _sync_stops(self, levels: dict[str, float]) -> int:
         self._require_connection()
@@ -642,7 +649,7 @@ class AlpacaBroker(AbstractBroker):
             if symbol not in levels or symbol in busy:
                 continue
             price = round(levels[symbol], 2)
-            whole = float(int(position.quantity + 1e-9))
+            whole = float(int(position.quantity + 1e-9)) if self._lasting_stops else 0.0
             part = round(position.quantity - whole, 9)
             wanted = {lasting: qty for lasting, qty in ((True, whole), (False, part))
                       if qty > 1e-9}

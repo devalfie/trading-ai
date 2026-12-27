@@ -709,10 +709,11 @@ class DecisionEngine:
         self._save_baselines()
         return self._breaker_reason if self._check_breaker(snap) else None
 
-    def check_exits(self) -> list[str]:
+    def check_exits(self, only: Callable[[str], bool] | None = None) -> list[str]:
         """
         Enforce stop-loss / take-profit on open positions. Call every cycle.
         Runs even while paused (pause blocks new entries, not protection).
+        ``only`` limits which symbols may be sold.
         """
         self.settle_unknown()
         try:
@@ -726,7 +727,8 @@ class DecisionEngine:
                                   symbol=symbol)
             self._close_position(symbol, reason=reason)
 
-        return self._exits.check(positions, self._safe_price, close, self._report_unprotected)
+        return self._exits.check(positions, self._safe_price, close, self._report_unprotected,
+                                 only)
 
     def _report_unprotected(self, symbol: str) -> None:
         if not policy.is_cash_sweep(symbol):

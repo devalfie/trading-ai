@@ -261,8 +261,17 @@ def test_one_refused_close_does_not_stop_the_kill() -> None:
     assert [o.symbol for o in broker.close_all_positions()] == ["MSFT"]
 
 
-def test_whole_shares_get_a_stop_that_outlasts_the_day() -> None:
+def test_lasting_stops_are_off_unless_asked_for(monkeypatch) -> None:
+    monkeypatch.delenv("TRADING_ALPACA_LASTING_STOPS", raising=False)
     api, broker = held("3")
+    broker.sync_protective_stops({"AAPL": 95})
+    assert api.sent[0].time_in_force == aenums.TimeInForce.DAY
+    monkeypatch.setenv("TRADING_ALPACA_LASTING_STOPS", "1")
+    assert held("3")[1]._lasting_stops
+
+
+def test_whole_shares_get_a_stop_that_outlasts_the_day() -> None:
+    api, broker = held("3", lasting_stops=True)
     assert broker.sync_protective_stops({"AAPL": 95}) == 1
     (req,) = api.sent
     assert req.time_in_force == aenums.TimeInForce.GTC and req.qty == 3

@@ -106,10 +106,11 @@ before sending them.
   that up has a small pretend cost, so on the first day you may see a loss of about $20 with no
   shares held. With Alpaca keys this does not happen.
 * The first market scan downloads a lot and can take hours. It does not affect trading.
-* **Part shares have no protection while the laptop is off.** Alpaca keeps a stop-loss for part
-  of a share only until the market closes that day. Whole shares get a stop that lasts (up to 90
-  days, renewed while the laptop runs), but a small account mostly holds part shares, so keep the
-  laptop on. A stock split while it is off can also set off a lasting stop at the old price.
+* **Nothing protects your positions while the laptop is off.** Alpaca keeps each stop-loss only
+  until the market closes that day, so keep the laptop on. A setting that leaves stops on whole
+  shares in place for longer (`TRADING_ALPACA_LASTING_STOPS`) is off until it has been checked on
+  a real paper account. Even then, part shares are not covered, and a stock split while the laptop
+  is off could set off a stop at the old price.
 
 ## Everyday
 
