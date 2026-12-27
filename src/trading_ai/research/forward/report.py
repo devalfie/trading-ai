@@ -11,7 +11,13 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.engine import Engine
 
-from trading_ai.research.forward.arms import PICKERS
+from trading_ai.research.forward.arms import (
+    PICKERS,
+    WIDE,
+    WIDE_CALM,
+    WIDE_MIN_BUYS,
+    WIDE_MIN_DAYS,
+)
 from trading_ai.research.forward.book import Book, DayRecord, replay
 from trading_ai.research.forward.controls import index_and_cash, random_pickers, worst_fall
 from trading_ai.research.forward.recorder import load_records
@@ -315,7 +321,23 @@ def trial_lines(records: Sequence[DayRecord], book: Book) -> list[str]:
         if since in champion and rec.asof in champion:
             line += f". Champion over the same dates: {_pct(champion[rec.asof] / champion[since] - 1)}"
         lines.append(line + ".")
-    return lines
+    return lines + _pair_lines(records)
+
+
+def _pair_lines(records: Sequence[DayRecord]) -> list[str]:
+    """How far the VIX pair is from having enough data to be judged."""
+    paired = [r.trials for r in records if WIDE in r.trials and WIDE_CALM in r.trials]
+    if not paired:
+        return []
+    days = len(paired) - 1                     # the first day only starts the pair
+    buys = sum(o["side"] == "buy" and o["status"] != "rejected"
+               for t in paired for o in t[WIDE]["sent"])
+    calm = sum(t[WIDE_CALM]["calm"] for t in paired)
+    enough = days >= WIDE_MIN_DAYS and buys >= WIDE_MIN_BUYS
+    state = "Enough to judge" if enough else "Too early to judge"
+    return [f"- {state} `{WIDE_CALM}` against `{WIDE}`: {days} of {WIDE_MIN_DAYS} paired days, "
+            f"{buys} of {WIDE_MIN_BUYS} buys by `{WIDE}`; the VIX rule allowed buying on "
+            f"{calm} of {len(paired)} days."]
 
 
 def build(engine: Engine, calendar: MarketCalendar | None = None) -> Report:
