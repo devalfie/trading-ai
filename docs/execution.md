@@ -91,5 +91,5 @@ slippage a side), and `slice_slippage_bps` the cost against the market. See
 `GET /api/v1/tca/summary`. A background thread does the quote and the write, so it cannot
 delay an order. If that quote fails, the row is still kept with `quote_source` `none` and
 is left out of the average spread and at-send slippage. Not covered: stops resting at the
-broker, orders still unfilled when the engine restarts, kill-switch sales, and sales
-whose answer from the broker was lost (those two have no expected price).
+broker, orders still unfilled when the engine restarts, and a kill-switch sale of something
+no exit check has priced in the last three minutes.

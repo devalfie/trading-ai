@@ -109,8 +109,8 @@ before sending them.
 * **Nothing protects your positions while the laptop is off.** Alpaca keeps each stop-loss only
   until the market closes that day, so keep the laptop on. A setting that leaves stops on whole
   shares in place for longer (`TRADING_ALPACA_LASTING_STOPS`) is off until it has been checked on
-  a real paper account. Even then, part shares are not covered, and a stock split while the laptop
-  is off could set off a stop at the old price.
+  a real paper account. Even then, part shares are not covered, and by Alpaca's rules a reverse
+  split cancels the stop until the laptop is back.
 
 ## Everyday
 
