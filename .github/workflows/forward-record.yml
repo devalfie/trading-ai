@@ -4,10 +4,14 @@
 name: Forward record
 
 on:
+  # GitHub starts scheduled jobs hours late (4 to 7 seen), so there are many tries, off the
+  # busy hour and half hour. A try that finds the day recorded changes nothing.
   schedule:
-    - cron: "30 22 * * 1-5"   # after the US close
-    - cron: "30 6 * * 2-6"    # second try, still before the next open
-    - cron: "0 12 * * 2-6"    # last try: Yahoo can serve a day's bar empty overnight
+    - cron: "17 22 * * 1-5"              # after the US close
+    - cron: "47 23 * * 1-5"
+    - cron: "17 1,3,5,7,9,11 * * 2-6"    # before the next open: Yahoo can serve a bar empty overnight
+    - cron: "47 15 * * 2-6"              # after the open: fails if the day was lost
+    - cron: "17 */6 * * 0"               # Friday again, on Sunday
   workflow_dispatch:
     inputs:
       dry_run:
@@ -25,7 +29,7 @@ concurrency:
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
