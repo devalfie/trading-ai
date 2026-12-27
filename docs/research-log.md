@@ -1189,14 +1189,15 @@ Passing one at a time did not mean they pass together. No unseen years were look
 ## S-01 — New signals from four directions, one shared count of luck, 2026-12-27
 
 - Question: does any new kind of signal predict prices well enough to help the engine? Four lanes
-  registered 52 ideas before testing them: how prices move (12, plus 5 scheduled events), market-wide
-  warning signs (12), company data (10), and news and public attention (12, plus one second setting
-  of a price idea).
+  registered 51 ideas before testing them: how prices move (12, plus 5 scheduled events), market-wide
+  warning signs (12), company data (10), and news and public attention (12). Two more
+  make 53: a second setting of a price idea, added after its first result, and the falling-VIX rule
+  (R-14), which was tested on 24 Dec, before this count.
 - Method: tuning years only (to 2008, and 2019-22); fills at the next open or later; 14 bps a round
   trip where costs apply; p from random date shifts. No holdout or reserved year was opened, and no
-  engine code changed. Pass marks: a 10% false-discovery rate over all 52, the expected sign in both
+  engine code changed. Pass marks: a 10% false-discovery rate over all 53, the expected sign in both
   halves by day and by holding, and half the effect left after one more day.
-- **State: 32 finished, 20 not run yet. No finished idea passes.**
+- **State: 42 finished, 11 waiting (updated 27 Dec, 02:15). No finished idea passes.**
 
 | Lane | Finished | Best results | Verdict |
 |---|---|---|---|
@@ -1204,7 +1205,8 @@ Passing one at a time did not mean they pass together. No unseen years were look
 | Scheduled events (SPY) | 5 of 5 | Around Fed decisions: p 0.05; +40 bp an event after costs in 2001-08, -23 in 2019-22. Before holidays: p 0.16, the gain only pays the costs | dropped |
 | Market warnings (SPY) | 9 of 12 | Best p 0.32 (MOVE, bond-market fear), with opposite signs in the two halves | finished ones dropped |
 | Company data | 5 of 10 | Run-up before results: p 0.089, under half left after one more day. Drift after good news: p 0.14, +1.2 bp a day | finished ones dropped |
-| News and attention | 0 of 12 | none yet | not finished |
+| News and attention | 10 of 12 | Best p 0.19 (jump in articles on lawsuits and layoffs), with the sign gone in the second half. Fear in the news before a rise in SPY: p 0.28, but the only one with the right sign that also paid its costs | finished ones dropped |
+| Falling VIX (R-14) | 0 of 1 | on trial on new days, no p value | waiting |
 
 - **Rules changed after a result was seen.** The volatility burst first scored p 0.030 after two
   settings, under the rules fixed beforehand (any date shift, days weighted equally). Two rules were
@@ -1212,9 +1214,11 @@ Passing one at a time did not mean they pass together. No unseen years were look
   over the pooled bar of 0.0019, and the expected sign by holding as well, which it fails. It stays
   dropped because the engine holds single stocks, and the typical flagged stock went the wrong way
   in both halves.
-- Not run: credit spread, futures positioning and put/call ratio; insider trades, accounts trouble
-  and short selling; every news and Wikipedia idea. Ten of these wait for sites this environment
-  blocks. Stocks joining the S&P 500 were never registered: no official announcement dates were found.
+- Waiting, 11 rows: credit spread, futures positioning and put/call ratio (3); two insider-buying
+  ideas, insider selling, accounts trouble and short selling (5); two on Wikipedia page views (2);
+  and the falling-VIX rule (1). The first ten wait for sites this environment blocks. The last gets
+  no verdict before 252 paired days and 100 buys. Stocks joining the S&P 500 were never registered:
+  no official announcement dates were found.
 - Limits: company-data ideas 1 to 5 use today's index members, so failed companies are missing. The
   rarer price signals could hide an effect under about 5 to 8 bp a day. Company-data and
   market-warning p values used shifts of 20 days or more, the others 30.
@@ -1359,3 +1363,51 @@ foreign cases, mean yearly return at most 0.05 points lower. No HOLDOUT, no 2023
 
 **Verdict: less risk for less money, not a better engine.** The default stays 7.5%; the size of fall to
 accept is Alfie's choice. Script and full tables: project files `research/cap-retest/`.
+
+## R-16 — How fragile the engine's decisions are, and a dividend fault in its stops, 2026-12-27
+
+A test of the measuring stick, not a search for profit. The TUNE window (2001-03 to 2008-12, AAPL,
+MSFT, IBM, GOOG; main c1f2a6d, `requirements/dev.lock`) was replayed 109 times in all, mostly under
+changes that should not matter. Unchanged it scores Sharpe 0.55, +1.27% a year, worst fall -4.42%, 105 trades.
+The loss breaker never paused trading in any run.
+
+| Change | Runs | Sharpe, lowest to highest (sd) | Yearly return, % (sd) | Worst fall, % (sd) | Orders that differ, mean |
+|---|---|---|---|---|---|
+| Each stock's prices times a constant, 0.8 to 1 | 20 | 0.552 to 0.552 (0) | 1.27 (0) | -4.42 (0) | 0 |
+| Start 1 to 20 trading days later | 20 | 0.552 to 0.555 (0.001) | 1.27 to 1.28 (0.004) | -4.42 (0) | 0 |
+| Every price nudged by up to 1 bp | 20 | 0.552 to 0.630 (0.025) | 1.27 to 1.46 (0.06) | -4.42 to -3.81 (0.25) | 9 of 210 |
+| 260 to 393 bars of history, not 400 | 20 | 0.433 to 0.573 (0.037) | 0.93 to 1.31 (0.09) | -4.65 to -3.91 (0.13) | 12 |
+| Undo the price file's rounding to whole cents | 20 | 0.535 to 0.726 (0.058) | 1.23 to 1.68 (0.14) | -4.43 to -3.61 (0.32) | 39 |
+
+- **Smallest difference to believe.** The last row was added after the 1 bp runs: the file stores the
+  adjusted close in cents, so AAPL's can be out by 14 bp on a typical day, more than the nudge asked
+  for. It is the real measuring error on TUNE. One run against one run needs a gap of about **0.16 in
+  Sharpe, 0.4 points of yearly return and 0.9 points of worst fall** (2.8 sd: 95%, with error in both).
+  The lowest and highest of 20 runs were 0.19 apart. Averaging both sides over the same 20 nudges
+  should shrink this a lot, so future engine tests should do that. This is error in the measurement
+  only. Whether eight years stand for the next eight is a separate and larger doubt.
+- **The fault: dividends set off stops.** The engine's price history is restated for each dividend, but
+  its saved stop, target and high mark stayed in the prices of the day they were set. The replay above
+  uses restated prices throughout, so it never showed this. A replay in the prices a live account sees,
+  with history restated as Yahoo does on each ex-date, sold MSFT on 15 Nov 2004 because it paid $3 a
+  share, bought it back the same day, and changed 8 orders in all. That run happened to score higher
+  (0.58), which means nothing.
+- **Fixed:** `DividendStops` (portfolio/dividends.py) takes each dividend off the saved levels once, on
+  the ex-date, before any price is checked. This is what FINRA rule 5330 has brokers do to resting
+  sell stops. With it the live-price replay makes every signal and order of the plain one on the same
+  day (Sharpe 0.552). The TUNE score itself does not change. An amount of 25% or more of the stop is
+  refused with an alert, and a dividend Yahoo lists late leaves the stop too tight until it appears.
+- **Yahoo does not restate volume for dividends,** the bench does. That moved confidence by up to 0.014
+  and no order.
+- **Other flips are close calls, not faults.** In five nudged runs 398 signals appeared, vanished or
+  moved by over 0.1. In 56% on-balance volume crossed its average: it counts a whole day's volume as
+  buying or selling on the sign of the price change, and on 65 stock-days the price did not
+  change at all. In 24% the score only
+  crossed its 0.15 minimum, or the weights moved. In 16% ADX crossed 20, which switches the whole trend
+  score on or off. There were no ties made by rounding. Nothing was changed.
+- **Short histories have no high-volatility check.** It needs 272 bars; below that the value is missing
+  and the check silently says "not volatile". At 260 and 267 bars none of the 420 high-volatility
+  signals was labelled so, and 64 to 76 orders changed. Live asks for 400 bars, so this concerns only
+  stocks listed for under 13 months. Reported, not changed: it would alter which trades are taken.
+- Runs: the baseline twice, 100 in the table and 7 dividend replays. None was a candidate, so none
+  counts towards luck. No reserved year was opened.

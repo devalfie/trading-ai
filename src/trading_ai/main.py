@@ -978,6 +978,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
 
     adjustments: list = []
     if provider.name != "synthetic":
+        from trading_ai.portfolio.dividends import DividendStops, yfinance_dividends
         from trading_ai.portfolio.splits import SplitAdjuster, yfinance_splits
         def _split_alert(message: str, sym: str, urgent: bool) -> None:
             # "data_outage" with a symbol is the urgent "stop-loss not being checked".
@@ -985,7 +986,9 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                                    level="critical" if urgent else "warning", symbol=sym)
 
         adjustments = [SplitAdjuster(broker_instance, engine.exits, recorder,
-                                     yfinance_splits, alert=_split_alert)]
+                                     yfinance_splits, alert=_split_alert),
+                       DividendStops(broker_instance, engine.exits, recorder,
+                                     yfinance_dividends, alert=_split_alert)]
 
     def _on_cycle(report: CycleReport) -> None:
         if governance is not None:
