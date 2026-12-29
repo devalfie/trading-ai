@@ -133,6 +133,41 @@ def test_engine_orders_carry_the_price_it_expected() -> None:
     assert sell[0] == "sell" and sell[1] is not None and sell[1] > 100.0
 
 
+def test_kill_and_lost_reply_sales_carry_the_last_mark() -> None:
+    eng, broker = _engine()
+    sent: list[tuple[str, float | None]] = []
+    eng._bus.publish = lambda e: sent.append(  # type: ignore[method-assign]
+        (e.order.side.value, e.order.expected_price)) if getattr(e, "order", None) else None
+    bar = pd.DataFrame({"close": [100.0], "volume": [1e6]})
+    eng.on_bar("AAPL", bar)
+    broker.set_price("AAPL", 101.0)
+    eng.check_exits()
+    eng.emergency_stop("test")
+    assert sent[-1] == ("sell", pytest.approx(101.0, rel=0.01))
+
+    lost = Order("AAPL", OrderSide.SELL, 1)          # settled later, never priced
+    eng._close_marks = {"AAPL": (99.0, time.monotonic())}
+    broker.settle_unknown = lambda: [(lost, True)]  # type: ignore[attr-defined]
+    eng.settle_unknown()
+    assert sent[-1] == ("sell", 99.0)
+
+    eng._close_marks = {"AAPL": (42.0, time.monotonic() - 3600)}   # an earlier sale's
+    lost = Order("AAPL", OrderSide.SELL, 1)
+    eng.settle_unknown()
+    assert sent[-1] == ("sell", None)
+
+
+def test_kill_ignores_a_stale_mark() -> None:
+    eng, _ = _engine()
+    sent: list[float | None] = []
+    eng.on_bar("AAPL", pd.DataFrame({"close": [100.0], "volume": [1e6]}))
+    eng._seen_marks = {"AAPL": (55.0, time.monotonic() - 3600)}
+    eng._bus.publish = lambda e: sent.append(  # type: ignore[method-assign]
+        e.order.expected_price) if getattr(e, "order", None) else None
+    eng.emergency_stop("test")
+    assert sent == [None]
+
+
 def test_recorder_feeds_the_log_end_to_end(tmp_path) -> None:
     db = TradingStore(f"sqlite:///{tmp_path / 'e.db'}")
     eng, broker = _engine()
