@@ -64,7 +64,8 @@ of zero.
 `detectable` is worked out by planting effects on random dates. A basket that changes slowly still
 holds many of the same names weeks later, so the shifted versions pick up part of the effect and it
 needs to be larger to stand out. Figures from before 29 December 2026 left this out and were up to
-about 30% too small for slow baskets. `effect` and `p` have not changed.
+about 30% too small for the slow baskets tried so far. For one that changes less than about once in
+200 days it is still a little too small: found 65% of the time, not 80%. `effect` and `p` have not changed.
 
 `self_check` plants an effect the test should find and scores random dates it should not. It stays
 30 days away from the signal's own dates, because a signal made from past moves has unusual returns

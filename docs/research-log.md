@@ -1219,8 +1219,8 @@ Passing one at a time did not mean they pass together. No unseen years were look
   the falling-VIX rule, which gets no verdict before 252 paired days and 100 buys. Stocks joining the
   S&P 500 were never registered: no official announcement dates were found.
 - Limits: company-data ideas 1 to 5 use today's index members, so failed companies are missing. The
-  rarer price signals could hide an effect under about 5 to 8 bp a day. Market-warning p values used shifts of 20 days
-  or more, the others 30.
+  rarer price signals could hide an effect under about 5 to 8 bp a day. Market-warning p values used
+  shifts of 20 days or more, the others 30.
 - Corrected 29 Dec: the scorer's "smallest effect it would find" was too small for baskets that change
   slowly, by up to about 30% for the news ideas (N2 1.7 bp a day, not 1.3). No effect or p changed.
   Slow baskets also pass the 5% line by chance a little more often than 5% (8% for the slowest news
@@ -1421,8 +1421,10 @@ Question: does anything about the whole market say when to be out of US shares? 
 market-warnings lane of S-01, with its three waiting rows finished. Twelve ideas (13 settings), with directions and pass marks written down first. Scripts:
 `research/experiments/warnings/`. A sign read after the close takes SPY out from the next open for
 one day. The effect is SPY's mean daily return on warned days less other days, so a useful sign is
-negative. Tuning years only (to 2008, and 2019-22). p comes from 5,000 random shifts of the dates
-that keep the sign's streaks.
+negative. Returns are scored in the tuning years only (to 2008, and 2019-22). To have a history to
+compare with at the start of 2019, the signs also read some reserved years: 2018 for the daily
+series and 2015 to 2018 for futures positions. No returns were scored there. p comes from 5,000
+random shifts of the dates that keep the sign's streaks.
 
 | Sign | to 2008, bp a day | 2019-22 | p |
 |---|---:|---:|---:|
@@ -1443,7 +1445,7 @@ that keep the sign's streaks.
 **Result: no sign passed, and none was tried in the engine.** Eleven of the 13 changed direction
 between the two periods, and SKEW pointed the wrong way in both. Futures positioning was the only
 one with the expected direction in both, and it held with an extra day of lag (-6.7), but about one
-in 13 random signs would do as well. It is a lead for unseen years, not a finding.
+random sign in ten would do as well. It is a lead for unseen years, not a finding.
 
 The test finds a planted sign and passes random ones 4.5% of the time at the 5% line. It could only
 notice effects of about 7 to 9 bp a day (15 to 17 for the shortest histories), so weaker warnings
