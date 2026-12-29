@@ -1411,3 +1411,37 @@ The loss breaker never paused trading in any run.
   stocks listed for under 13 months. Reported, not changed: it would alter which trades are taken.
 - Runs: the baseline twice, 100 in the table and 7 dividend replays. None was a candidate, so none
   counts towards luck. No reserved year was opened.
+
+## MW-01 — Thirteen market-wide warning signs, 2026-12-29
+
+Question: does anything about the whole market say when to be out of US shares? This is the
+market-warnings lane of S-01, with its three waiting rows finished. Twelve ideas (13 settings), with directions and pass marks written down first. Scripts:
+`research/experiments/warnings/`. A sign read after the close takes SPY out from the next open for
+one day. The effect is SPY's mean daily return on warned days less other days, so a useful sign is
+negative. Tuning years only (to 2008, and 2019-22). p comes from 5,000 random shifts of the dates
+that keep the sign's streaks.
+
+| Sign | to 2008, bp a day | 2019-22 | p |
+|---|---:|---:|---:|
+| Investment-grade bonds lag Treasuries (LQD/IEF under 50 days) | -0.7 | 4.4 | 0.56 |
+| High-yield bonds lag Treasuries (HYG/IEF, from 2007) | -11.7 | 4.3 | 0.47 |
+| VIX above 3-month VIX (from 2006) | -0.9 | 4.8 | 0.49 |
+| Bond-market volatility (MOVE) above 50 days | 3.3 | -9.5 | 0.32 |
+| SKEW in the top fifth of its year | 0.7 | 4.0 | 0.65 |
+| VVIX in the top fifth of its year (from 2008) | -30.2 | 6.7 | 0.40 |
+| Copper/gold under 50 days | -4.4 | 5.4 | 0.39 |
+| AUD/JPY under 50 days | -3.8 | 8.3 | 0.59 |
+| Utilities beat SPY over 20 days | 9.6 | -17.7 | 0.52 |
+| Banks lag SPY | 5.0 | -6.3 | 0.60 |
+| Baa yield less 10-year Treasury above 50 days | -4.0 | 9.5 | 0.50 |
+| Futures speculators unusually long (CFTC, 3 years) | -6.3 | -5.9 | 0.10 |
+| Equity put/call ratio unusually low (from late 2007) | 87.6 | -0.8 | 0.56 |
+
+**Result: no sign passed, and none was tried in the engine.** Eleven of the 13 changed direction
+between the two periods, and SKEW pointed the wrong way in both. Futures positioning was the only
+one with the expected direction in both, and it held with an extra day of lag (-6.7), but about one
+in 13 random signs would do as well. It is a lead for unseen years, not a finding.
+
+The test finds a planted sign and passes random ones 4.5% of the time at the 5% line. It could only
+notice effects of about 7 to 9 bp a day (15 to 17 for the shortest histories), so weaker warnings
+may exist. SKEW, VVIX and part of VIX3M were back-filled by Cboe before those indices were launched.
