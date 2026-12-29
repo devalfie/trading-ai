@@ -42,6 +42,10 @@ uses one half to stay short.
 For dates known in advance, such as Fed meetings, build the held days yourself and use
 `score_held`. For anything worked out from prices use `score_signals`, which enforces the lag.
 
+`members_panel` leaves out index members that have no price file, about one in ten, mostly companies
+that failed or were bought. For an idea that buys single companies, count its picks among them (compare
+with `membership.csv`) and say how many there were. In one test they cut the effect by a third.
+
 ## What the score contains
 
 | Figure | Meaning |
