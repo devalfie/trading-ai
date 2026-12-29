@@ -29,15 +29,15 @@ The built-in paper account pays this. Alpaca's paper account does not, and it is
 
 Followed by the same engine, for the record only: never traded, not scored below and no part of the real-money proof. Dollar returns.
 
-- `wide` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): +0.00% from 2026-12-24 to 2026-12-24, 1 days recorded. Champion over the same dates: +0.00%.
-- `wide_calm` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): +0.00% from 2026-12-24 to 2026-12-24, 1 days recorded. Champion over the same dates: +0.00%.
-- `spread` (DBC, EEM, EFA, GLD, IEF, SPY, TLT, VNQ): +0.00% from 2026-12-24 to 2026-12-24, 1 days recorded. Champion over the same dates: +0.00%.
-- Too early to judge `wide_calm` against `wide`: 0 of 252 paired days, 2 of 100 buys by `wide`; the VIX rule allowed buying on 1 of 1 days.
+- `wide` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.48% from 2026-12-24 to 2026-12-28, 2 days recorded. Champion over the same dates: +0.00%.
+- `wide_calm` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.48% from 2026-12-24 to 2026-12-28, 2 days recorded. Champion over the same dates: +0.00%.
+- `spread` (DBC, EEM, EFA, GLD, IEF, SPY, TLT, VNQ): +0.00% from 2026-12-24 to 2026-12-28, 2 days recorded. Champion over the same dates: +0.00%.
+- Too early to judge `wide_calm` against `wide`: 1 of 252 paired days, 3 of 100 buys by `wide`; the VIX rule allowed buying on 2 of 2 days.
 
 ## Details
 
 2026-12-23 to 2026-12-28. Sessions with no record: 0. Records written too late (orders ignored): 0. Prices: yfinance.
-Audit head: `f9d5e520911d7dcdb1be6a49c5ec7b1de3b0484c39ed4b528af174b926c6d646`
+Audit head: `89441b6f0af2e61fe8795bf060d22535fdfdc442343978523444c19ca1e22637`
 
 Intervals are 95%. Sharpe is measured over T-bills.
 
