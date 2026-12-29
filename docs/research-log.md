@@ -1197,14 +1197,15 @@ Passing one at a time did not mean they pass together. No unseen years were look
   trip where costs apply; p from random date shifts. No holdout or reserved year was opened, and no
   engine code changed. Pass marks: a 10% false-discovery rate over all 53, the expected sign in both
   halves by day and by holding, and half the effect left after one more day.
-- **State: 42 finished, 11 waiting (updated 27 Dec, 02:15). No finished idea passes.**
+- **State: 50 finished, 3 waiting (updated 29 Dec). No finished idea passes. One near miss, company
+  bosses buying their own shares (C7), is being checked again from the raw filings.**
 
 | Lane | Finished | Best results | Verdict |
 |---|---|---|---|
 | Price moves | 13 of 13 | Volatility burst: p 0.0011 after two settings, but the sign reverses when each holding counts equally. Lagging the leaders: p 0.008, +0.8 bp a day against 1.4 bp of costs, and mostly dip buying (A-03, A-04) | dropped |
 | Scheduled events (SPY) | 5 of 5 | Around Fed decisions: p 0.05; +40 bp an event after costs in 2001-08, -23 in 2019-22. Before holidays: p 0.16, the gain only pays the costs | dropped |
-| Market warnings (SPY) | 9 of 12 | Best p 0.32 (MOVE, bond-market fear), with opposite signs in the two halves | finished ones dropped |
-| Company data | 5 of 10 | Run-up before results: p 0.089, under half left after one more day. Drift after good news: p 0.14, +1.2 bp a day | finished ones dropped |
+| Market warnings (SPY) | 12 of 12 | Futures speculators heavily long: p 0.10, about -6 bp a day in both halves, but about one random sign in ten does as well. No other is under p 0.32 | dropped |
+| Company data | 10 of 10 | Bosses buying $100,000 or more of their own shares (C7): p 0.0075 against a bar of 0.0057, +3.4 bp a day, right sign in both halves and after a day's delay. But five companies give 47% of it, and most came in 2008 and 2020. Five or more insiders selling (C8): p 0.0025 clears the bar, but -0.5 bp a day with the wrong sign in 2006-08. Short selling, accounts trouble and the rest: p 0.07 or more | C7 being re-checked, others dropped |
 | News and attention | 10 of 12 | Best p 0.19 (jump in articles on lawsuits and layoffs), with the sign gone in the second half. Fear in the news before a rise in SPY: p 0.28, but the only one with the right sign that also paid its costs | finished ones dropped |
 | Falling VIX (R-14) | 0 of 1 | on trial on new days, no p value | waiting |
 
@@ -1214,14 +1215,16 @@ Passing one at a time did not mean they pass together. No unseen years were look
   over the pooled bar of 0.0019, and the expected sign by holding as well, which it fails. It stays
   dropped because the engine holds single stocks, and the typical flagged stock went the wrong way
   in both halves.
-- Waiting, 11 rows: credit spread, futures positioning and put/call ratio (3); two insider-buying
-  ideas, insider selling, accounts trouble and short selling (5); two on Wikipedia page views (2);
-  and the falling-VIX rule (1). The first ten wait for sites this environment blocks. The last gets
-  no verdict before 252 paired days and 100 buys. Stocks joining the S&P 500 were never registered:
-  no official announcement dates were found.
+- Waiting, 3 rows: two ideas on Wikipedia page views, which need a site this environment blocks, and
+  the falling-VIX rule, which gets no verdict before 252 paired days and 100 buys. Stocks joining the
+  S&P 500 were never registered: no official announcement dates were found.
 - Limits: company-data ideas 1 to 5 use today's index members, so failed companies are missing. The
-  rarer price signals could hide an effect under about 5 to 8 bp a day. Company-data and
-  market-warning p values used shifts of 20 days or more, the others 30.
+  rarer price signals could hide an effect under about 5 to 8 bp a day. Market-warning p values used shifts of 20 days
+  or more, the others 30.
+- Corrected 29 Dec: the scorer's "smallest effect it would find" was too small for baskets that change
+  slowly, by up to about 30% for the news ideas (N2 1.7 bp a day, not 1.3). No effect or p changed.
+  Slow baskets also pass the 5% line by chance a little more often than 5% (8% for the slowest news
+  idea), so their p values are slightly flattering. All of them failed anyway.
 - Two traps found. An average that weights every day equally can be made by a few names on quiet
   days. Date shifts too close to the real date contain the signal's own move: this alone moved the
   volatility burst from p 0.015 to 0.0005 for one setting.

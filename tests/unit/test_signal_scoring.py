@@ -203,6 +203,58 @@ def test_self_check_passes_on_sound_data():
     assert checks.ok, checks
 
 
+def test_self_check_ignores_the_moves_that_made_the_signal():
+    """A basket picked by its last 20 days' return has unusual returns just before its dates."""
+    moves = noise(20, seed=3)
+    past = pd.DataFrame(moves, index=DAYS).rolling(20).sum()
+    picks = past.rank(axis=1, pct=True).to_numpy() > 0.8
+    held = hold_after(pd.DataFrame(picks, index=DAYS, columns=signals(20).columns), 5)
+    false = [self_check(held, opens_from(moves), halves=HALVES, seed=i).false_alarms
+             for i in range(3)]
+    assert max(false) <= 0.08, false
+
+
+def slow_basket(turnover: int, seed: int) -> pd.DataFrame:
+    """Four of 20 names, all picked again every ``turnover`` days."""
+    rng = np.random.default_rng(seed)
+    held = np.zeros((len(DAYS), 20), dtype=bool)
+    for start in range(0, len(DAYS), turnover):
+        held[start:start + turnover, rng.choice(20, 4, replace=False)] = True
+    return pd.DataFrame(held, index=DAYS, columns=signals(20).columns)
+
+
+@pytest.mark.parametrize("turnover", [5, 130])
+def test_an_effect_of_the_detectable_size_is_found_about_four_times_in_five(turnover):
+    """Planted by hand in fresh prices, so this does not lean on how the figure is worked out."""
+    said, found = [], []
+    for i in range(60):
+        held = slow_basket(turnover, i)
+        quiet = noise(20, seed=500 + i)
+        size = score_held(held, opens_from(quiet), "plus", halves=HALVES, shuffles=2000,
+                          seed=i).by_day.detectable
+        # Four of 20 names carry it, so 0.8 of what is planted shows against the average.
+        fresh = noise(20, seed=900 + i) + size / 1e4 / 0.8 * held.to_numpy()
+        found.append(score_held(held, opens_from(fresh), "plus", halves=HALVES,
+                                shuffles=2000, seed=i).by_day.p < 0.05)
+        said.append(size)
+    assert np.isfinite(said).all()
+    assert 0.6 <= np.mean(found) <= 0.95, np.mean(found)
+
+
+def test_holding_every_member_has_no_detectable_size():
+    held = pd.DataFrame(True, index=DAYS, columns=signals(5).columns)
+    out = score_held(held, opens_from(noise(5)), "plus", halves=HALVES)
+    assert out.by_day.detectable == float("inf")
+
+
+def test_a_period_too_short_to_try_other_dates_says_so():
+    short = (("2006-01-02", "2006-06-30"),)
+    held, opens = hold_after(signals(8), 5), opens_from(noise(8))
+    assert np.isnan(score_held(held, opens, "plus", halves=short).by_day.detectable)
+    with pytest.raises(ValueError, match="at least 150 days"):
+        self_check(held, opens, halves=short)
+
+
 def test_register_cells_fit_the_register_and_can_be_read_back(tmp_path):
     from trading_ai.research.signals import read_register
 
