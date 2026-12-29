@@ -1197,7 +1197,7 @@ Passing one at a time did not mean they pass together. No unseen years were look
   trip where costs apply; p from random date shifts. No holdout or reserved year was opened, and no
   engine code changed. Pass marks: a 10% false-discovery rate over all 53, the expected sign in both
   halves by day and by holding, and half the effect left after one more day.
-- **State: 51 finished, 2 waiting (updated 29 Dec). No finished idea passes. The one near miss, company
+- **State: 52 finished, 1 waiting (updated 29 Dec). No finished idea passes. The one near miss, company
   bosses buying their own shares (C7), was rebuilt from the raw filings and dropped.**
 
 | Lane | Finished | Best results | Verdict |
@@ -1206,7 +1206,7 @@ Passing one at a time did not mean they pass together. No unseen years were look
 | Scheduled events (SPY) | 5 of 5 | Around Fed decisions: p 0.05; +40 bp an event after costs in 2001-08, -23 in 2019-22. Before holidays: p 0.16, the gain only pays the costs | dropped |
 | Market warnings (SPY) | 12 of 12 | Futures speculators heavily long: p 0.10, about -6 bp a day in both halves, but about one random sign in ten does as well. No other is under p 0.32 | dropped |
 | Company data | 10 of 10 | Bosses buying $100,000 or more of their own shares (C7): p 0.0075 against a bar of 0.0057, +3.4 bp a day, right sign in both halves and after a day's delay. Dropped after a re-check, see below. Five or more insiders selling (C8): p 0.0025 clears the bar, but -0.5 bp a day with the wrong sign in 2006-08. Short selling, accounts trouble and the rest: p 0.07 or more | dropped |
-| News and attention | 11 of 12 | Page views of finance topics: p 0.13 for SPY falling after a rise, but the sign flips in 2021-22. Next best p 0.19 (jump in articles on lawsuits and layoffs), with the sign gone in the second half. Fear in the news before a rise in SPY: p 0.28, but the only one with the right sign that also paid its costs | finished ones dropped |
+| News and attention | 12 of 12 | Best p 0.13 (SPY falls after more page views of finance topics), but the sign flips in 2021-22. Next p 0.19 (jump in articles on lawsuits and layoffs), with the sign gone in the second half. Fear in the news before a rise in SPY: p 0.28, but the only one with the right sign that also paid its costs. Page-view spikes on single companies: p 0.38, nothing left after costs | dropped |
 | Falling VIX (R-14) | 0 of 1 | on trial on new days, no p value | waiting |
 
 - **Rules changed after a result was seen.** The volatility burst first scored p 0.030 after two
@@ -1227,9 +1227,8 @@ Passing one at a time did not mean they pass together. No unseen years were look
   has no prices in our files, mostly companies that failed or were bought, and those did worse than
   the rest: by about 9 bp a day in 2006-08 and 5 in 2020-22, on estimated prices. Count a signal's
   picks among them before trusting it.
-- Waiting, 2 rows: page-view spikes on single companies (W1, data being collected), and the
-  falling-VIX rule, which gets no verdict before 252 paired days and 100 buys. Stocks joining the
-  S&P 500 were never registered: no official announcement dates were found.
+- Waiting, 1 row: the falling-VIX rule, which gets no verdict before 252 paired days and
+  100 buys. Stocks joining the S&P 500 were never registered: no official announcement dates were found.
 - Limits: company-data ideas 1 to 5 use today's index members, so failed companies are missing. The
   rarer price signals could hide an effect under about 5 to 8 bp a day. Market-warning p values used
   shifts of 20 days or more, the others 30.
