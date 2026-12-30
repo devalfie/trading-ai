@@ -16,18 +16,17 @@ import argparse
 import json
 import os
 import socket
-import sqlite3
 import struct
 import sys
 import time
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy.engine import make_url
+from trading_ai.storage.integrity import sqlite_damage
+from trading_ai.storage.integrity import sqlite_file as sqlite_path
 
 try:
     import psutil
@@ -140,27 +139,15 @@ def check_clock(t: Thresholds, offset: Callable[[str], float] = ntp_offset) -> C
     return Check("clock", UNKNOWN, "no time server reachable")
 
 
-def sqlite_path(database_url: str) -> Path | None:
-    url = make_url(database_url)
-    if url.get_backend_name() != "sqlite" or not url.database or url.database == ":memory:":
-        return None
-    return Path(url.database)
-
-
 def check_database(database_url: str) -> Check:
     db = sqlite_path(database_url)
     if db is None:
         return Check("database", UNKNOWN, "not a local SQLite file")
+    damage = sqlite_damage(db)
+    if damage:
+        return Check("database", CRITICAL, damage)
     if not db.exists():
         return Check("database", UNKNOWN, "not created yet")
-    try:
-        uri = db.resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as con:
-            row = con.execute("PRAGMA quick_check").fetchone()
-    except sqlite3.Error as exc:
-        return Check("database", CRITICAL, f"cannot be read: {exc}")
-    if not row or row[0] != "ok":
-        return Check("database", CRITICAL, "failed the integrity check")
     return Check("database", OK, "integrity ok")
 
 

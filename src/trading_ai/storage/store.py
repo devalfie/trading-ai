@@ -40,6 +40,7 @@ from sqlalchemy.engine import Connection, Engine, make_url
 
 from trading_ai.core.models import OrderSide, Trade
 from trading_ai.storage import schema as s
+from trading_ai.storage.integrity import refuse_damaged
 from trading_ai.storage.migrations import migrate
 
 DEFAULT_DATABASE_URL = "sqlite:///data/trading.db"
@@ -99,6 +100,7 @@ class TradingStore:
         else:
             kwargs["pool_pre_ping"] = True
 
+        refuse_damaged(self.url)     # before anything below can write to the file
         self.engine: Engine = create_engine(self.url, **kwargs)
         self.dialect = self.engine.dialect.name
         if self.dialect == "sqlite":

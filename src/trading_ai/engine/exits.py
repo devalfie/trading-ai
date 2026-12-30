@@ -158,17 +158,14 @@ class ExitManager:
             self._load()
 
     def attach_store(self, store: _ExitStore) -> None:
-        """Late wiring (the engine is built before the database). Loads saved levels."""
+        """Late wiring (the engine is built before the database). Loads saved
+        levels; raises if they can't be read, so nobody trades without their stops."""
         self._store = store
         self._load()
 
     def _load(self) -> None:
         assert self._store is not None
-        try:
-            rows = self._store.load()
-        except Exception as exc:  # noqa: BLE001
-            logger.error(f"Could not load saved exit levels: {exc}")
-            return
+        rows = self._store.load()
         with self._lock:
             for row in rows:
                 # A row from before these dates existed can't be in newer prices

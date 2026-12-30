@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import http.client
+import json
 import os
 import secrets
 import signal
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -146,6 +148,23 @@ def probe_health(port: int, timeout: float = 10.0) -> bool:
     try:
         with opener.open(f"http://127.0.0.1:{port}/healthz", timeout=timeout) as resp:
             return bool(resp.status == 200)
+    except OSError:
+        return False
+
+
+def loop_running(port: int, timeout: float = 10.0) -> bool:
+    """
+    Whether an unhealthy engine says its loop still runs (its database broke). It is
+    still checking stops, and a restart would refuse to start, so it is left alone.
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/healthz", timeout=timeout):
+            return True
+    except urllib.error.HTTPError as exc:
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            return bool(json.loads(exc.read()).get("loop") == "running")
+        return False
     except OSError:
         return False
 
@@ -490,7 +509,8 @@ class Supervisor:
                 next_health = now + self.health_every
             if now >= next_probe:
                 next_probe = now + self.probe_every
-                if self.watchdog.probe(probe_health(self.port), now - started):
+                alive = probe_health(self.port) or loop_running(self.port)
+                if self.watchdog.probe(alive, now - started):
                     logger.error("Engine is not responding; killing it")
                     send_alert("Trading engine hung", "Not responding; restarting it.")
                     kill_tree(self.child.pid)

@@ -215,7 +215,7 @@ def test_each_book_has_its_own_loss_count() -> None:
     assert EngineStateStore(rig.db, "paper:other").load_baselines() is None
 
 
-def test_database_errors_never_stop_the_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_saves_never_stop_the_limits_but_a_failed_read_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*_: object) -> None:
         raise OSError("disk full")
     rig = Rig()
@@ -223,8 +223,8 @@ def test_database_errors_never_stop_the_limits(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(EngineStateStore, "load_baselines", broken)
     rig.at(2024, 1, 8, 20, pct=-0.025)
     assert "Daily loss" in (rig.skipped() or "")
-    rig.start_engine()
-    assert rig.skipped() is None                     # starts, counting from now
+    with pytest.raises(OSError, match="disk full"):  # not "starts, counting from now"
+        rig.start_engine()
 
 
 def test_unchanged_baselines_are_not_rewritten(monkeypatch: pytest.MonkeyPatch) -> None:

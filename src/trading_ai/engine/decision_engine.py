@@ -940,26 +940,17 @@ class DecisionEngine:
         Persist pause/kill across restarts. If the last run ended paused or
         killed, start paused (and halted) again: trading only resumes when
         someone explicitly resumes it. The daily / weekly loss count also
-        continues where the last run left it.
+        continues where the last run left it. Raises if any of it can't be
+        read: starting without it would forget a pause, a kill or the losses.
         """
         self._state_store = store
-        try:
-            baselines = store.load_baselines()
-            if baselines:
-                self._portfolio.restore(baselines)
-        except Exception as exc:
-            logger.error(f"Could not load the saved daily/weekly loss count: {exc}")
-        try:
-            marks = store.load_marks()
-            if marks:
-                self._portfolio.restore_marks(marks)
-        except Exception as exc:
-            logger.error(f"Could not load the saved drawdown high: {exc}")
-        try:
-            saved = store.load()
-        except Exception as exc:
-            logger.error(f"Could not load saved engine state: {exc}")
-            saved = None
+        baselines = store.load_baselines()
+        if baselines:
+            self._portfolio.restore(baselines)
+        marks = store.load_marks()
+        if marks:
+            self._portfolio.restore_marks(marks)
+        saved = store.load()
         if saved and saved.get("halted"):
             self._risk.emergency_stop(saved.get("reason") or "kill switch (before restart)")
         if saved and (saved.get("paused") or saved.get("halted")):
@@ -1005,6 +996,9 @@ class DecisionEngine:
         self._heartbeat_at = time.monotonic()
         if max_age_seconds is not None:
             self._heartbeat_max_age = max_age_seconds
+
+    database_problem: str | None = None
+    """Why the trading database can't be used now (``/healthz`` fails), or None."""
 
     def is_alive(self) -> bool:
         if self._heartbeat_at is None or self._heartbeat_max_age is None:

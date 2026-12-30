@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -286,6 +287,8 @@ def api_is_up(port: int) -> bool:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as r:
             return bool(r.status == 200)
+    except urllib.error.HTTPError:
+        return True      # unhealthy, but something is running and has the database open
     except OSError:
         return False
 
@@ -315,7 +318,10 @@ def restore_backup(path: Path, target: Target, now: datetime | None = None) -> P
             kept = db.with_name(f"{db.name}.pre-restore-{now.strftime(STAMP_FORMAT)}")
             os.replace(db, kept)
         for suffix in ("-wal", "-shm", "-journal"):  # stale journals would corrupt it
-            db.with_name(db.name + suffix).unlink(missing_ok=True)
+            stale = db.with_name(db.name + suffix)
+            if kept is not None and stale.exists():  # they can hold its newest trades
+                os.replace(stale, kept.with_name(kept.name + suffix))
+            stale.unlink(missing_ok=True)
         os.replace(staged, db)
         return kept
     if not path.name.endswith(".pgdump"):

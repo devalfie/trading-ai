@@ -51,6 +51,29 @@ stop-loss/take-profit until it is back.
 so restart after changing it. `/readyz` returning 503 means the broker
 connection is down (Alpaca outage or bad keys); the engine keeps retrying.
 
+**`/healthz` says "database unusable".** The database broke while the engine was
+running. New trades are paused (if the file is damaged) and stops are still
+checked from memory. Read the next section **before** restarting.
+
+## The database is damaged
+
+The engine refuses to start (*Not trading: the trading database is damaged*)
+and sends one phone alert every 6 hours until it is fixed. It never replaces
+the file or starts a fresh account on top of it. While it is off **nothing
+checks your stops**; with a real broker, look at the open positions there.
+
+1. Stop the engine or the Windows app, so nothing has the file open.
+2. Restore the newest good backup (next sections). The damaged file is kept as
+   `data/trading.db.pre-restore-<time>`.
+3. Start it again and compare positions with the broker.
+
+*Can't be used* instead of *is damaged* means the file or server could not be
+opened, read or written: check the disk is not full, and that Postgres is
+running if you use it. The engine starts by itself once that is fixed.
+
+To give up the old account and start a new one, move `data/trading.db` and any
+`trading.db-wal` / `trading.db-shm` to another folder.
+
 ## Circuit breaker tripped
 
 The phone shows *paused: circuit breaker* (and an alert if ntfy is set).

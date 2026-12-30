@@ -370,6 +370,11 @@ def create_app(
         # Fails when the trading loop stops ticking, so Docker/systemd restart it.
         if not engine.is_alive():
             return JSONResponse({"status": "engine loop stalled"}, status_code=503)
+        # Unhealthy, but the loop still watches the stops: a restart would lose that,
+        # so "loop" tells the Windows supervisor to leave it running.
+        if getattr(engine, "database_problem", None):
+            return JSONResponse({"status": "database unusable", "loop": "running"},
+                                status_code=503)
         return JSONResponse({"status": "ok"})
 
     @app.get("/readyz", include_in_schema=False)

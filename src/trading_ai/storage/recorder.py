@@ -154,8 +154,10 @@ class TradeRecorder:
 
     def start(self, symbols: list[str], initial_capital: float | None,
               event_bus: EventBus | None = None) -> None:
-        self._safe(self.store.start_run, self.run_id, self.broker_name, self.mode,
-                   self.book, symbols, initial_capital)
+        # The first write of a run. Raises, unlike the later ones: an engine that can't
+        # save anything must not start.
+        self.store.start_run(self.run_id, self.broker_name, self.mode,
+                             self.book, symbols, initial_capital)
         if event_bus is not None:
             event_bus.register(OrderEvent, self._on_order_event)
 
@@ -165,12 +167,12 @@ class TradeRecorder:
         self._safe(self.store.end_run, self.run_id)
 
     def _replay_ledger(self) -> None:
-        """Rebuild open lots from this book's stored fills (survives restarts)."""
-        try:
-            for f in self.store.fills_for_book(self.book):
-                self.ledger.apply(f)
-        except Exception as exc:  # noqa: BLE001
-            logger.error(f"Could not replay stored fills for {self.book}: {exc}")
+        """
+        Rebuild open lots from this book's stored fills (survives restarts). Raises if
+        they can't be read: half a ledger would pass for the account's real positions.
+        """
+        for f in self.store.fills_for_book(self.book):
+            self.ledger.apply(f)
 
     # ── Event handling ──────────────────────────────────────
 
