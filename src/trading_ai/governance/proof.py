@@ -4,7 +4,8 @@ Proof before real money.
 Real money stays locked until the engine's **forward paper record** (orders
 written down before the outcome, ``research/forward``) shows that it beat, in
 pounds and after costs, both cash at UK Bank Rate and an S&P 500 fund plus that
-cash with the same worst fall, by more than luck would explain.
+cash with the same worst fall, by more than luck would explain. Idle cash earns
+interest on both sides (a T-bill fund's return on the engine's, less costs).
 
 The bar is written here in code, on purpose: no setting, environment variable,
 YAML key or command-line flag can lower it. Anything missing, unreadable or too
@@ -97,7 +98,7 @@ def _assess(db: Engine, symbols: Sequence[str] | None, timeframe: str | None,
     from trading_ai.research.arena.candidates import BUILTINS
     from trading_ai.research.forward.book import ACTION, Book, next_open, replay
     from trading_ai.research.forward.recorder import UK_BANK_RATE_PERCENT, load_records
-    from trading_ai.research.forward.report import pound_yardsticks
+    from trading_ai.research.forward.report import dollar_yardstick, pound_yardsticks
     from trading_ai.runtime.calendar import MarketCalendar
     from trading_ai.storage.chain import verify_audit_log
 
@@ -181,7 +182,8 @@ def _assess(db: Engine, symbols: Sequence[str] | None, timeframe: str | None,
     floor = UK_BANK_RATE_PERCENT / 100
     judged = [replace(r, uk_rate=max(r.uk_rate, floor)) if r.uk_rate is not None else r
               for r in counted]
-    yardsticks = pound_yardsticks(judged, Book(accounts=accounts, days=days))
+    book = Book(accounts=accounts, days=days)
+    yardsticks = pound_yardsticks(judged, book)
     for index, (key, name) in enumerate((
             ("cash", "cash in a UK account at Bank Rate"),
             ("mix", "an S&P 500 fund plus cash with the same worst fall"))):
@@ -189,9 +191,9 @@ def _assess(db: Engine, symbols: Sequence[str] | None, timeframe: str | None,
             check(key, False, "", f"Not enough data to compare with {name}.")
             continue
         y = yardsticks[index]
-        figures = f"(engine {y.engine:+.1%}, other {y.other:+.1%}, in pounds after costs)"
-        clear = y.days >= MIN_DAYS and y.gap_ci is not None and y.gap_ci[0] > 0 \
-            and y.engine > y.other
+        figures = (f"(engine {y.engine:+.1%} with interest on its idle cash, other "
+                   f"{y.other:+.1%}, in pounds after costs)")
+        clear = _clearly_ahead(y)
         if y.engine <= y.other:
             why = f"The engine has not beaten {name} {figures}."
         else:
@@ -199,18 +201,24 @@ def _assess(db: Engine, symbols: Sequence[str] | None, timeframe: str | None,
                    "for long enough, to rule out luck.")
         check(key, clear, f"Beat {name} {figures}.", why)
 
-    # The account is in dollars: a falling pound alone must not pass for skill.
-    mine, tbill = _total(accounts, ARM), _total(accounts, "tbill")
-    check("dollars", mine is not None and tbill is not None and mine > tbill,
-          "Also ahead of US T-bills in dollars, so it is not just the exchange rate.",
+    # The account is in dollars, and its idle dollars earn interest: neither a
+    # falling pound nor a higher US rate may pass for skill. With T-bills on both
+    # sides what is left is the trading, and that has to be more than luck too.
+    usd = dollar_yardstick(book)
+    ahead = usd is not None and usd.engine > usd.other
+    check("dollars", usd is not None and _clearly_ahead(usd),
+          "Also ahead of US T-bills in dollars, so it is not just the exchange rate or interest.",
+          "In dollars the engine is ahead of US T-bills, but not by enough, or not for long "
+          "enough, to rule out luck." if ahead else
           "In dollars the engine has not beaten US T-bills, so any gain in pounds may be "
           "only the exchange rate.")
     return Verdict(tuple(checks))
 
 
-def _total(accounts: dict[str, Any], name: str) -> float | None:
-    curve = accounts[name].curve if name in accounts else []
-    return curve[-1][1] / curve[0][1] - 1 if len(curve) > 1 else None
+def _clearly_ahead(y: Any) -> bool:
+    """Ahead over a year or more, with the whole 95% interval of the gap above zero."""
+    return bool(y.days >= MIN_DAYS and y.gap_ci is not None and y.gap_ci[0] > 0
+                and y.engine > y.other)
 
 
 def _sessions_between(calendar: Any, first: date, last: date) -> set[date]:

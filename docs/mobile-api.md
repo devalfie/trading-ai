@@ -328,8 +328,8 @@ Also additive.
 
 Read scope; needs a database (404 without one). "Is the engine making more than cash or a share
 fund would, in pounds?" It follows the forward record: the engine's orders written down before
-the outcome, filled at the next open with modelled costs. It is not the account's balance, and
-idle cash earns nothing on the engine's side.
+the outcome, filled at the next open with modelled costs. It is not the account's balance. Idle
+cash earns interest on both sides: a US T-bill fund's return for the engine, Bank Rate for cash.
 
 `status` is `no_record`, `untrusted` (the stored history was altered, so no figures), `too_early`
 (under `min_days` market days), `no_trades`, `unclear`, `ahead` or `behind`. Show `headline` and

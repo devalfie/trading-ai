@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.engine import Engine
 
-from trading_ai.portfolio.cash_sweep import SweepConfig
+from trading_ai.portfolio.cash_sweep import MAX_DAILY_MOVE, SweepConfig
 from trading_ai.research.forward.arms import (
     PICKERS,
     WIDE,
@@ -169,14 +169,17 @@ def against(label: str, mine: pd.Series, other: pd.Series) -> Yardstick:
 
 def yardsticks(records: Sequence[DayRecord], book: Book,
                calendar: MarketCalendar) -> list[Yardstick]:
-    """The champion against the things anyone could do instead."""
+    """The champion against the things anyone could do instead. Idle cash earns
+    interest on both sides, except against the random pickers: they hold as much
+    cash as the engine does, so neither side is paid for it."""
     if ENGINE not in book.accounts:
         return []
     returns = {n: pd.Series(dict(a.curve)).pct_change().dropna()
                for n, a in book.accounts.items()}
-    mine = returns[ENGINE]
-    if mine.empty:
+    trading = returns[ENGINE]
+    if trading.empty:
         return []
+    mine = with_interest(book)
     out = []
     cash = returns.get("tbill")
     if cash is not None and "spy" in returns:
@@ -192,7 +195,7 @@ def yardsticks(records: Sequence[DayRecord], book: Book,
     if not curves.empty and book.accounts[ENGINE].trades:
         drawn = curves.pct_change().iloc[1:].reindex(mine.index).fillna(0.0)
         y = against("random picks (same days and sizes, other large stocks)",
-                     mine, drawn.median(axis=1))
+                     trading, drawn.median(axis=1))
         totals = (1 + drawn).prod() - 1
         y.beat = (int((totals < y.engine - 1e-12).sum()), len(totals))
         y.gap_ci = None                       # the count of pickers beaten is the test
@@ -202,40 +205,66 @@ def yardsticks(records: Sequence[DayRecord], book: Book,
     return out
 
 
-def idle_cash(book: Book, sweep: SweepConfig | None = None) -> IdleCash | None:
+def _interest(book: Book, sweep: SweepConfig) -> tuple[pd.Series, pd.Series] | None:
     """
-    The champion's idle cash at the T-bill fund's return, on the terms of the
-    paper account's sweep: part kept back, a cost on every change, and nothing
-    for cash spent that day. Worked out from the record; nothing is stored, and
-    no score, yardstick or proof uses it.
+    By day: what the T-bill fund would have added to the champion's return on its
+    idle cash, and the share of the account that earned it. On the terms of the
+    paper account's sweep: part kept back, a cost on every change, nothing for
+    cash spent that day, and a fund move too big to be real pays nothing.
     """
-    sweep = sweep or SweepConfig()
     champion, fund = book.accounts.get(ENGINE), book.accounts.get("tbill")
     if champion is None or fund is None or len(champion.curve) < 2:
         return None
-    mine = pd.Series(dict(champion.curve)).pct_change().dropna()
-    bills = pd.Series(dict(fund.curve)).pct_change().reindex(mine.index).fillna(0.0)
-    free = 1 - np.array([0.0, *champion.invested]) - sweep.reserve_pct
-    free = np.maximum(free, 0.0)              # at each close, from the first record on
-    earning = np.minimum(free[:-1], free[1:])
+    days = [d for d, _ in champion.curve]
+    bills = pd.Series(dict(fund.curve)).pct_change().reindex(days[1:]).fillna(0.0)
+    bills = bills.where(bills.abs() <= MAX_DAILY_MOVE, 0.0)
+    # The curve may have been cut to its newest days; ``invested`` never is.
+    invested = np.array([0.0, *champion.invested])[-len(days):]
+    free = np.maximum(1 - invested - sweep.reserve_pct, 0.0)      # at each close
+    earning = pd.Series(np.minimum(free[:-1], free[1:]), index=bills.index)
     # The fund's own first purchase is already charged in its first return.
     costs = np.abs(np.diff(free)) * sweep.cost_bps / 10_000
-    both = mine + earning * bills.to_numpy() - costs
+    return earning * bills - costs, earning
+
+
+def with_interest(book: Book) -> pd.Series:
+    """
+    The champion's daily returns with its idle cash earning the T-bill fund's
+    return. For comparing with something whose own cash earns interest: paying one
+    side and not the other would measure the interest, not the trading. Without a
+    T-bill account in the book nothing is added.
+    """
+    mine = pd.Series(dict(book.accounts[ENGINE].curve)).pct_change().dropna()
+    found = _interest(book, SweepConfig())
+    return mine if found is None else mine + found[0]
+
+
+def idle_cash(book: Book, sweep: SweepConfig | None = None) -> IdleCash | None:
+    """The champion's trading and the interest on its idle cash, side by side.
+    Worked out from the record; nothing is stored."""
+    found = _interest(book, sweep or SweepConfig())
+    if found is None:
+        return None
+    interest, earning = found
+    mine = pd.Series(dict(book.accounts[ENGINE].curve)).pct_change().dropna()
+    bills = pd.Series(dict(book.accounts["tbill"].curve)).pct_change()
     return IdleCash(len(mine), float(earning.mean()), float((1 + mine).prod() - 1),
-                    float((1 + both).prod() - 1), float((1 + bills).prod() - 1))
+                    float((1 + mine + interest).prod() - 1),
+                    float((1 + bills.reindex(mine.index).fillna(0.0)).prod() - 1))
 
 
 def idle_lines(i: IdleCash) -> list[str]:
     return ["## With interest on idle cash", "",
-            "Interest is not trading profit. It is shown here only, and no score, comparison "
-            "or proof on this page counts it.", "",
+            "Interest is not trading profit. The comparisons above count it, because the cash "
+            "they compare with earns interest too. The scores under Details leave it out.", "",
             f"- Trading alone: {_pct(i.trading)}",
             f"- Interest on idle cash: {_pct(i.interest)} ({i.idle:.0%} of the account on "
             "average, at the T-bill fund's return after costs)",
             f"- Together: {_pct(i.together)}, over {i.days} trading days. All of it in T-bills: "
             f"{_pct(i.tbills)}", "",
             "The built-in paper account pays this. Alpaca's paper account does not, and it is "
-            "not confirmed that a UK customer can get it at Alpaca.", ""]
+            "not confirmed that a UK customer can get it at Alpaca. If the real account does not "
+            "pay it, the comparisons above flatter the engine.", ""]
 
 
 @dataclass(frozen=True)
@@ -254,13 +283,17 @@ def pound_series(records: Sequence[DayRecord], book: Book,
                  since: date | None = None) -> PoundSeries | None:
     """
     The champion as a UK saver sees it: its dollar equity turned into pounds,
-    beside cash at Bank Rate and the index (also in pounds). ``since`` starts the
+    beside cash at Bank Rate and the index (also in pounds). Its idle dollars earn
+    the T-bill fund's return, as the other side's cash earns Bank Rate. ``since`` starts the
     comparison at that day's close. None until two days carry a pound rate.
     """
     rates = {r.asof: r.gbpusd for r in records if r.gbpusd}
     if ENGINE not in book.accounts or "spy" not in book.accounts or len(rates) < 2:
         return None
-    mine = pd.Series(dict(book.accounts[ENGINE].curve))
+    if len(book.accounts[ENGINE].curve) < 2:
+        return None
+    first = book.accounts[ENGINE].curve[0][0]
+    mine = pd.concat([pd.Series({first: 1.0}), (1 + with_interest(book)).cumprod()])
     index = pd.Series(dict(book.accounts["spy"].curve)).reindex(mine.index).ffill()
     fx = pd.Series(rates).reindex(mine.index.union(pd.Index(rates))).sort_index().ffill()
     fx = fx.reindex(mine.index).dropna()
@@ -288,6 +321,17 @@ def pound_yardsticks(records: Sequence[DayRecord], book: Book) -> list[Yardstick
     return [against("cash in a UK account at Bank Rate", s.engine, s.cash),
             against(f"an S&P 500 fund in pounds plus that cash, with the same worst drop "
                     f"({s.fund_weight:.0%} in the fund)", s.engine, s.mix)]
+
+
+def dollar_yardstick(book: Book) -> Yardstick | None:
+    """The champion against all the money in T-bills, in dollars. Cash earns the
+    same on both sides and no exchange rate enters, so the gap is the trading. A fall
+    too big to be real is left out: it would make T-bills easier to beat."""
+    if ENGINE not in book.accounts or "tbill" not in book.accounts:
+        return None
+    bills = pd.Series(dict(book.accounts["tbill"].curve)).pct_change().dropna()
+    bills = bills.where(bills >= -MAX_DAILY_MOVE, 0.0)
+    return against("US T-bills in dollars", with_interest(book), bills)
 
 
 def how_sure(y: Yardstick) -> str:
@@ -466,5 +510,5 @@ def markdown(rep: Report) -> str:
     if mixed:
         lines.append(f"- The record mixes several configurations: {', '.join(mixed)}.")
     lines.append("- Fills are modelled (next open plus costs). Idle cash in engine arms earns "
-                 "nothing in every figure except the section on interest.")
+                 "nothing in the table and gaps under Details.")
     return "\n".join(lines)
