@@ -159,6 +159,53 @@ def test_an_emergency_stop_that_sells_nothing_fails_and_is_cleaned_up(
     assert api.qty == 0 and api._open() == []
 
 
+def test_a_slow_order_list_is_not_called_a_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    api, broker = paper()
+    seen: set[str] = set()
+    now = api._open
+
+    def lagging(filter: Any = None) -> list[SimpleNamespace]:  # noqa: A002
+        orders = now()
+        known = [o for o in orders if str(o.id) in seen]
+        seen.update(str(o.id) for o in orders)
+        return list(api.book.values()) if filter.status.value == "all" else known
+
+    api.get_orders = lagging  # type: ignore[method-assign]
+    run(broker)
+    out = capsys.readouterr().out
+    assert "PASS  a stop-loss rests at Alpaca" in out
+    assert "PASS  Alpaca takes a lasting stop" in out
+    assert api.qty == 0 and now() == []
+
+
+def test_the_clean_up_outlasts_a_sale_with_a_lost_answer(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The broker takes no new order for the stock until the lost one is settled."""
+    api, broker = paper()
+    api.qty = 1.2
+    api.positions["F"] = _position("F", "1.2", "long")
+    clock = [0.0]
+    broker._monotonic = lambda: clock[0]
+    monkeypatch.setattr(script.time, "monotonic", lambda: clock[0])
+    send, lost = api.submit_order, []
+
+    def lose_the_first(order_data: Any) -> SimpleNamespace:
+        if not lost:
+            lost.append(order_data)
+            raise TimeoutError("no answer")
+        return send(order_data)
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    api.submit_order = lose_the_first  # type: ignore[method-assign]
+    api.get_order_by_client_id = lambda _id: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        APIError('{"code": 40410000, "message": "order not found"}', SimpleNamespace(
+            response=SimpleNamespace(status_code=404), request=None)))
+    assert script._clean_up(broker, "F", sleep), capsys.readouterr().out
+    assert api.qty == 0 and 120 <= clock[0] <= 180
+
+
 def test_without_keys_it_says_what_to_do(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                          capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.chdir(tmp_path)
