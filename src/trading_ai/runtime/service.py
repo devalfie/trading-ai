@@ -233,7 +233,7 @@ class TradingService:
         old price: the check stays due, and the first cycle repeats it. Never
         raises; the cycle checks again.
         """
-        if self.lease is not None and not self.lease.held:
+        if not self._may_sell():
             return
         waiting: list[str] = []
 
