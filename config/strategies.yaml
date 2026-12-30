@@ -9,7 +9,8 @@
 # Unknown keys or params are an error at start-up.
 
 strategies:
-  # Today's composite signal (trend, momentum, volume, ML, sentiment, regime).
+  # Today's composite signal (trend, momentum, volume, statistics, regime; plus a trained
+  # model for any symbol that has a promoted one).
   # Same threshold and mode the engine uses now (it already trades live when you
   # run with --live), so wiring this file in changes nothing.
   - id: composite

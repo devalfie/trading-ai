@@ -47,8 +47,6 @@ _V = Var
 VARS: tuple[Var, ...] = (
     # app
     _V("TRADING_AI_ENV", "app", "development", "development | staging | production."),
-    _V("TRADING_AI_LOG_LEVEL", "app", "INFO", "DEBUG | INFO | WARNING | ERROR."),
-    _V("TRADING_AI_LOG_FILE", "app", "logs/trading.log", "Where the full log goes."),
     _V("TRADING_AI_LOG_JSON", "app", "0", "1 = one JSON object per log line (for a log shipper)."),
     _V("TRADING_AI_STRATEGIES_FILE", "app", "config/strategies.yaml",
        "Which strategies run, live or shadow."),
@@ -177,9 +175,7 @@ VARS: tuple[Var, ...] = (
     _V("TRADING_PUSH_VAPID_SUBJECT", "notify", "", "mailto: or https: contact for Web Push."),
     _V("TRADING_PUSH_DISABLED", "notify", "0", "1 = no Web Push."),
     # dashboard
-    _V("DASHBOARD_HOST", "dashboard", "127.0.0.1", "Dashboard bind address."),
-    _V("DASHBOARD_PORT", "dashboard", "8050", "Dashboard port."),
-    _V("DASHBOARD_DEBUG", "dashboard", "false", "Dash debug mode (never on a server)."),
+    _V("DASHBOARD_HOST", "dashboard", "127.0.0.1", "Dashboard bind address; must be this machine only."),
     _V("TRADING_DASHBOARD_PASSWORD", "dashboard", "",
        "Dashboard login (12+ chars). Empty = API token, else a one-time password.",
        secret=True),
@@ -217,23 +213,11 @@ VARS: tuple[Var, ...] = (
        "Research only: cache folder for benchmark price data."),
     _V("TRADING_ARENA_DIR", "other", "",
        "Research only: where the strategy arena keeps its trial ledger and leaderboard."),
-    _V("BINANCE_API_KEY", "other", "", "Binance key (unused by the engine).", secret=True),
-    _V("BINANCE_SECRET_KEY", "other", "", "Binance secret.", secret=True),
-    _V("NEWS_API_KEY", "other", "", "newsapi.org key.", secret=True),
-    _V("ALPHA_VANTAGE_KEY", "other", "", "alphavantage.co key.", secret=True),
-    _V("IB_HOST", "other", "127.0.0.1", "Interactive Brokers gateway host."),
-    _V("IB_PORT", "other", "7497", "Interactive Brokers gateway port."),
-    _V("IB_CLIENT_ID", "other", "1", "Interactive Brokers client id."),
+    _V("BINANCE_API_KEY", "other", "", "Not used. Listed so logs hide it.", secret=True),
+    _V("BINANCE_SECRET_KEY", "other", "", "Not used. Listed so logs hide it.", secret=True),
+    _V("NEWS_API_KEY", "other", "", "Not used by the engine. Listed so logs hide it.", secret=True),
+    _V("ALPHA_VANTAGE_KEY", "other", "", "Not used. Listed so logs hide it.", secret=True),
 )
 
 BY_NAME: dict[str, Var] = {v.name: v for v in VARS}
 SECRET_NAMES: frozenset[str] = frozenset(v.name for v in VARS if v.secret)
-
-# Names in .env.example that predate the engine's own variables and are not
-# read by it (legacy config/settings.py). Accepted so the example passes.
-LEGACY_NAMES: frozenset[str] = frozenset({
-    "MAX_DAILY_LOSS_PCT", "MAX_WEEKLY_LOSS_PCT", "MAX_POSITION_SIZE_PCT",
-    "MAX_PORTFOLIO_EXPOSURE_PCT", "MAX_CORRELATION", "MAX_LEVERAGE", "INITIAL_CAPITAL",
-    "BASE_CURRENCY", "ML_MODEL_DIR", "ML_RETRAIN_FREQUENCY_DAYS", "ML_LOOKBACK_BARS",
-    "ML_FEATURE_WINDOW",
-})

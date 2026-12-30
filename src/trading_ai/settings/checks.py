@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from trading_ai.core.safety import is_loopback
 from trading_ai.settings.model import TradingSettings
 from trading_ai.settings.registry import SECRET_NAMES
 from trading_ai.settings.secrets import env_file_too_open
@@ -103,13 +104,9 @@ def check(s: TradingSettings, *, live: bool | None = None,
     if not _private_host(s.api.host):
         err("TRADING_API_HOST", f"{s.api.host!r} is not loopback or a Tailscale address; "
             "the API refuses to start. Use 127.0.0.1 with `tailscale serve`")
-    if not _private_host(s.dashboard.host):
-        if not s.dashboard.password.get_secret_value():
-            err("DASHBOARD_HOST", f"{s.dashboard.host!r} exposes the dashboard to the network "
-                "without TRADING_DASHBOARD_PASSWORD")
-        else:
-            warn("DASHBOARD_HOST", f"{s.dashboard.host!r} exposes the dashboard beyond this "
-                 "machine; prefer 127.0.0.1 behind Tailscale")
+    if not is_loopback(s.dashboard.host):
+        err("DASHBOARD_HOST", f"{s.dashboard.host!r} is not this machine only; the dashboard "
+            "refuses to start. Use 127.0.0.1 with `tailscale serve`")
     pw = s.dashboard.password.get_secret_value()
     if pw and len(pw) < MIN_DASHBOARD_PASSWORD:
         err("TRADING_DASHBOARD_PASSWORD", f"must be at least {MIN_DASHBOARD_PASSWORD} characters")
@@ -169,10 +166,6 @@ def check(s: TradingSettings, *, live: bool | None = None,
             f"minimum {MIN_COOLING_OFF_HOURS:g} h that protects a new bank account")
     if fl.max_pending < 1:
         err("TRADING_FUNDING_MAX_PENDING", "must be at least 1")
-
-    # ── production hygiene ──
-    if s.app.env == "production" and s.env.get("DASHBOARD_DEBUG", "").lower() in ("1", "true"):
-        err("DASHBOARD_DEBUG", "must be off in production (it runs a code console)")
 
     # ── the .env file itself ──
     real_secret = any(not PLACEHOLDER.match(s.env.get(n, "").strip())

@@ -862,15 +862,18 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
         from trading_ai.dashboard.app import run_dashboard
         dash_host = resolve_dashboard_host()
-        for msg in check_dashboard_bind(dash_host, debug=False):
-            warn(msg)
-        threading.Thread(
-            target=run_dashboard,
-            kwargs={"engine": engine, "broker": broker, "host": dash_host,
-                    "port": 8050, "debug": False},
-            daemon=True,
-        ).start()
-        success("Dashboard → [highlight]http://localhost:8050[/highlight]")
+        try:
+            check_dashboard_bind(dash_host)
+        except ValueError as exc:
+            error(f"Dashboard not started: {exc}")      # trading carries on without it
+        else:
+            threading.Thread(
+                target=run_dashboard,
+                kwargs={"engine": engine, "broker": broker, "host": dash_host,
+                        "port": 8050, "debug": False},
+                daemon=True,
+            ).start()
+            success("Dashboard → [highlight]http://localhost:8050[/highlight]")
 
     if with_api:
         from trading_ai.api.config import ApiConfigError, ApiSettings
@@ -1271,7 +1274,7 @@ def history(db_url: str | None, limit: int, symbol: str | None) -> None:
 
 @cli.command()
 @click.option("--host",  default=None,
-              help="Address to listen on (default: $DASHBOARD_HOST or 127.0.0.1)")
+              help="Address on this machine to listen on (default: $DASHBOARD_HOST or 127.0.0.1)")
 @click.option("--port",  default=8050, show_default=True, help="Port to listen on")
 @click.option("--debug", is_flag=True, default=False,     help="Enable Dash debug mode")
 @click.option("--db-url", default=None,
@@ -1297,8 +1300,7 @@ def dashboard(host: str | None, port: int, debug: bool,
     from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
     host = resolve_dashboard_host(host)
     try:
-        for msg in check_dashboard_bind(host, debug):
-            warn(msg)
+        check_dashboard_bind(host)
     except ValueError as exc:
         error(str(exc))
         sys.exit(1)
