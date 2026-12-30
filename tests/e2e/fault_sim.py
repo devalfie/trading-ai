@@ -101,8 +101,7 @@ class RemoteBroker:
         return [copy.copy(p) for p in self.r.paper.get_positions()]
 
     def get_position(self, symbol: str) -> Any:
-        if self.r.down:
-            return None          # as AlpacaBroker: any error reads as "no position"
+        self._up()
         return self.r.paper.get_position(symbol)
 
     def get_latest_price(self, symbol: str) -> float:
@@ -456,6 +455,8 @@ class Run:
             self.persist("farstop", sym, stop is not None and not hold
                          and not price * 0.3 < stop < price * 1.3, 2,
                          f"{sym} stop {stop or 0:.2f} is nowhere near price {price:.2f}")
+        self.persist("kill", "", bool(held) and "KILL" in (engine.pause_reason or ""), 3,
+                     f"still holding {', '.join(held)} after the kill switch")
         for sym in SYMBOLS:
             if sym not in held:
                 for kind in ("nostop", "hold", "holdlong", "below", "farstop"):

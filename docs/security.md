@@ -138,6 +138,8 @@ your topic, and set the same topic on the server.
 | Paused by reconciliation | Reconciliation mismatch: trading paused | urgent |
 | Resumed | Trading resumed | default |
 | Kill switch | KILL SWITCH: closing all positions | urgent |
+| Kill switch could not close something (repeats hourly) | KILL SWITCH: still holding positions | urgent |
+| A stop-loss or other sale failed (repeats hourly) | Could not sell: AAPL | urgent |
 | Circuit breaker | Circuit breaker tripped | urgent |
 | Deposit/withdrawal requested, confirmed, cancelled | Withdrawal requested … | high |
 | Deposit/withdrawal settled | Funding settled | high |

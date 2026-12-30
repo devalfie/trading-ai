@@ -37,7 +37,9 @@ C="Authorization: Bearer $TRADING_API_CONTROL_TOKEN"
 | Logs | `make deploy-logs` | `journalctl -u trading-ai -f` |
 
 Stopping is graceful: the engine saves its history and **leaves positions
-open**. Stopping is not a way to get flat; use the kill switch for that. If the
+open**. Stopping is not a way to get flat; use the kill switch for that. If you get
+"KILL SWITCH: still holding positions", keep the engine running: it retries until
+"Kill switch finished" arrives. To be sure, close them at the broker yourself. If the
 broker holds positions while the engine is off, nothing manages their
 stop-loss/take-profit until it is back.
 

@@ -118,6 +118,12 @@ def _is_refusal(exc: BaseException) -> bool:
             and "client_order_id must be unique" not in str(exc))
 
 
+def _says_no_position(exc: BaseException) -> bool:
+    """Alpaca answered, and its answer is that nothing is held. Its wording is
+    needed, not just a 404: a proxy or a wrong address can send that too."""
+    return "position does not exist" in str(exc).lower()
+
+
 def _import_alpaca() -> Any:
     """Lazy import of the SDK with a friendly error message."""
     try:
@@ -225,19 +231,11 @@ class AlpacaBroker(AbstractBroker):
         """Whether the order shrinks a position that is really held. If Alpaca can't
         say, the answer is no: a blind sell could open a short on a margin account."""
         try:
-            try:
-                raw = self._api.get_open_position(order.symbol)
-            except Exception as exc:  # noqa: BLE001
-                if _status_code(exc) == 404 or "does not exist" in str(exc):
-                    return False
-                # One lookup failed: ask for the whole list before refusing an exit.
-                raw = next((p for p in self._api.get_all_positions()
-                            if p.symbol == order.symbol), None)
-            if raw is None:
-                return False
-            held = self._convert_position(raw)
+            held = self.get_position(order.symbol)
         except Exception as exc:  # noqa: BLE001
-            logger.error(f"Cannot read the {order.symbol} position: {exc}")
+            logger.error(str(exc))
+            return False
+        if held is None:
             return False
         return order.side != held.side and order.quantity <= held.quantity + 1e-9
 
@@ -297,18 +295,26 @@ class AlpacaBroker(AbstractBroker):
 
     # ── Positions ────────────────────────────────────────────
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10))
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=10), reraise=True)
     def get_positions(self) -> list[Position]:
         self._require_connection()
         return [self._convert_position(p) for p in self._api.get_all_positions()]
 
     def get_position(self, symbol: str) -> Position | None:
+        """The position, or None only when Alpaca says there is none. Raises
+        BrokerConnectionError if it can't be read: calling that "no position"
+        made the kill switch and stop-losses send nothing."""
         self._require_connection()
         try:
-            raw = self._api.get_open_position(symbol)
-        except Exception:
-            return None                      # 404: no position
-        return self._convert_position(raw)
+            return self._convert_position(self._api.get_open_position(symbol))
+        except Exception as exc:  # noqa: BLE001
+            if _says_no_position(exc):
+                return None
+            logger.warning(f"Lookup of the {symbol} position failed, reading the list: {exc}")
+        try:
+            return next((p for p in self.get_positions() if p.symbol == symbol), None)
+        except Exception as exc:
+            raise BrokerConnectionError(f"Could not read the {symbol} position: {exc}") from exc
 
     def _convert_position(self, raw: Any) -> Position:
         qty = float(raw.qty)
@@ -544,19 +550,6 @@ class AlpacaBroker(AbstractBroker):
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"Could not cancel open orders for {symbol} before closing: {exc}")
             return super().close_position(symbol, notes=notes)
-
-    def close_all_positions(self) -> list[Order]:
-        """Close every position; one failure must not leave the rest open."""
-        closed: list[Order] = []
-        for position in self.get_positions():
-            try:
-                order = self.close_position(position.symbol, notes="close_all")
-            except Exception as exc:  # noqa: BLE001
-                logger.critical(f"Could not close {position.symbol}: {exc}")
-                continue
-            if order is not None:
-                closed.append(order)
-        return closed
 
     # ── Day stops held at Alpaca ─────────────────────────────
 

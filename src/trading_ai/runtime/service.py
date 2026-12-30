@@ -36,6 +36,7 @@ from typing import Any
 import pandas as pd
 from loguru import logger
 
+from trading_ai.core.exceptions import BrokerConnectionError
 from trading_ai.core.models import OrderSide, Signal, TimeFrame
 from trading_ai.data.freshness import DaysWithout, missing_session
 from trading_ai.engine.exits import CONFIRM_WINDOW, MAX_QUOTE_AGE, Quote
@@ -46,6 +47,7 @@ from trading_ai.runtime.scheduler import BarScheduler, ScheduleConfig
 STOPS_BLIND_AFTER = timedelta(minutes=15)
 """Alert when a held symbol has had no fresh price for this long in market hours."""
 _DAILY_RETRY = timedelta(seconds=60)
+_FLATTEN_TRIES, _FLATTEN_WAIT = 5, 2.0     # extra passes when closing everything on exit
 
 _INTRADAY_HISTORY = (TimeFrame.M1, TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1)
 ENGINE_BARS = 400
@@ -109,6 +111,7 @@ class SymbolResult:
     signal: Signal | None = None
     detail: str | None = None
     fetch_failed: bool = False
+    broker_failed: bool = False    # the broker couldn't be read, so nothing was decided
 
     @property
     def no_data(self) -> bool:
@@ -242,6 +245,11 @@ class TradingService:
         """
         if flatten:
             self.engine.emergency_stop("flatten on exit")
+            for _ in range(_FLATTEN_TRIES):      # nothing retries once we have exited
+                if not self.engine.flattening:
+                    break
+                self._sleep(_FLATTEN_WAIT)
+                self.engine.retry_closes()
         if self.recorder is not None:
             try:
                 self.recorder.stop(self.engine.broker)
@@ -286,6 +294,7 @@ class TradingService:
             self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
             if self._stop.is_set():
                 break
+            self._retry_closes()
             if exit_every and self._monotonic() - last_exit_check >= exit_every:
                 self.check_exits_between_bars()
                 last_exit_check = self._monotonic()
@@ -322,6 +331,7 @@ class TradingService:
             report.results.append(self._process_symbol(sym, now))
         self._watch_data(report)
 
+        self._retry_closes()
         report.exits = list(self.engine.check_exits())
         self._rebalance_sleeve(now)
         self.engine.sync_broker_stops()
@@ -333,6 +343,15 @@ class TradingService:
         report.finished_at = self._now()
         self.last_report = report
         return report
+
+    def _retry_closes(self) -> None:
+        """Sales that failed are tried again, whatever the bar or exit-check timing."""
+        if self.lease is not None and not self.lease.held:
+            return
+        try:
+            self.engine.retry_closes()
+        except Exception as exc:
+            logger.error(f"Retrying failed closes went wrong: {exc}")
 
     def check_exits_between_bars(self) -> list[str]:
         """
@@ -462,7 +481,7 @@ class TradingService:
             return
         at = self._now() + _DAILY_RETRY
         for r in report.results:
-            if r.no_data and self.calendar.is_open(r.symbol, at):
+            if (r.no_data or r.broker_failed) and self.calendar.is_open(r.symbol, at):
                 self.scheduler.retry(r.symbol, at)
 
     def _quotes(self, symbols: list[str]) -> dict[str, Quote]:
@@ -571,6 +590,9 @@ class TradingService:
             if self.shadow is not None:
                 self.shadow.observe(sym, df, signal)   # never raises, never trades
             return SymbolResult(sym, "signal" if signal else "no signal", signal)
+        except BrokerConnectionError as exc:
+            logger.warning(f"{sym}: {exc}")
+            return SymbolResult(sym, "error", detail=str(exc), broker_failed=True)
         except Exception as exc:
             logger.warning(f"{sym}: {exc}")
             return SymbolResult(sym, "error", detail=str(exc))

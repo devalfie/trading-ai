@@ -59,6 +59,10 @@ from trading_ai.risk.policy import MAX_DRAWDOWN_FROM_HIGH, reached
 from trading_ai.risk.risk_manager import RiskManager
 
 _RESTART_PREFIX = "still paused from before restart: "
+# Ends the saved reason until a kill has closed everything, so a restart carries on.
+_KILL_UNFINISHED = " (positions still being closed)"
+# While a position can't be closed, tell the phone again this often.
+_REMIND_SECONDS = 3600.0
 
 # ══════════════════════════════════════════════════════════════
 #  Engine configuration
@@ -312,7 +316,13 @@ class DecisionEngine:
         # One close at a time: the run loop's exit checks vs the API's kill switch.
         self._close_lock = threading.RLock()
         self._close_marks: dict[str, float] = {}    # last mark seen before a close
-        self._close_failed: set[str] = set()      # already reported to the phone
+        self._close_failed: dict[str, float] = {}   # symbol -> when the phone was last told
+        # Closes that failed, retried by retry_closes: symbol -> (reason, protective).
+        self._unclosed: dict[str, tuple[str, bool]] = {}
+        # "kill" or "exit" from an emergency stop until nothing is held any more.
+        self._flatten: str | None = None
+        self._flatten_alerted: float | None = None
+        self._flatten_entries: set[str] = set()     # entry orders it has tried to cancel
         # Entries whose submit outcome is unknown: client id -> (order, signal).
         self._awaiting: dict[str, tuple[Order, Signal]] = {}
         self._running   = False
@@ -341,7 +351,7 @@ class DecisionEngine:
         symbol: str,
         df: pd.DataFrame,
         *,
-        close_position: Callable[[str, str], None] | None = None,
+        close_position: Callable[[str, str], bool | None] | None = None,
         on_signal: Callable[[Signal], None] | None = None,
     ) -> Decision:
         """
@@ -356,7 +366,8 @@ class DecisionEngine:
         * ``close_position(symbol, reason)`` when the signal reverses the open
           position. It runs before risk sizing, so sizing sees the book after
           the close (as live trading does). Without it the close is only
-          reported in ``Decision.close_reason``.
+          reported in ``Decision.close_reason``. Returning False means the
+          close failed, and no order is made in the new direction.
 
         Breaker, pre-trade gate, trading-enabled switch and submission stay in
         :meth:`on_bar` (execution), so callers can't bypass them by accident.
@@ -399,8 +410,9 @@ class DecisionEngine:
             or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.BUY)
         ):
             decision.close_reason = "reversal signal"
-            if close_position is not None:
-                close_position(symbol, "reversal signal")
+            if close_position is not None and close_position(symbol, "reversal signal") is False:
+                decision.skipped = "could not close the old position"
+                return decision
         elif (not self._config.add_to_positions and current_pos is not None and (
             (signal.direction == SignalDirection.LONG and current_pos.side == OrderSide.BUY)
             or (signal.direction == SignalDirection.SHORT and current_pos.side == OrderSide.SELL)
@@ -489,7 +501,8 @@ class DecisionEngine:
 
         d = self.decide(
             symbol, df,
-            close_position=lambda sym, why: self._close_position(sym, reason=why),
+            close_position=lambda sym, why: self._close_position(
+                sym, reason=why, protective=False),
             on_signal=lambda sig: self._bus.publish(SignalEvent(signal=sig)),
         )
         signal = d.signal
@@ -725,11 +738,15 @@ class DecisionEngine:
             return []
 
         def close(symbol: str, reason: str) -> None:
-            self._activity.record("exit", f"Closing {symbol}: {reason}", level="warning",
-                                  symbol=symbol)
+            self._announce_exit(symbol, reason)
             self._close_position(symbol, reason=reason)
 
         return self._exits.check(positions, self._safe_price, close, self._report_unprotected)
+
+    def _announce_exit(self, symbol: str, reason: str) -> None:
+        if symbol not in self._close_failed:      # else it is being retried, and was reported
+            self._activity.record("exit", f"Closing {symbol}: {reason}", level="warning",
+                                  symbol=symbol)
 
     def _report_unprotected(self, symbol: str) -> None:
         if not policy.is_cash_sweep(symbol):
@@ -761,8 +778,7 @@ class DecisionEngine:
                 return []
 
             def close(symbol: str, reason: str, price: float) -> None:
-                self._activity.record("exit", f"Closing {symbol}: {reason}", level="warning",
-                                      symbol=symbol)
+                self._announce_exit(symbol, reason)
                 set_price = getattr(self._broker, "set_price", None)
                 if set_price is not None:    # paper broker fills at its last mark
                     set_price(symbol, price)
@@ -775,7 +791,12 @@ class DecisionEngine:
         return self._exits
 
     def kill(self, reason: str = "kill switch") -> None:
-        """Kill switch: pause, block new trades and flatten every position."""
+        """
+        Kill switch: pause, block new trades and flatten every position. What
+        can't be closed now is retried (see :meth:`retry_closes`) until nothing
+        is held or trading is resumed, across restarts too.
+        """
+        self._flatten = "kill"
         self.pause(f"KILL: {reason}")
         self._activity.record("kill", f"Kill switch: closing all positions ({reason})",
                               level="critical")
@@ -783,11 +804,14 @@ class DecisionEngine:
         self._save_state()
 
     def emergency_stop(self, reason: str = "manual") -> None:
-        """Halt all trading and close all positions."""
+        """Halt all trading and close all positions; :meth:`retry_closes` finishes the job."""
         self._risk.emergency_stop(reason)
         logger.critical(f"Emergency stop — closing all positions: {reason}")
         failure = ""
         with self._close_lock:     # not between a sleeve trade's read and its order
+            self._flatten = self._flatten or "exit"
+            self._flatten_alerted = None
+            self._flatten_entries.clear()
             try:
                 for order in self._broker.close_all_positions():
                     self._bus.publish(OrderEvent(order=order, action="created"))
@@ -797,19 +821,95 @@ class DecisionEngine:
             self._report_still_open(failure)
 
     def _report_still_open(self, failure: str) -> None:
-        """A kill that leaves something open must reach the phone, not only the log."""
+        """
+        After closing: cancel orders that would open something new, and tell the
+        phone what is still held with no sale on its way. The emergency stop
+        ends only when the broker shows no position and no such order.
+        """
+        now = time.monotonic()
+        entries: list[Order] = []
         try:
-            left = [p.symbol for p in self._broker.get_positions()
-                    if not self._close_in_flight(p.symbol)
+            # Orders first: a buy that fills between the reads then shows as a position.
+            orders = self._broker.get_open_orders()
+            sides = {p.symbol: p.side for p in self._broker.get_positions()}
+            entries = [o for o in orders if sides.get(o.symbol, o.side) == o.side]
+            selling = {o.symbol for o in orders if o.order_type == OrderType.MARKET} \
+                - {o.symbol for o in entries}
+            left = [s for s in sides if s not in selling
                     # Gone since the list was read: its sell has just filled.
-                    and self._broker.get_position(p.symbol) is not None]
+                    and self._broker.get_position(s) is not None]
+            done = not (sides or entries or self._awaiting)
         except Exception as exc:
             left, failure = ["any position (the broker can't be read)"], failure or str(exc)
-        if left:
+            done = False
+        for order in entries:
+            if order.order_id in self._flatten_entries:      # cancelled before, still open
+                left.append(f"the open {order.symbol} {order.side.value} order")
+            self._flatten_entries.add(order.order_id)
+            try:
+                self._broker.cancel_order(order.order_id)
+            except Exception as exc:
+                logger.error(f"Could not cancel the {order.symbol} order: {exc}")
+        if done:
+            self._finish_flatten()
+        elif left and (self._flatten_alerted is None
+                       or now - self._flatten_alerted >= _REMIND_SECONDS):
+            self._flatten_alerted = now
             self._activity.record(
                 "kill", f"Kill switch could not close {', '.join(left)}"
                         f"{f' ({failure[:200]})' if failure else ''}. "
-                        "Close it at the broker", level="critical")
+                        "It keeps trying while the engine runs. "
+                        "To be sure, close it at the broker", level="critical")
+
+    def _finish_flatten(self) -> None:
+        killed, self._flatten = self._flatten == "kill", None
+        self._unclosed.clear()
+        self._close_failed.clear()
+        if self._flatten_alerted is not None:
+            self._flatten_alerted = None
+            self._activity.record("kill", "Kill switch finished: every position is now closed",
+                                  level="warning")
+        if killed:
+            self._save_state()
+
+    @property
+    def flattening(self) -> bool:
+        """An emergency stop has not yet closed everything."""
+        return self._flatten is not None
+
+    def retry_closes(self) -> None:
+        """
+        Try again to close what an emergency stop, a stop-loss or a close signal
+        could not. The run loop calls this on every turn; with nothing
+        outstanding it makes no broker calls.
+        """
+        if self._flatten is None and not self._unclosed:
+            return
+        self.settle_unknown()
+        with self._close_lock:
+            if self._flatten is None:
+                for symbol, (reason, protective) in list(self._unclosed.items()):
+                    if self._paused and not protective:     # paused: signals place no orders
+                        del self._unclosed[symbol]
+                    else:
+                        self._close_position(symbol, reason, protective)
+                return
+            failure = ""
+            try:
+                held = [p.symbol for p in self._broker.get_positions()]
+            except Exception as exc:
+                held, failure = [], str(exc)
+            for symbol in held:
+                if self._close_in_flight(symbol):
+                    continue
+                try:
+                    order = self._broker.close_position(symbol, notes="close_all")
+                    if order is not None:
+                        self._bus.publish(OrderEvent(order=order, action="created"))
+                except Exception as exc:
+                    failure = str(exc)
+                    logger.error(f"Emergency stop could not close {symbol} yet: {exc}")
+            self._report_still_open(failure)
 
     # ── Pause / resume ────────────────────────────────────────
 
@@ -855,6 +955,11 @@ class DecisionEngine:
                 note = (f"drawdown stop re-based at ${equity:,.2f} on resume "
                         f"(old peak ${old_peak:,.2f})")
         self._risk.clear_emergency_stop()
+        with self._close_lock:
+            if self._flatten is not None:
+                self._flatten = self._flatten_alerted = None
+                logger.warning("Resumed before the kill switch had closed everything: "
+                               "what is still held is kept")
         below = self._portfolio.drawdown_from_high(equity or 0.0)
         if reached(below, MAX_DRAWDOWN_FROM_HIGH):
             note = (f"new trades stay blocked: the account is {below:.1%} below its high, "
@@ -960,6 +1065,11 @@ class DecisionEngine:
         except Exception as exc:
             logger.error(f"Could not load saved engine state: {exc}")
             saved = None
+        if saved and (saved.get("reason") or "").endswith(_KILL_UNFINISHED):
+            saved = {**saved, "halted": True,
+                     "reason": saved["reason"].removesuffix(_KILL_UNFINISHED)}
+            self._flatten = "kill"
+            logger.critical("The last kill had not closed everything: carrying on with it")
         if saved and saved.get("halted"):
             self._risk.emergency_stop(saved.get("reason") or "kill switch (before restart)")
         if saved and (saved.get("paused") or saved.get("halted")):
@@ -978,6 +1088,8 @@ class DecisionEngine:
             reason = self._pause_reason
             if reason and reason.startswith(_RESTART_PREFIX):
                 reason = reason[len(_RESTART_PREFIX):]
+            if self._flatten == "kill":
+                reason = f"{reason or 'kill switch'}{_KILL_UNFINISHED}"
             self._state_store.save(self._paused, self._risk.is_halted, reason)
         except Exception as exc:
             logger.error(f"Could not save engine state: {exc}")
@@ -1050,27 +1162,56 @@ class DecisionEngine:
 
     # ── Position management ───────────────────────────────────
 
-    def _close_position(self, symbol: str, reason: str = "") -> None:
-        """Close an open position with a market order."""
+    def _close_position(self, symbol: str, reason: str = "", protective: bool = True) -> bool:
+        """
+        Close an open position with a market order. True: the order is with the
+        broker, or nothing is held. False: it failed; :meth:`retry_closes` tries
+        again. ``protective`` closes (stops, targets) go on while paused.
+        """
         with self._close_lock:
             if self._close_in_flight(symbol):
                 logger.info(f"Not closing {symbol} again: a closing order is still open")
-                return
+                self._unclosed.pop(symbol, None)
+                return True
             try:
                 order = self._broker.close_position(symbol, notes=reason)
-                if order:
-                    order.expected_price = self._close_marks.get(symbol)
-                    self._bus.publish(OrderEvent(order=order, action="created"))
-                    logger.info(f"Closed {symbol} position: {reason}")
             except Exception as exc:
-                logger.error(f"Failed to close {symbol}: {exc}")
-                if symbol not in self._close_failed:     # exits retry every minute
-                    self._close_failed.add(symbol)
-                    self._activity.record(
-                        "error", f"Could not close {symbol}, it is still held: "
-                                 f"{str(exc)[:200]}", level="critical", symbol=symbol)
-            else:
-                self._close_failed.discard(symbol)
+                if not self._is_gone(symbol):
+                    self._close_not_sent(symbol, reason, protective, exc)
+                    return False
+                logger.info(f"{symbol} is no longer held, so it was not sold again: {exc}")
+                order = None
+            self._unclosed.pop(symbol, None)
+            self._close_failed.pop(symbol, None)
+            if order is None:
+                logger.info(f"Nothing to close for {symbol} ({reason})")
+                return True
+            order.expected_price = self._close_marks.get(symbol)
+            try:
+                self._bus.publish(OrderEvent(order=order, action="created"))
+            except Exception as exc:
+                logger.error(f"Order event publish failed: {exc}")
+            logger.info(f"Closing order sent for {symbol}: {reason}")
+            return True
+
+    def _is_gone(self, symbol: str) -> bool:
+        """The broker says it is not held (its own stop may have just sold it)."""
+        try:
+            return self._broker.get_position(symbol) is None
+        except Exception:
+            return False
+
+    def _close_not_sent(self, symbol: str, reason: str, protective: bool,
+                        exc: Exception) -> None:
+        logger.error(f"Failed to close {symbol}: {exc}")
+        _, was_protective = self._unclosed.get(symbol, ("", False))
+        self._unclosed[symbol] = (reason, protective or was_protective)
+        now, told = time.monotonic(), self._close_failed.get(symbol)
+        if told is None or now - told >= _REMIND_SECONDS:
+            self._close_failed[symbol] = now
+            self._activity.record(
+                "error", f"Could not close {symbol}, it is still held. Trying again: "
+                         f"{str(exc)[:200]}", level="critical", symbol=symbol)
 
     def _close_in_flight(self, symbol: str) -> bool:
         """An unfilled market order against the position (bracket legs aren't market)."""
