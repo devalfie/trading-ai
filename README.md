@@ -72,6 +72,7 @@ For development, `START.bat` (`start.sh` on macOS and Linux) installs the packag
 - Default: a local SQLite file at `data/trading.db` (git-ignored, nothing to install).
 - PostgreSQL: `pip install -e ".[postgres]"`, then set `TRADING_AI_DATABASE_URL=postgresql+psycopg://user:pass@host/trading_ai` or pass `--db`.
 - Turn it off with `trading-ai run --no-db`.
+- The engine does not start if this database is damaged or cannot be used; see `docs/runbook.md`.
 - View it with `trading-ai history` (latest balance, open positions, recent trades).
 
 Closed trades are paired from fills with the average-cost method. Paper-broker runs start from fresh capital, so each run is its own "book"; a real broker account is one book across runs, so a position opened before a restart still closes into one trade. In code, `trading_ai.storage.TradingStore` reads everything back as plain dicts, and `StoredTradeSource` returns `core.models.Trade` objects.

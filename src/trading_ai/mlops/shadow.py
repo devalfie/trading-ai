@@ -81,8 +81,10 @@ class ShadowRecorder:
     def __init__(self, challengers: dict[str, Callable[[str], Any]], url: str | None = None,
                  engine: Engine | None = None) -> None:
         if engine is None:
-            from trading_ai.storage.store import resolve_database_url
-            engine = create_engine(resolve_database_url(url))
+            from trading_ai.storage.store import refuse_unusable, resolve_database_url
+            url = resolve_database_url(url)
+            refuse_unusable(url)
+            engine = create_engine(url)
         self.engine = engine
         metadata.create_all(self.engine)
         self._factories = dict(challengers)

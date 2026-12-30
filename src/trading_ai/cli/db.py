@@ -3,6 +3,7 @@
 
     trading-ai db status     schema version, row counts, newest record
     trading-ai db check      run the invariants (hash chains, ledger, orders, fills)
+    trading-ai db new        start again with an empty database (never replaces one)
     trading-ai db drill      disaster-recovery drill on the newest backup
 
 `check` and `drill` exit 1 on any failure, so cron, systemd or the nightly
@@ -33,6 +34,32 @@ def db() -> None:
 def _open(db_url: str | None):  # type: ignore[no-untyped-def]
     from trading_ai.storage import TradingStore
     return TradingStore(db_url)
+
+
+@db.command("new")
+@DB_OPTION
+def new(db_url: str | None) -> None:
+    """Start again with an empty database, for when the old one is gone for good.
+
+    Only needed if backups exist: a first run creates its database by itself.
+    Never replaces a file that is there.
+    """
+    from trading_ai.storage import TradingStore, resolve_database_url
+    from trading_ai.storage.integrity import sqlite_file
+
+    path = sqlite_file(resolve_database_url(db_url))
+    if path is None:
+        error("This is only for SQLite database files.")
+        sys.exit(1)
+    if path.exists():
+        error(f"{path} exists. Move it to another folder first if you want to start again.")
+        sys.exit(1)
+    try:
+        TradingStore(db_url, start_fresh=True).dispose()
+    except Exception as exc:
+        error(f"Not created: {exc}")
+        sys.exit(1)
+    success(f"New empty database: {path}. The backups were kept.")
 
 
 @db.command("status")

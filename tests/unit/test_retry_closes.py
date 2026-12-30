@@ -6,6 +6,7 @@ Everything here goes through the real AlpacaBroker with a fake Alpaca behind it.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ import pytest
 
 from tests.unit.test_alpaca import _broker, _position, _raw_order, aenums
 from tests.unit.test_alpaca_day_stops import Book
+from tests.unit.test_damaged_database import GARBAGE, _replace
 from tests.unit.test_limits import _Gen, _signal
 from trading_ai.brokers.alpaca import AlpacaBroker
 from trading_ai.core.exceptions import BrokerConnectionError
@@ -31,6 +33,7 @@ from trading_ai.engine import decision_engine as de
 from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
 from trading_ai.engine.exits import ExitConfig
 from trading_ai.notify.subscriber import NotifyingSubscriber
+from trading_ai.runtime.lease import EngineLease
 from trading_ai.runtime.service import ServiceConfig, SymbolResult, TradingService
 from trading_ai.storage import TradingStore
 from trading_ai.storage.engine_state import EngineStateStore
@@ -346,6 +349,37 @@ def test_without_the_lease_nothing_is_retried() -> None:
     api.submit_down = False
     service(engine, lease=SimpleNamespace(held=False))._retry_closes()
     assert sold(api) == []
+
+
+@pytest.mark.parametrize("killed", [True, False])
+def test_a_damaged_database_does_not_stop_the_retries(killed: bool, tmp_path: Path) -> None:
+    """The lease lives in the database, so it runs out soon after the file breaks."""
+    db = tmp_path / "t.db"
+    store = TradingStore(f"sqlite:///{db}")
+    lease = EngineLease(store.engine, "b", ttl_seconds=0.3)
+    lease.acquire()
+    api, engine = rig()
+    svc = service(engine, lease=lease,
+                  recorder=SimpleNamespace(store=store, sync=lambda broker: None))
+    store.dispose()
+    _replace(db, GARBAGE)
+    lost = threading.Event()
+    lease.start_heartbeat(on_lost=lambda why: lost.set())
+    try:
+        assert lost.wait(10) and not lease.held
+        svc.check_database()
+        api.submit_down = True
+        if killed:
+            engine.kill("test")
+        else:
+            engine._close_position("AAPL", "stop-loss")
+        svc._retry_closes()
+        assert sold(api) == []
+        api.submit_down = False
+        svc._retry_closes()
+        assert sold(api) == ["AAPL"]
+    finally:
+        lease.stop_heartbeat()
 
 
 def test_closing_everything_on_exit_tries_again() -> None:
