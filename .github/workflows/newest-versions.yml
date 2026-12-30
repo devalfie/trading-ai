@@ -36,7 +36,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/locked/bin/python" .github/scripts/replay_fingerprint.py "$RUNNER_TEMP/locked.json"
           "$RUNNER_TEMP/newest/bin/python" .github/scripts/replay_fingerprint.py "$RUNNER_TEMP/newest.json"
-          python .github/scripts/replay_fingerprint.py --compare "$RUNNER_TEMP/locked.json" "$RUNNER_TEMP/newest.json"
+          "$RUNNER_TEMP/newest/bin/python" .github/scripts/replay_fingerprint.py --compare "$RUNNER_TEMP/locked.json" "$RUNNER_TEMP/newest.json"
       - name: Run tests on the newest versions
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/newest/bin/python" -m pytest tests/ -n auto --no-cov -q'

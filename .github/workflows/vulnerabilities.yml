@@ -1,0 +1,32 @@
+# Looks up every locked library in the list of known security faults. A new fault can
+# appear on any day without a change here, so this runs daily and is not one of the
+# checks a pull request must pass: it would hold up changes that have nothing to do with it.
+name: Known vulnerabilities
+
+on:
+  schedule:
+    - cron: "37 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ["requirements/**", .github/workflows/vulnerabilities.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every lock file
+        run: |
+          eval "$(grep '^PIP_AUDIT_VERSION=' scripts/check.sh)"
+          failed=0
+          for lock in requirements/*.lock; do
+            echo "== $lock"
+            pipx run "pip-audit==$PIP_AUDIT_VERSION" -r "$lock" --no-deps --disable-pip \
+              --progress-spinner off || failed=1
+          done
+          exit $failed

@@ -483,7 +483,7 @@ class Endurance:
         if offline:
             self.block()
         try:
-            code, out = powershell("update.ps1")
+            code, out = powershell("update.ps1", "-Unchecked")
             print(out, flush=True)
             check(code == 0 and (ROOT / marker).exists(), f"update failed: {out[-600:]}")
             self.up(300)
@@ -509,7 +509,7 @@ class Endurance:
         head = self.git("rev-parse", "HEAD")
         self.publish("broken on purpose", break_it)
         try:
-            code, out = powershell("update.ps1")
+            code, out = powershell("update.ps1", "-Unchecked")
             print(out, flush=True)
         finally:
             self.publish("repaired", lambda repo: (repo / entry).write_text(
