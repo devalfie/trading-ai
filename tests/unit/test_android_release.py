@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -90,3 +91,42 @@ def test_nothing_is_installed_without_agreeing_to_the_licence(
     monkeypatch.setattr(release, "sdkmanager", lambda *a: pytest.fail("downloaded anyway"))
     with pytest.raises(release.ReleaseError, match="not accepted"):
         release.ensure_sdk(tmp_path)
+
+
+def publishing(monkeypatch: pytest.MonkeyPatch, *, edited: str = "", where: str = "behind",
+               tags: str = "") -> None:
+    """GitHub and git as the release script sees them, already signed in."""
+    def output(*args: str) -> str:
+        if "status" in args:
+            return edited
+        if "rev-parse" in args:
+            return "c0ffee"
+        return where if "compare" in args[2] else tags
+
+    monkeypatch.setattr(release, "output", output)
+    monkeypatch.setattr(release.subprocess, "run",
+                        lambda args, **kw: subprocess.CompletedProcess(args, 0))
+
+
+def test_a_release_names_the_commit_it_was_built_from(monkeypatch: pytest.MonkeyPatch) -> None:
+    publishing(monkeypatch, tags="android-v0.0.1")
+    assert release.prepare_publish("gh") == "c0ffee"
+
+
+@pytest.mark.parametrize(("state", "why"), [
+    ({"edited": " M android/x"}, "changed by hand"),
+    ({"where": "ahead"}, "not on GitHub's main"),
+    ({"where": "diverged"}, "not on GitHub's main"),
+])
+def test_only_what_is_on_main_is_published(
+        state: dict[str, str], why: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    publishing(monkeypatch, **state)
+    with pytest.raises(release.ReleaseError, match=why):
+        release.prepare_publish("gh")
+
+
+def test_a_published_version_is_not_built_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    gradle = (ROOT / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    publishing(monkeypatch, tags=f"other\nandroid-v{release.version(gradle)[1]}")
+    with pytest.raises(release.ReleaseError, match="already published"):
+        release.prepare_publish("gh")

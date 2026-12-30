@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -61,7 +62,8 @@ class Machine:
             healthy=lambda: self.version() != self.bad_version,
             install=lambda: self.events.append(f"install {self.version()}"),
             backup=lambda: "data/backups/before.sqlite.gz",
-            restore=lambda path: self.events.append(f"restore {path}"))
+            restore=lambda path: self.events.append(f"restore {path}"),
+            passed=lambda: set(git(self.origin, "rev-list", "main").split()))
 
     def version(self) -> str:
         return (self.root / "VERSION").read_text(encoding="utf-8")
@@ -204,3 +206,57 @@ def test_only_the_locked_versions_are_ever_installed(
     with pytest.raises(up.UpdateError, match="tested library versions could not be installed"):
         up.real_appliance(tmp_path).install()
     assert len(ran) == 1 and "--require-hashes" in ran[0]
+
+
+def test_a_version_waits_until_its_checks_have_passed(tmp_path: Path) -> None:
+    m = Machine(tmp_path)
+    release(m.origin, "v2")
+    m.app.passed = lambda: {m.first}
+    with pytest.raises(up.UpdateError, match="have not passed"):
+        up.update(m.app)
+    assert not m.events and m.version() == "v1"
+    assert up.update(m.app, unchecked=True).startswith("Updated") and m.version() == "v2"
+
+
+def test_the_newest_version_that_passed_is_chosen(tmp_path: Path) -> None:
+    m = Machine(tmp_path)
+    second, third = release(m.origin, "v2"), release(m.origin, "v3")
+    release(m.origin, "v4")
+    m.app.passed = lambda: {m.first, second, third}
+    assert third[:7] in up.update(m.app)
+    assert m.version() == "v3" and "install v3" in m.events
+
+
+def test_no_answer_about_the_checks_changes_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    m = Machine(tmp_path)
+    release(m.origin, "v2")
+
+    def offline(url: str, timeout: float) -> object:
+        raise OSError("no network")
+
+    monkeypatch.setattr(up.urllib.request, "urlopen", offline)
+    m.app.passed = lambda: up.passed_commits("https://github.com/devalfie/trading-ai")
+    with pytest.raises(up.UpdateError, match="did not say"):
+        up.update(m.app)
+    assert not m.events and m.version() == "v1"
+
+
+@pytest.mark.parametrize("origin", ["https://github.com/o/r", "https://github.com/o/r.git",
+                                    "git@github.com:o/r.git"])
+def test_the_checks_are_looked_up_for_this_repository(
+        origin: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def answer(url: str, timeout: float) -> io.BytesIO:
+        asked.append(url)
+        return io.BytesIO(b'{"workflow_runs": [{"head_sha": "abc"}]}')
+
+    monkeypatch.setattr(up.urllib.request, "urlopen", answer)
+    assert up.passed_commits(origin) == {"abc"}
+    assert "/repos/o/r/actions/workflows/ci.yml/" in asked[0] and "status=success" in asked[0]
+
+
+def test_a_copy_that_is_not_from_github_is_refused() -> None:
+    with pytest.raises(up.UpdateError, match="not on GitHub"):
+        up.passed_commits(r"C:\somewhere\origin.git")

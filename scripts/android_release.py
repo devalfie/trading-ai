@@ -307,19 +307,79 @@ def build(java: Path, *, tests: bool) -> tuple[Path, Path, str]:
     return apk, update, name
 
 
-def publish(apk: Path, update: Path, name: str) -> None:
-    if not shutil.which("gh"):
-        raise ReleaseError(f"GitHub CLI (gh) not found; create a release named android-v{name} "
-                           f"by hand and attach {apk} and {update}")
+# ── publishing ───────────────────────────────────────────────
+
+def find_gh() -> str:
+    """GitHub's command line tool, installed through winget if it is missing."""
+    def usable() -> str | None:
+        # A fresh install is not on this window's PATH yet.
+        installed = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "GitHub CLI/gh.exe"
+        return shutil.which("gh") or (str(installed) if WINDOWS and installed.is_file() else None)
+
+    gh = usable()
+    if gh is None and WINDOWS and shutil.which("winget"):
+        print("Installing the GitHub command line tool ...")
+        subprocess.run(["winget", "install", "--id", "GitHub.cli", "--exact", "--silent",
+                        "--accept-package-agreements", "--accept-source-agreements"], check=False)
+        gh = usable()
+    if gh is None:
+        raise ReleaseError("the GitHub command line tool was not found; install it from "
+                           "https://cli.github.com and run this again")
+    return gh
+
+
+def output(*args: str) -> str:
+    done = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+    if done.returncode:
+        raise ReleaseError(f"{Path(args[0]).stem} failed: {(done.stderr or done.stdout).strip()}")
+    return done.stdout.strip()
+
+
+def commit_to_release(gh: str) -> str:
+    """The commit being built. It must be on GitHub's main, so the release shows its real code."""
+    # The setup made this folder as administrator; git refuses it to anyone else without this.
+    git = ("git", "-c", f"safe.directory={ROOT.as_posix()}")
+    if output(*git, "status", "--porcelain", "--untracked-files=no"):
+        raise ReleaseError("files in this folder were changed by hand; undo that before publishing")
+    commit = output(*git, "rev-parse", "HEAD")
+    if output(gh, "api", f"repos/{REPO}/compare/main...{commit}",
+              "--jq", ".status") not in ("identical", "behind"):
+        raise ReleaseError("this version is not on GitHub's main branch, so it is not published")
+    return commit
+
+
+def prepare_publish(gh: str) -> str:
+    """Everything that can stop a release, before the long build. Returns the commit."""
+    if subprocess.run([gh, "auth", "status", "--hostname", "github.com"],
+                      capture_output=True).returncode:
+        print("\nSign in to GitHub: copy the code shown below, press Enter, and paste it into\n"
+              "the page that opens. Answer any question here by pressing Enter.\n")
+        if subprocess.run([gh, "auth", "login", "--hostname", "github.com", "--git-protocol",
+                           "https", "--web", "--skip-ssh-key"]).returncode:
+            raise ReleaseError("not signed in to GitHub, so nothing was built or published")
+    commit = commit_to_release(gh)
+    _, name = version((ANDROID / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
+    # Not drafts: an upload that was cut off leaves one behind, and the phone never sees it.
+    tags = output(gh, "api", f"repos/{REPO}/releases?per_page=100",
+                  "--jq", ".[] | select(.draft | not) | .tag_name")
+    if f"android-v{name}" in tags.split():
+        raise ReleaseError(f"version {name} is already published, so there is nothing to do. (A "
+                           "new release needs a higher versionCode and versionName.)")
+    return commit
+
+
+def publish(gh: str, commit: str, apk: Path, update: Path, name: str) -> None:
     tag = f"android-v{name}"
-    if subprocess.run(["gh", "release", "view", tag, "--repo", REPO],
-                      capture_output=True).returncode == 0:
-        raise ReleaseError(f"release {tag} already exists; raise versionCode and versionName")
     subprocess.run(
-        ["gh", "release", "create", tag, str(apk), str(update), "--repo", REPO,
-         "--title", f"Android app {name}",
+        [gh, "release", "create", tag, str(apk), str(update), "--repo", REPO,
+         "--target", commit, "--title", f"Android app {name}",
          "--notes", "Signed release of the private Android viewer."], check=True)
-    print(f"Published {tag}")
+    print(f"\nPublished. Two things left:\n"
+          f"  1. Copy the folder {signing_dir()} to a USB stick or a password manager. It holds\n"
+          "     the key; without it the app can never be updated. Never share it.\n"
+          f"  2. On the phone, open https://github.com/{REPO}/releases/tag/{tag}\n"
+          f"     and tap {apk.name}. If a test build is installed, uninstall it first.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -328,9 +388,13 @@ def main(argv: list[str] | None = None) -> int:
     what.add_argument("--init", action="store_true", help="only create the signing key")
     what.add_argument("--print-cert", action="store_true", help="show the key's SHA-256")
     what.add_argument("--publish", action="store_true", help="also create the GitHub release")
+    what.add_argument("--build-only", action="store_true", help="only build (the default here; "
+                      "RELEASE-APP.bat publishes unless told this)")
     parser.add_argument("--skip-tests", action="store_true", help="do not run the app's tests")
     args = parser.parse_args(argv)
     try:
+        gh = find_gh() if args.publish else ""
+        commit = prepare_publish(gh) if args.publish else ""
         java = find_java()
         if args.init:
             create_key(java)
@@ -341,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             apk, update, name = build(java, tests=not args.skip_tests)
             if args.publish:
-                publish(apk, update, name)
+                publish(gh, commit, apk, update, name)
     except (ReleaseError, OSError, subprocess.CalledProcessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
