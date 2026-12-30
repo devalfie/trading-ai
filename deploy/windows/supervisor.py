@@ -148,7 +148,7 @@ def probe_health(port: int, timeout: float = 10.0) -> bool:
     try:
         with opener.open(f"http://127.0.0.1:{port}/healthz", timeout=timeout) as resp:
             return bool(resp.status == 200)
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return False
 
 
@@ -162,10 +162,11 @@ def loop_running(port: int, timeout: float = 10.0) -> bool:
         with opener.open(f"http://127.0.0.1:{port}/healthz", timeout=timeout):
             return True
     except urllib.error.HTTPError as exc:
-        with contextlib.suppress(OSError, ValueError, AttributeError):
+        with contextlib.suppress(OSError, ValueError, AttributeError,
+                                 http.client.HTTPException):
             return bool(json.loads(exc.read()).get("loop") == "running")
         return False
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return False
 
 

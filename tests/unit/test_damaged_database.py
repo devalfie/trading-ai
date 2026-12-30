@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -19,11 +20,13 @@ from fastapi.testclient import TestClient
 import trading_ai.main as main_module
 from deploy.windows import supervisor
 from scripts import backup
+from tests.unit.test_exit_checks_between_bars import check, setup
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
 from trading_ai.notify.ntfy import NtfyNotifier
 from trading_ai.research.store import ResearchStore
 from trading_ai.runtime import health
+from trading_ai.runtime.lease import EngineLease, engine_lease
 from trading_ai.runtime.service import TradingService
 from trading_ai.storage import DatabaseDamagedError, TradingStore
 from trading_ai.storage.integrity import running_problem, sqlite_damage
@@ -243,6 +246,7 @@ def test_damage_while_running_pauses_alerts_and_fails_the_health_check(
     db = tmp_path / "t.db"
     _run("--paper-book", "main")
     service, engine = started[0], started[0].engine
+    service.lease.acquire()                 # the stubbed run let go of it on its way out
     client = TestClient(create_app(engine, ApiSettings(token="r" * 40)),
                         client=("127.0.0.1", 5000))
     service.check_database()
@@ -280,6 +284,52 @@ def test_unreachable_database_is_unhealthy_but_does_not_pause(
                         lambda *a: ("it cannot be reached", False))
     service.check_database()
     assert service.engine.database_problem and not service.engine.is_paused
+
+
+@pytest.mark.parametrize(("what", "sells"), [
+    ("damaged", True), ("unreachable", False), ("back again", False), ("taken", False)])
+def test_stops_after_the_lease_ran_out(what: str, sells: bool, tmp_path: Path,
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lease lives in the database, so it runs out soon after the file breaks."""
+    svc, broker, _, clock = setup(price=80.0)       # the stop is at 95
+    db = tmp_path / "t.db"
+    store = TradingStore(f"sqlite:///{db}")
+    svc.recorder = SimpleNamespace(store=store, sync=lambda broker: None)
+    lease = svc.lease = EngineLease(store.engine, "b", ttl_seconds=0.3)
+    lease.acquire()
+    svc.check_database()
+    assert svc.engine.database_problem is None
+    if what == "damaged":
+        store.dispose()
+        _replace(db, GARBAGE)
+    elif what == "taken":
+        with store.engine.begin() as conn:
+            conn.execute(engine_lease.update().values(owner="someone else"))
+        store.dispose()
+    else:
+        def down() -> None:
+            raise OSError("no route to host")
+        monkeypatch.setattr(lease, "renew", down)
+        if what == "unreachable":
+            monkeypatch.setattr("trading_ai.runtime.service.running_problem",
+                                lambda *a: ("it cannot be reached", False))
+    lost = threading.Event()
+    lease.start_heartbeat(on_lost=lambda why: lost.set())
+    assert lost.wait(10) and not lease.held
+    if what == "taken":
+        store.dispose()
+        _replace(db, GARBAGE)       # even then: the other engine may still be watching
+    try:
+        sold = [*check(svc, clock), *check(svc, clock)]
+        assert sold == (["AAPL"] if sells else [])
+        client = TestClient(create_app(svc.engine, ApiSettings(token="r" * 40)),
+                            client=("127.0.0.1", 5000))
+        answer = client.get("/healthz")
+        assert answer.status_code == 503
+        # "running" keeps the supervisor's hands off, so only while stops are watched.
+        assert ("loop" in answer.json()) is sells
+    finally:
+        lease.stop_heartbeat()
 
 
 def test_running_problem_notices_a_deleted_file(tmp_path: Path) -> None:
@@ -322,6 +372,21 @@ def test_supervisor_restarts_a_hung_engine_but_not_one_watching_stops(
         server.shutdown()
         server.server_close()
     assert supervisor.loop_running(port) is False
+
+
+def test_a_malformed_health_reply_does_not_stop_the_supervisor() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def answer() -> None:
+            for _ in range(3):
+                conn, _peer = server.accept()
+                with conn:
+                    conn.recv(1024)
+                    conn.sendall(b"nonsense\r\n\r\n")
+        threading.Thread(target=answer, daemon=True).start()
+        port = server.getsockname()[1]
+        assert supervisor.probe_health(port) is False
+        assert supervisor.loop_running(port) is False
+        assert backup.api_is_up(port)       # something is there
 
 
 def test_restore_keeps_the_damaged_file_and_its_unsaved_changes(tmp_path: Path) -> None:

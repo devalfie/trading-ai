@@ -342,10 +342,12 @@ class TradingService:
         Sell-only pass over held positions that have saved stop/target levels and
         an open market, then the circuit breaker: on daily bars it would
         otherwise look at the account once a day. Makes no broker or data calls when there are none. Does
-        nothing without the engine lease. Never raises.
+        nothing without the engine lease (but see :meth:`_may_sell`). Never raises.
         """
         try:
             if self.lease is not None and not self.lease.held:
+                self.check_database()        # is that only because the file broke?
+            if not self._may_sell():
                 return []
             self.engine.settle_unknown()   # a late-found fill needs its stop now
             self._restore_stops()
@@ -499,28 +501,47 @@ class TradingService:
 
     def check_database(self) -> None:
         """
-        Notice a database that broke while the engine was running. ``/healthz``
-        fails until it works again. Damage also pauses new orders, while stops
-        keep being checked from memory. Never raises.
+        Notice a database that broke while the engine was running, or a lost lease
+        (it is never regained: only a restart helps). ``/healthz`` fails until that
+        is over. Damage also pauses new orders, while stops keep being checked from
+        memory. Never raises.
         """
         if self.recorder is None:
             return
         store = self.recorder.store
         found = running_problem(store.engine, store.url)
         problem, self._damaged = found or (None, False)
+        if problem is None and self.lease is not None and not self.lease.held:
+            problem = "this engine lost its lock on the account"
         before, self.engine.database_problem = self.engine.database_problem, problem
+        watched, self.engine.stops_watched = self.engine.stops_watched, self._may_sell()
         if self._damaged and not self.engine.is_paused:     # again after a Resume, too
             self.engine.pause("the trading database is damaged")
-        if problem and not before:
+        if problem and (not before or (watched and not self.engine.stops_watched)):
             logger.critical(f"The trading database can't be used: {problem}")
-            self.engine.activity.record(
-                "error", "The trading database is damaged, so new trades are paused. Stops are "
-                         "still checked while the engine runs. Restore a backup before "
-                         "restarting it." if self._damaged else
-                         "The trading database can't be reached; nothing is being saved.",
-                level="critical")
+            if not self.engine.stops_watched:
+                message = ("The engine lost its lock on the account, so it no longer checks "
+                           "stops between price bars. It needs a restart.")
+            elif self._damaged:
+                message = ("The trading database is damaged, so new trades are paused. Stops "
+                           "are still checked while the engine runs. Restore a backup before "
+                           "restarting it.")
+            else:
+                message = "The trading database can't be reached; nothing is being saved."
+            self.engine.activity.record("error", message, level="critical")
         elif before and not problem:
             logger.info("The trading database works again")
+
+    def _may_sell(self) -> bool:
+        """
+        Whether this engine may act on stops between bars: it holds the lease, or lost it
+        only because the file it lives in is damaged. No other engine can start on that
+        file, so nobody else would watch them. An unreachable server is different:
+        another engine may have taken over.
+        """
+        if self.lease is None or self.lease.held:
+            return True
+        return self._damaged and not self.lease.taken
 
     def housekeeping(self) -> None:
         """Book-keeping that is useful even while every market is shut."""

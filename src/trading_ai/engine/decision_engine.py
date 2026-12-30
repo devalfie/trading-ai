@@ -999,6 +999,8 @@ class DecisionEngine:
 
     database_problem: str | None = None
     """Why the trading database can't be used now (``/healthz`` fails), or None."""
+    stops_watched: bool = True
+    """False once this engine may no longer sell between bars (its lease is gone)."""
 
     def is_alive(self) -> bool:
         if self._heartbeat_at is None or self._heartbeat_max_age is None:

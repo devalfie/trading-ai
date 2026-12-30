@@ -52,8 +52,11 @@ so restart after changing it. `/readyz` returning 503 means the broker
 connection is down (Alpaca outage or bad keys); the engine keeps retrying.
 
 **`/healthz` says "database unusable".** The database broke while the engine was
-running. New trades are paused (if the file is damaged) and stops are still
-checked from memory. Read the next section **before** restarting.
+running. If the file is damaged, new trades are paused and stops are still
+checked from memory: read the next section **before** restarting. If instead the
+database server could not be reached for 30 seconds, the engine has given up its lock
+on the account and no longer checks stops between price bars: restart it once the
+server is back (the Windows supervisor does that by itself).
 
 ## The database is damaged
 
