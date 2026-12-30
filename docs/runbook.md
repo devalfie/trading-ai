@@ -57,7 +57,7 @@ checked from memory. Read the next section **before** restarting.
 
 ## The database is damaged
 
-The engine refuses to start (*Not trading: the trading database is damaged*)
+The engine refuses to start (*Not trading: the trading database is damaged or missing*)
 and sends one phone alert every 6 hours until it is fixed. It never replaces
 the file or starts a fresh account on top of it. While it is off **nothing
 checks your stops**; with a real broker, look at the open positions there.
@@ -67,12 +67,16 @@ checks your stops**; with a real broker, look at the open positions there.
    `data/trading.db.pre-restore-<time>`.
 3. Start it again and compare positions with the broker.
 
-*Can't be used* instead of *is damaged* means the file or server could not be
+*Missing* means the file is gone although backups of it exist, so this is not a
+first run. Restore the newest backup in the same way.
+
+*Can't be used* instead means the file or server could not be
 opened, read or written: check the disk is not full, and that Postgres is
 running if you use it. The engine starts by itself once that is fixed.
 
 To give up the old account and start a new one, move `data/trading.db` and any
-`trading.db-wal` / `trading.db-shm` to another folder.
+`trading.db-wal` / `trading.db-shm` to another folder, then run
+`trading-ai db new`. The backups are kept.
 
 ## Circuit breaker tripped
 

@@ -1186,7 +1186,7 @@ def _database_unusable(exc: Exception) -> NoReturn:
     from trading_ai.notify.ntfy import NtfyNotifier
     from trading_ai.storage import DatabaseDamagedError
 
-    what = "is damaged" if isinstance(exc, DatabaseDamagedError) else "can't be used"
+    what = "is damaged or missing" if isinstance(exc, DatabaseDamagedError) else "can't be used"
     try:
         due = time.time() - DATABASE_ALERT_MARK.stat().st_mtime >= DATABASE_ALERT_EVERY
     except OSError:

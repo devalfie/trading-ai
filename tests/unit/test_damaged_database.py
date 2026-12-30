@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -20,11 +22,13 @@ from scripts import backup
 from trading_ai.api.app import create_app
 from trading_ai.api.config import ApiSettings
 from trading_ai.notify.ntfy import NtfyNotifier
+from trading_ai.research.store import ResearchStore
 from trading_ai.runtime import health
 from trading_ai.runtime.service import TradingService
 from trading_ai.storage import DatabaseDamagedError, TradingStore
 from trading_ai.storage.integrity import running_problem, sqlite_damage
 
+FORWARD_REPORT = Path(__file__).resolve().parents[2] / "scripts" / "forward_report.py"
 GARBAGE = b"this is not a database" * 500
 
 
@@ -185,6 +189,50 @@ def test_engine_refuses_when_saved_safety_state_cannot_be_used(
     result = _run("--paper-book", "main")
     assert result.exit_code == 1 and not started, result.output
     assert len(pushed) == 1
+
+
+# ── the file is gone, but it was backed up ──────────────────
+
+
+def _backed_up(folder: Path) -> None:
+    (folder / "data" / "backups").mkdir(parents=True)
+    (folder / "data" / "backups" / "trading-20261229T023000Z.sqlite.gz").write_bytes(b"x")
+
+
+def test_lost_database_is_not_a_first_run(
+        tmp_path: Path, started: list[Any], pushed: list[Any]) -> None:
+    db = tmp_path / "t.db"
+    _backed_up(tmp_path)
+    assert health.check_database(f"sqlite:///{db}").status == "critical"
+    # Another command must not create the file and so make the next start look healthy.
+    assert CliRunner().invoke(main_module.cli, ["history"]).exit_code != 0
+    for job in ("record", "report", "adopt"):       # the supervisor and setup run these
+        done = subprocess.run([sys.executable, str(FORWARD_REPORT), job], cwd=tmp_path,
+                              capture_output=True, text=True, encoding="utf-8")
+        assert done.returncode == 1 and "missing" in done.stderr, done.stderr
+    with pytest.raises(DatabaseDamagedError):
+        ResearchStore()
+    assert not db.exists()
+    result = _run("--paper-book", "main")
+    assert result.exit_code == 1 and not started and "db new" in result.output
+    assert len(pushed) == 1 and not db.exists()
+
+    assert CliRunner().invoke(main_module.cli, ["db", "new"]).exit_code == 0
+    assert _run("--paper-book", "main").exit_code == 0 and len(started) == 1
+
+
+def test_db_new_never_replaces_a_file(tmp_path: Path, started: list[Any]) -> None:
+    (tmp_path / "t.db").write_bytes(GARBAGE)
+    assert CliRunner().invoke(main_module.cli, ["db", "new"]).exit_code == 1
+    assert (tmp_path / "t.db").read_bytes() == GARBAGE
+    (tmp_path / "t.db").rename(tmp_path / "t.db-wal")        # nor changes left behind
+    assert CliRunner().invoke(main_module.cli, ["db", "new"]).exit_code == 1
+    assert (tmp_path / "t.db-wal").read_bytes() == GARBAGE
+
+
+def test_backups_say_nothing_about_another_database(tmp_path: Path, started: list[Any]) -> None:
+    _backed_up(tmp_path)
+    TradingStore(f"sqlite:///{tmp_path / 'scratch.db'}").dispose()
 
 
 # ── damage while running ────────────────────────────────────

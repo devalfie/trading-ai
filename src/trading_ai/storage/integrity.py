@@ -62,6 +62,16 @@ def sqlite_damage(path: Path) -> str | None:
     return None
 
 
+def vanished(path: Path, backup_dir: Path) -> str | None:
+    """Set when there is no database file but there are backups: it was lost, not a first run."""
+    try:
+        if path.exists() or not any(backup_dir.glob("trading-*.sqlite.gz")):
+            return None
+    except OSError:
+        return None
+    return f"the file is missing, but there are backups of it in {backup_dir}"
+
+
 def refuse_damaged(url: str) -> None:
     """Raise ``DatabaseDamagedError`` instead of letting anything write to a damaged file."""
     path = sqlite_file(url)

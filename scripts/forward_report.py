@@ -33,7 +33,8 @@ from trading_ai.research.forward import adopt, arms, recorder  # noqa: E402
 from trading_ai.research.forward import report as reporting  # noqa: E402
 from trading_ai.runtime.calendar import MarketCalendar  # noqa: E402
 from trading_ai.settings import bootstrap  # noqa: E402
-from trading_ai.storage.store import resolve_database_url  # noqa: E402
+from trading_ai.storage.integrity import DatabaseDamagedError  # noqa: E402
+from trading_ai.storage.store import refuse_unusable, resolve_database_url  # noqa: E402
 
 
 @click.group()
@@ -44,6 +45,10 @@ def cli(ctx: click.Context, db: str | None) -> None:
     logger.remove()
     logger.add(sys.stderr, level="ERROR")    # the replayed engine is chatty
     url = resolve_database_url(db)
+    try:
+        refuse_unusable(url)     # the engine must find a lost database still lost
+    except DatabaseDamagedError as exc:
+        raise click.ClickException(str(exc)) from exc
     if url.startswith("sqlite:///"):
         Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
     ctx.obj = create_engine(url)

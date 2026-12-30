@@ -146,6 +146,11 @@ def check_database(database_url: str) -> Check:
     damage = sqlite_damage(db)
     if damage:
         return Check("database", CRITICAL, damage)
+    from trading_ai.storage.store import lost_database
+
+    lost = lost_database(database_url)
+    if lost:
+        return Check("database", CRITICAL, lost)
     if not db.exists():
         return Check("database", UNKNOWN, "not created yet")
     return Check("database", OK, "integrity ok")
