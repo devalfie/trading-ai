@@ -38,6 +38,7 @@ Run from `C:\trading-ai`, each as `powershell -ExecutionPolicy Bypass -File ...`
 | `deploy\windows\status.ps1` | Task state, whether the engine answers, health report |
 | `deploy\windows\stop.ps1` | Clean stop, positions kept. Stays stopped after reboot |
 | `deploy\windows\start.ps1` | Starts it again |
+| `deploy\windows\check-alpaca.ps1` | Tries buying, stops and the emergency stop on an empty Alpaca paper account (about $15 of practice money). Needs an administrator window |
 | `deploy\windows\uninstall.ps1` | Removes the task, keeps your data |
 
 Logs are in `logs\`: `appliance.log` (restarts, health, backups), `engine.log`

@@ -1,17 +1,16 @@
 """
-Check the stops and the cost record against the real Alpaca **paper** account.
+Check selling, stop-losses and the emergency stop on the real Alpaca **paper** account.
 
     python scripts/check_alpaca_paper.py            # says what it would do
     python scripts/check_alpaca_paper.py --run      # during US market hours
 
-Stop the engine first. The account must hold nothing and have no open orders:
-the stop sync cancels stops for anything it was not told about. It buys 1.2
-shares of a cheap stock (--symbol, default F) and, whatever happens, cancels its
-orders and sells what it bought. Exit code 0 means every check passed.
+On the laptop use deploy\\windows\\check-alpaca.ps1, which also stops the engine
+and starts it again. The account must hold nothing and have no open orders. It
+buys 1.2 shares of a cheap stock (--symbol, default F) and, whatever happens,
+cancels its orders and sells what it bought. Exit code 0: every check passed.
 
-Lasting stops are switched on for the check only, so the account can be tried
-before TRADING_ALPACA_LASTING_STOPS is set. Splits can't be checked here: Alpaca
-does not apply them to paper accounts.
+Lasting stops are switched on for part of the check only, so the account can be
+tried before TRADING_ALPACA_LASTING_STOPS is set. Splits can't be checked: Alpaca does not apply them to paper accounts.
 """
 
 from __future__ import annotations
@@ -21,13 +20,23 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from loguru import logger
+
 from trading_ai.brokers import alpaca
-from trading_ai.core.exceptions import OrderRejectedError
-from trading_ai.core.models import Order, OrderSide, OrderStatus
+from trading_ai.core.exceptions import AuthenticationError, OrderRejectedError
+from trading_ai.core.models import (
+    Order,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+    RiskParameters,
+    TimeFrame,
+)
+from trading_ai.engine.decision_engine import DecisionEngine, EngineConfig
 from trading_ai.execution.cost_log import CostLog
 from trading_ai.execution.quotes import default_quotes
 from trading_ai.execution.tca import TcaStore
@@ -91,9 +100,84 @@ def _clean_up(broker: Any, symbol: str, sleep: Callable[[float], None]) -> bool:
     return False
 
 
+def _check_lasting(broker: Any, symbol: str, stop: float, expect: Callable[..., None],
+                   sleep: Callable[[float], None]) -> None:
+    """The engine's lasting stops, and the rules of Alpaca's that they rely on."""
+    both = [(0.2, "day"), (1.0, "gtc")]
+    broker.sync_protective_stops({symbol: stop})
+    expect(_resting(broker, symbol) == both,
+           "Alpaca takes a lasting stop on the whole share next to a day stop on the part",
+           _resting(broker, symbol))
+    ends = _lasting_until(broker, symbol)
+    expect(ends is not None and ends - datetime.now(UTC) > alpaca.STOP_RENEW_AFTER,
+           f"Alpaca keeps a lasting stop for more than {alpaca.STOP_RENEW_AFTER.days} days", ends)
+    again = broker.sync_protective_stops({symbol: stop})
+    expect(again == 0, "unchanged stops are left alone", f"{again} placed again")
+    moved = round(stop * 1.02, 2)
+    broker.sync_protective_stops({symbol: moved})
+    prices = {o.stop_price for o in broker.get_open_orders(symbol)}
+    expect(_resting(broker, symbol) == both and prices == {moved},
+           "moving the stop replaces both, never doubles them",
+           (_resting(broker, symbol), prices))
+    broker._day_stops = False
+    broker.sync_protective_stops({symbol: moved})
+    broker._day_stops = True
+    expect(_wait(lambda: not _resting(broker, symbol), sleep),
+           "switching stops off cancels both", _resting(broker, symbol))
+
+
+def _check_emergency_stop(broker: Any, symbol: str, price: float, started: datetime,
+                          expect: Callable[..., None], sleep: Callable[[float], None]) -> None:
+    """The real kill switch, with the failure that once made it sell nothing."""
+    engine = DecisionEngine(broker=broker, signal_generators={}, risk_params=RiskParameters(),
+                            config=EngineConfig(primary_timeframe=TimeFrame.D1),
+                            initial_capital=1000.0)
+
+    def kill() -> bool:
+        def finished() -> bool:
+            engine.retry_closes()
+            return not engine.flattening
+
+        engine.kill("paper account check")
+        return _wait(finished, sleep)
+
+    def no_answer(_symbol: str) -> Any:
+        raise ConnectionError("no answer (made to fail by this check)")
+
+    lookup = broker._api.get_open_position
+    broker._api.get_open_position = no_answer
+    try:
+        done = kill()
+    finally:
+        broker._api.get_open_position = lookup
+    expect(done and not _held(broker, symbol) and not _resting(broker, symbol),
+           "the emergency stop sells everything, even when Alpaca does not answer one question",
+           (_held(broker, symbol), _resting(broker, symbol)))
+    sales = [o for o in broker.get_recent_orders(started)
+             if o.symbol == symbol and o.side == OrderSide.SELL and o.filled_qty]
+    expect(len(sales) == 1 and abs(sales[0].filled_qty - QUANTITY) < 1e-9,
+           "it sold once, and exactly what was held", [o.filled_qty for o in sales])
+
+    try:
+        lookup(symbol)
+        answer: object = "a position"
+    except Exception as exc:  # noqa: BLE001 - the wording is what is checked
+        answer = exc
+    expect(isinstance(answer, Exception) and alpaca._says_no_position(answer),
+           "Alpaca's answer for 'nothing held' is the one the engine knows", answer)
+
+    waiting = Order(symbol, OrderSide.BUY, 1, OrderType.LIMIT, limit_price=round(price / 2, 2))
+    broker.submit_order(waiting)
+    before = _resting(broker, symbol)
+    expect(bool(before) and kill() and not _resting(broker, symbol),
+           "the emergency stop cancels a buy that is still waiting",
+           (before, _resting(broker, symbol)))
+
+
 def check(broker: Any, symbol: str = "F", sleep: Callable[[float], None] = time.sleep) -> bool:
     """Run every check on a connected broker. True when all passed and nothing is left."""
     failures: list[str] = []
+    started = datetime.now(UTC) - timedelta(minutes=1)     # the two clocks may differ a little
 
     def expect(ok: bool, what: str, detail: object = "") -> None:
         print(f"{'PASS' if ok else 'FAIL'}  {what}" + ("" if ok else f"  (got {detail})"))
@@ -142,30 +226,18 @@ def check(broker: Any, symbol: str = "F", sleep: Callable[[float], None] = time.
                and rows[0]["arrival_mid"] == price,
                "the cost record matches the fill", rows)
 
+        day = [(QUANTITY, "day")]
         broker.sync_protective_stops({symbol: stop})
-        both = [(0.2, "day"), (1.0, "gtc")]
-        expect(_resting(broker, symbol) == both,
-               "a lasting stop on the whole share and a day stop on the part are both accepted",
+        expect(_resting(broker, symbol) == day, "a stop-loss rests at Alpaca",
                _resting(broker, symbol))
-        ends = _lasting_until(broker, symbol)
-        expect(ends is not None and ends - datetime.now(UTC) > alpaca.STOP_RENEW_AFTER,
-               "Alpaca keeps the lasting stop for longer than the engine takes to renew it", ends)
         again = broker.sync_protective_stops({symbol: stop})
-        expect(again == 0, "unchanged stops are left alone", f"{again} placed again")
-
+        expect(again == 0, "an unchanged stop is left alone", f"{again} placed again")
         moved = round(stop * 1.02, 2)
         broker.sync_protective_stops({symbol: moved})
         prices = {o.stop_price for o in broker.get_open_orders(symbol)}
-        expect(_resting(broker, symbol) == both and prices == {moved},
-               "moving the stop replaces both, never doubles them",
+        expect(_resting(broker, symbol) == day and prices == {moved},
+               "moving the stop replaces it, never doubles it",
                (_resting(broker, symbol), prices))
-
-        broker._day_stops = False
-        broker.sync_protective_stops({symbol: moved})
-        broker._day_stops = True
-        expect(_wait(lambda: not _resting(broker, symbol), sleep),
-               "switching stops off cancels both", _resting(broker, symbol))
-        broker.sync_protective_stops({symbol: stop})
 
         try:
             broker.submit_order(Order(symbol, OrderSide.SELL, QUANTITY + 1))
@@ -174,19 +246,16 @@ def check(broker: Any, symbol: str = "F", sleep: Callable[[float], None] = time.
             expect(_held(broker, symbol) == QUANTITY,
                    "a sale of more than is held is refused", _held(broker, symbol))
 
-        broker.sync_protective_stops({symbol: stop})   # the refused sale released them
-        expect(sum(q for q, _ in _resting(broker, symbol)) == QUANTITY,
-               "the stops are back after the refused sale", _resting(broker, symbol))
-
-        broker.close_position(symbol)
-        expect(_wait(lambda: _held(broker, symbol) == 0, sleep),
-               "closing cancels the stops and sells", _held(broker, symbol))
+        broker.sync_protective_stops({})
+        expect(_wait(lambda: not _resting(broker, symbol), sleep),
+               "a stop that is no longer wanted is cancelled", _resting(broker, symbol))
+        broker._lasting_stops = True        # for the rest of the check, the sale included
+        _check_lasting(broker, symbol, stop, expect, sleep)
+        broker.sync_protective_stops({symbol: stop})
+        _check_emergency_stop(broker, symbol, price, started, expect, sleep)
     except Exception as exc:  # noqa: BLE001 - report it, then clean up
         expect(False, "no unexpected error", f"{type(exc).__name__}: {exc}")
     finally:
-        print("NOTE  splits are not checked: Alpaca does not apply them to paper accounts. Its "
-              "rules say a forward split adjusts a lasting sell stop and a reverse split "
-              "cancels it.")
         clean = _clean_up(broker, symbol, sleep)
         expect(clean, "nothing is left open or held")
         if not clean:
@@ -208,12 +277,25 @@ def main(argv: list[str] | None = None) -> int:
     from trading_ai.main import _load_env_file
 
     _load_env_file()
-    broker = alpaca.AlpacaBroker(day_stops=True, lasting_stops=True)
+    logger.remove()
+    logger.add(sys.stdout, level="WARNING", format="      log: {message}")
+    try:
+        broker = alpaca.AlpacaBroker(day_stops=True, lasting_stops=False,
+                                     bracket_orders=False)
+    except AuthenticationError:
+        print("Refusing: no Alpaca paper keys are saved here. Run setup.ps1 first.")
+        return 1
     if broker._base_url != alpaca.PAPER_URL:            # before any request
         print(f"Refusing: {broker._base_url} is not the Alpaca paper account.")
         return 1
-    broker.connect()
-    return 0 if check(broker, args.symbol.upper()) else 1
+    try:
+        broker.connect()
+        passed = check(broker, args.symbol.upper())
+    except Exception as exc:  # noqa: BLE001 - check() has already cleaned up after itself
+        print(f"FAIL  Alpaca can't be used: {type(exc).__name__}: {exc}")
+        return 1
+    print("ALL PASSED" if passed else "NOT PASSED: send these lines back")
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

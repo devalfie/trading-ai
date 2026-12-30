@@ -32,12 +32,20 @@ class Paper(FakeTradingClient):
         self.keeps = 90             # days a lasting order rests
         self.no_gtc = False         # True: refuses a lasting stop
         self.loose = False          # True: sells what isn't held, as a margin account does
+        self.words = "position does not exist"
 
     def get_clock(self) -> SimpleNamespace:
         return SimpleNamespace(is_open=self.is_open)
 
+    def get_open_position(self, symbol: str) -> SimpleNamespace:
+        if symbol not in self.positions:
+            raise RuntimeError(self.words)
+        return self.positions[symbol]
+
     def submit_order(self, order_data: Any) -> SimpleNamespace:
         stop = getattr(order_data, "stop_price", None)
+        limit = getattr(order_data, "limit_price", None)
+        rests = bool(stop or limit)
         q = float(order_data.qty)
         sell = order_data.side == aenums.OrderSide.SELL
         if sell and not self.loose and q > self.qty - sum(float(o.qty) for o in self._open()) + 1e-9:
@@ -50,14 +58,16 @@ class Paper(FakeTradingClient):
                          qty=str(order_data.qty), stop_price=str(stop) if stop else None,
                          client_order_id=order_data.client_order_id,
                          time_in_force=order_data.time_in_force,
-                         order_type=aenums.OrderType.STOP if stop else aenums.OrderType.MARKET,
-                         status=OPEN if stop else DONE,
+                         limit_price=str(limit) if limit else None,
+                         order_type=(aenums.OrderType.STOP if stop else aenums.OrderType.LIMIT
+                                     if limit else aenums.OrderType.MARKET),
+                         status=OPEN if rests else DONE,
                          submitted_at=datetime.now(UTC),
                          expires_at=datetime.now(UTC) + timedelta(days=self.keeps),
-                         filled_qty="0" if stop else str(order_data.qty),
-                         filled_avg_price=None if stop else "12.01")
+                         filled_qty="0" if rests else str(order_data.qty),
+                         filled_avg_price=None if rests else "12.01")
         self.book[str(raw.id)] = raw
-        if not stop:
+        if not rests:
             self.qty = round(self.qty + (-q if sell else q), 9)
             self.positions.clear()
             if self.qty:
@@ -69,7 +79,8 @@ class Paper(FakeTradingClient):
         return [o for o in self.book.values() if o.status == OPEN]
 
     def get_orders(self, filter: Any = None) -> list[SimpleNamespace]:  # noqa: A002
-        return self._open()
+        both = getattr(getattr(filter, "status", None), "value", "open") == "all"
+        return list(self.book.values()) if both else self._open()
 
     def get_order_by_id(self, order_id: str) -> SimpleNamespace:
         return self.book[order_id]
@@ -82,7 +93,7 @@ def paper(**kw: Any) -> tuple[Paper, Any]:
     api = Paper()
     data = SimpleNamespace(get_stock_latest_trade=lambda r: {"F": SimpleNamespace(price=12.0)},
                            get_stock_latest_quote=lambda r: {})
-    broker = _broker(api, data=data, lasting_stops=True, **kw)
+    broker = _broker(api, data=data, **kw)
     broker._sleep = lambda s: None
     return api, broker
 
@@ -107,13 +118,14 @@ def test_a_broken_oversell_guard_fails_and_is_still_cleaned_up(
 
 
 @pytest.mark.parametrize("fault, line", [
-    ("no_gtc", "FAIL  a lasting stop on the whole share and a day stop on the part"),
-    ("keeps", "FAIL  Alpaca keeps the lasting stop for longer"),
+    ("no_gtc", "FAIL  Alpaca takes a lasting stop on the whole share next to a day stop"),
+    ("keeps", "FAIL  Alpaca keeps a lasting stop for more than 60 days"),
+    ("words", "FAIL  Alpaca's answer for 'nothing held'"),
 ])
-def test_an_account_that_treats_lasting_stops_differently_fails(
+def test_an_alpaca_that_behaves_differently_fails(
         fault: str, line: str, capsys: pytest.CaptureFixture[str]) -> None:
     api, broker = paper()
-    setattr(api, fault, 30 if fault == "keeps" else True)
+    setattr(api, fault, {"keeps": 30, "words": "nothing here"}.get(fault, True))
     assert not run(broker)
     assert line in capsys.readouterr().out
     assert api.qty == 0 and api._open() == []
@@ -135,3 +147,24 @@ def test_refuses_without_sending_anything(why: str) -> None:
 def test_without_run_it_only_explains(capsys: pytest.CaptureFixture[str]) -> None:
     assert script.main([]) == 0
     assert "--run" in capsys.readouterr().out
+
+
+def test_an_emergency_stop_that_sells_nothing_fails_and_is_cleaned_up(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """What the engine did before PR 237: an unanswered lookup read as "nothing held"."""
+    api, broker = paper()
+    monkeypatch.setattr(type(broker), "close_position", lambda self, symbol, notes="": None)
+    assert not run(broker)
+    assert "FAIL  the emergency stop sells everything" in capsys.readouterr().out
+    assert api.qty == 0 and api._open() == []
+
+
+def test_without_keys_it_says_what_to_do(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                         capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(script.logger, "remove", lambda *a: None)
+    monkeypatch.setattr(script.logger, "add", lambda *a, **k: 0)
+    for name in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert script.main(["--run"]) == 1
+    assert "setup.ps1" in capsys.readouterr().out

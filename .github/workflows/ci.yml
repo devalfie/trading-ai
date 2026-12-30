@@ -149,6 +149,14 @@ jobs:
           .\deploy\windows\start.ps1
           & $python scripts\dashboard_login.py
           if ($LASTEXITCODE -ne 0) { throw "Could not log in to the dashboard" }
+          # No keys here: the paper check must say so and leave the engine running again.
+          .\deploy\windows\check-alpaca.ps1
+          if ($LASTEXITCODE -ne 1 -or -not (Select-String -Path logs\alpaca-check.txt -Pattern "Run setup.ps1 first" -Quiet)) {
+            throw "Unexpected check-alpaca.ps1 result"
+          }
+          if ((Get-ScheduledTask -TaskName TradingAI).State -eq "Disabled" -or (Test-Path data\appliance.stop)) {
+            throw "check-alpaca.ps1 left the engine stopped"
+          }
           # Update to a newer version and go back, against a local copy of the repository.
           function Git-Checked { git -c user.name=ci -c user.email=ci@example.invalid @args; if ($LASTEXITCODE -ne 0) { throw "git $args failed" } }
           Git-Checked checkout -q -B main
