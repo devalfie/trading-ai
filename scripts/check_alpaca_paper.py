@@ -45,6 +45,7 @@ from trading_ai.execution.tca import TcaStore
 
 QUANTITY = 1.2           # one whole share and a part
 MAX_PRICE = 50.0         # keeps the whole check under about $60
+CLEAN_UP_SECONDS = 180
 LASTING = timedelta(days=60)     # a lasting stop would be renewed after this long
 
 
@@ -83,27 +84,44 @@ def _wait(what: Callable[[], bool], sleep: Callable[[float], None], seconds: int
     return what()
 
 
+def _rests(broker: Any, symbol: str, want: list[tuple[float, str]],
+           sleep: Callable[[float], None], price: float | None = None) -> bool:
+    """Whether the open orders become ``want``. Alpaca's list may lag an order a little."""
+    return _wait(lambda: _resting(broker, symbol) == want and (
+        price is None or {o.stop_price for o in broker.get_open_orders(symbol)} == {price}),
+        sleep, 10)
+
+
 def _clean_up(broker: Any, symbol: str, sleep: Callable[[float], None]) -> bool:
-    """Cancel this symbol's orders and flatten it, even if the guard under test failed."""
-    for _ in range(3):
+    """
+    Cancel this symbol's orders and flatten it, even if the guard under test failed.
+    Keeps trying for about three minutes: after a lost answer the broker takes no
+    new order for the symbol for two.
+    """
+    give_up = time.monotonic() + CLEAN_UP_SECONDS
+    for _ in range(CLEAN_UP_SECONDS // 5):
         try:
+            broker.settle_unknown()
             for order in broker.get_open_orders(symbol):
                 broker.cancel_order(order.order_id)
-            _wait(lambda: not _resting(broker, symbol), sleep)
+            _wait(lambda: not _resting(broker, symbol), sleep, 10)
             held = _held(broker, symbol)
             if held:
                 side = OrderSide.SELL if held > 0 else OrderSide.BUY
                 broker.submit_order(Order(symbol, side, abs(held)))
-                _wait(lambda: _held(broker, symbol) == 0, sleep)
+                _wait(lambda: _held(broker, symbol) == 0, sleep, 10)
             if not _resting(broker, symbol) and not _held(broker, symbol):
                 return True
         except Exception as exc:  # noqa: BLE001 - try again, then tell the person
-            print(f"      clean-up attempt failed: {exc}")
-            sleep(2)
+            print(f"      cleaning up, trying again: {exc}")
+        if time.monotonic() > give_up:
+            break
+        sleep(5)
     return False
 
 
-def _check_lasting(broker: Any, symbol: str, stop: float, expect: Callable[..., None]) -> None:
+def _check_lasting(broker: Any, symbol: str, stop: float, expect: Callable[..., None],
+                   sleep: Callable[[float], None]) -> None:
     """Alpaca's own rules for the lasting stops of pull request 218."""
     what = "Alpaca takes a lasting stop on the whole share next to a day stop on the part"
     try:
@@ -112,7 +130,7 @@ def _check_lasting(broker: Any, symbol: str, stop: float, expect: Callable[..., 
     except Exception as exc:  # noqa: BLE001 - an answer, not a reason to skip the rest
         expect(False, what, exc)
         return
-    expect(_resting(broker, symbol) == [(0.2, "day"), (1.0, "gtc")], what,
+    expect(_rests(broker, symbol, [(0.2, "day"), (1.0, "gtc")], sleep), what,
            _resting(broker, symbol))
     ends = getattr(broker._api.get_order_by_id(str(lasting.id)), "expires_at", None)
     expect(ends is not None and ends - datetime.now(UTC) > LASTING,
@@ -143,13 +161,17 @@ def _check_emergency_stop(broker: Any, symbol: str, price: float, started: datet
         done = kill()
     finally:
         broker._api.get_open_position = lookup
-    expect(done and not _held(broker, symbol) and not _resting(broker, symbol),
+    expect(done and _wait(lambda: not _held(broker, symbol) and not _resting(broker, symbol),
+                          sleep, 10),
            "the emergency stop sells everything, even when Alpaca does not answer one question",
            (_held(broker, symbol), _resting(broker, symbol)))
-    sales = [o for o in broker.get_recent_orders(started)
-             if o.symbol == symbol and o.side == OrderSide.SELL and o.filled_qty]
-    expect(len(sales) == 1 and abs(sales[0].filled_qty - QUANTITY) < 1e-9,
-           "it sold once, and exactly what was held", [o.filled_qty for o in sales])
+
+    def sold() -> list[float]:
+        return [o.filled_qty for o in broker.get_recent_orders(started)
+                if o.symbol == symbol and o.side == OrderSide.SELL and o.filled_qty]
+
+    expect(_wait(lambda: [round(q, 9) for q in sold()] == [QUANTITY], sleep, 10),
+           "it sold once, and exactly what was held", sold())
 
     try:
         lookup(symbol)
@@ -161,8 +183,9 @@ def _check_emergency_stop(broker: Any, symbol: str, price: float, started: datet
 
     waiting = Order(symbol, OrderSide.BUY, 1, OrderType.LIMIT, limit_price=round(price / 2, 2))
     broker.submit_order(waiting)
-    before = _resting(broker, symbol)
-    expect(bool(before) and kill() and not _resting(broker, symbol),
+    before = _wait(lambda: bool(_resting(broker, symbol)), sleep, 10)
+    expect(before and kill() and _wait(
+               lambda: not _resting(broker, symbol), sleep, 10),
            "the emergency stop cancels a buy that is still waiting",
            (before, _resting(broker, symbol)))
 
@@ -221,16 +244,14 @@ def check(broker: Any, symbol: str = "F", sleep: Callable[[float], None] = time.
 
         day = [(QUANTITY, "day")]
         broker.sync_protective_stops({symbol: stop})
-        expect(_resting(broker, symbol) == day, "a stop-loss rests at Alpaca",
+        expect(_rests(broker, symbol, day, sleep), "a stop-loss rests at Alpaca",
                _resting(broker, symbol))
         again = broker.sync_protective_stops({symbol: stop})
         expect(again == 0, "an unchanged stop is left alone", f"{again} placed again")
         moved = round(stop * 1.02, 2)
         broker.sync_protective_stops({symbol: moved})
-        prices = {o.stop_price for o in broker.get_open_orders(symbol)}
-        expect(_resting(broker, symbol) == day and prices == {moved},
-               "moving the stop replaces it, never doubles it",
-               (_resting(broker, symbol), prices))
+        expect(_rests(broker, symbol, day, sleep, moved),
+               "moving the stop replaces it, never doubles it", _resting(broker, symbol))
 
         try:
             broker.submit_order(Order(symbol, OrderSide.SELL, QUANTITY + 1))
@@ -242,7 +263,7 @@ def check(broker: Any, symbol: str = "F", sleep: Callable[[float], None] = time.
         broker.sync_protective_stops({})
         expect(_wait(lambda: not _resting(broker, symbol), sleep),
                "a stop that is no longer wanted is cancelled", _resting(broker, symbol))
-        _check_lasting(broker, symbol, stop, expect)
+        _check_lasting(broker, symbol, stop, expect, sleep)
         for order in broker.get_open_orders(symbol):
             broker.cancel_order(order.order_id)
         _wait(lambda: not _resting(broker, symbol), sleep)
@@ -255,7 +276,7 @@ def check(broker: Any, symbol: str = "F", sleep: Callable[[float], None] = time.
         clean = _clean_up(broker, symbol, sleep)
         expect(clean, "nothing is left open or held")
         if not clean:
-            print(f"!! Check {symbol} on the Alpaca paper dashboard and close it by hand.")
+            print(f"!! {symbol} may still be held, with no stop. Check {symbol} on the Alpaca paper dashboard and close it by hand.")
         store.engine.dispose()
         folder.cleanup()
     return not failures
