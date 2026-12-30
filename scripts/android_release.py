@@ -360,7 +360,9 @@ def prepare_publish(gh: str) -> str:
             raise ReleaseError("not signed in to GitHub, so nothing was built or published")
     commit = commit_to_release(gh)
     _, name = version((ANDROID / "app" / "build.gradle.kts").read_text(encoding="utf-8"))
-    tags = output(gh, "api", f"repos/{REPO}/releases?per_page=100", "--jq", ".[].tag_name")
+    # Not drafts: an upload that was cut off leaves one behind, and the phone never sees it.
+    tags = output(gh, "api", f"repos/{REPO}/releases?per_page=100",
+                  "--jq", ".[] | select(.draft | not) | .tag_name")
     if f"android-v{name}" in tags.split():
         raise ReleaseError(f"version {name} is already published, so there is nothing to do. (A "
                            "new release needs a higher versionCode and versionName.)")
