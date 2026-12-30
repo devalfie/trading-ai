@@ -1461,3 +1461,56 @@ random sign in ten would do as well. It is a lead for unseen years, not a findin
 The test finds a planted sign and passes random ones 4.5% of the time at the 5% line. It could only
 notice effects of about 7 to 9 bp a day (15 to 17 for the shortest histories), so weaker warnings
 may exist. SKEW, VVIX and part of VIX3M were back-filled by Cboe before those indices were launched.
+
+## P-01 — Is the real-money test fair, and can it be passed? 2026-12-30
+
+Script: `research/experiments/proof/pass_rate.py`. It runs the test's own functions on a replay of
+today's engine (AAPL, MSFT) over 2001-08 and 2020-22, then on made-up engines of known skill. No
+reserved year was read, and nothing in the engine was changed or tuned.
+
+**Fault corrected.** The cash and fund-mix comparisons earned interest on their cash; the engine's
+idle cash (about 95% of the account) earned none. It now earns the T-bill fund's return on the paper
+sweep's terms. Counting interest also weakened the dollar check, which compared totals only: with a
+falling pound, an engine with no skill passed at some monthly check within five years in 3% of
+tries (4% at four times the size). So that check now needs a gap beyond luck as well, which brings
+it back to 0% (1.5% at four times the size, as before the change). Position sizes,
+the 252 days, the 20 trades and the 95% intervals are unchanged.
+
+| Replay, a year | Trading | With interest | US T-bills | In shares | Orders |
+|---|---:|---:|---:|---:|---:|
+| 2001-08 | +1.21% | +3.55% | +2.59% | 3.6% | 14.9 |
+| 2020-22 | +0.20% | +0.87% | +0.75% | 5.0% | 21.4 |
+
+So trading added about 1.0 point a year over T-bills in 2001-08 (95% interval -0.3 to +2.2) and 0.1
+in 2020-22 (-2.1 to +2.0). Neither is beyond luck. **No start month passed**, before or after, over
+one, two or five years (105, 81 and 34 overlapping starts).
+
+**Made-up engines** (150 tries each; the engine's own daily pattern with its average set to give the
+Sharpe over cash; shares 5% a year over cash, US rate 3.6%, Bank Rate 4%). Chance of passing every
+money check, now:
+
+| Sharpe over cash | Size | After 1 year | 3 years | 10 years |
+|---|---|---:|---:|---:|
+| 0.44 (this engine, 1994-2022) | today's | 0% | 0% | 0% |
+| 2.0 (outstanding) | today's | 1% | 3% | 4% |
+| 0.44 | four times | 1% | 2% | 1% |
+| 2.0 | four times | 17% | 40% | 90% |
+| 0.44 | today's, pound held still | 5% | 2% | 2% |
+| 2.0 | today's, pound held still | 28% | 75% | 99% |
+
+Two separate reasons it stays locked:
+
+1. **The pound hides the trading.** The account is in dollars and barely invested, so its value in
+   pounds is mostly the exchange rate. That also sets the "same worst fall": in 2001-08 the engine
+   was matched against a mix with 56% in shares while holding 3.6% itself. Even an outstanding
+   engine of this size would almost never pass.
+2. **The engine has not shown an edge.** With the pound held still it still passes about 2% of the
+   time. Being four times larger does not help: size scales the gain and the noise together.
+
+The 20-trade minimum is not a barrier. It takes about 16 months at 15 orders a year, and the record
+has no end date.
+
+**Verdict: the test is now fair about cash, and still very unlikely to be passed.** Leaving the
+exchange rate out would let a good engine through, but it would show trading skill and not that the
+owner ends up with more pounds, so it lowers the bar and is the owner's choice. It would not unlock
+this engine. The dollar check is the one to watch for whether trading itself works.

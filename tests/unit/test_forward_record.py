@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
@@ -586,6 +587,38 @@ def test_report_keeps_interest_apart_from_every_score(db, monkeypatch):
     assert "## With interest" not in report.markdown(without)
     assert without.scores == rep.scores and without.yardsticks == rep.yardsticks
     assert without.pounds == rep.pounds
+
+
+def test_comparisons_pay_interest_on_both_sides():
+    """An engine that never trades is level with T-bills but for the part kept back."""
+    records = [replace(r, gbpusd=1.25, uk_rate=0.0) for r in _champion_and_bills([0.0] * 60)]
+    book = replay(records, CAL)
+    usd = report.dollar_yardstick(book)
+    assert usd.engine == pytest.approx(0.95 * usd.other, rel=0.02)
+    book.accounts["spy"] = book.accounts["tbill"]            # any fund will do here
+    cash, _ = report.pound_yardsticks(records, book)
+    assert cash.engine == pytest.approx(usd.engine)          # a steady pound changes nothing
+    in_bills = next(y for y in report.yardsticks(records, book, CAL) if "T-bills" in y.label)
+    assert in_bills.engine == pytest.approx(usd.engine)
+    del book.accounts["tbill"]
+    assert report.with_interest(book).abs().max() == 0.0     # no fund on record: nothing added
+    assert report.dollar_yardstick(book) is None
+
+
+def test_a_curve_cut_to_its_newest_days_pays_the_same_interest():
+    book = replay(_champion_and_bills([0.6] * 15 + [0.0] * 15), CAL)
+    whole = report.with_interest(book)
+    for name, acct in book.accounts.items():                 # as the real-money proof does
+        book.accounts[name] = replace(acct, curve=acct.curve[12:])
+    pd.testing.assert_series_equal(report.with_interest(book), whole.iloc[12:])
+
+
+def test_a_fund_move_too_big_to_be_real_pays_nothing():
+    book = replay(_champion_and_bills([0.0] * 20, bill=1.01), CAL)
+
+    assert report.with_interest(book).max() <= 0.0
+    crash = replay(_champion_and_bills([0.0] * 20, bill=0.98), CAL)
+    assert report.dollar_yardstick(crash).other == 0.0       # nor makes T-bills easy to beat
 
 
 def test_no_interest_line_before_there_is_a_day_to_pay():

@@ -145,6 +145,18 @@ def test_a_falling_pound_alone_is_not_skill(url: str, monkeypatch: pytest.Monkey
     assert "dollars" in failed(judge(db))
 
 
+def test_interest_and_a_falling_pound_together_are_not_skill(
+        url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Interest on idle cash puts this engine ahead of T-bills by total, but within luck."""
+    db = write_record(url, monkeypatch, edge=0.0004, tbill_daily=0.00005,
+                      pound=lambda i: 1.6 * 0.998 ** i)
+    verdict = judge(db)
+    messages = {c.key: c.message for c in verdict.checks}
+    assert failed(verdict) == {"dollars"}
+    assert "to rule out luck" in messages["dollars"]
+    assert "with interest on its idle cash" in messages["cash"]
+
+
 def test_a_lowered_bank_rate_setting_does_not_move_the_bar(
         url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     db = write_record(url, monkeypatch, uk_rate=0.04)
