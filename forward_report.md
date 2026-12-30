@@ -29,15 +29,15 @@ The built-in paper account pays this. Alpaca's paper account does not, and it is
 
 Followed by the same engine, for the record only: never traded, not scored below and no part of the real-money proof. Dollar returns.
 
-- `wide` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.48% from 2026-12-24 to 2026-12-28, 2 days recorded. Champion over the same dates: +0.00%.
-- `wide_calm` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.48% from 2026-12-24 to 2026-12-28, 2 days recorded. Champion over the same dates: +0.00%.
+- `wide` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.11% from 2026-12-24 to 2026-12-29, 3 days recorded. Champion over the same dates: +0.00%.
+- `wide_calm` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.11% from 2026-12-24 to 2026-12-29, 3 days recorded. Champion over the same dates: +0.00%.
 - `spread` (DBC, EEM, EFA, GLD, IEF, SPY, TLT, VNQ): +0.00% from 2026-12-24 to 2026-12-29, 3 days recorded. Champion over the same dates: +0.00%.
-- Too early to judge `wide_calm` against `wide`: 1 of 252 paired days, 3 of 100 buys by `wide`; the VIX rule allowed buying on 2 of 2 days.
+- Too early to judge `wide_calm` against `wide`: 2 of 252 paired days, 4 of 100 buys by `wide`; the VIX rule allowed buying on 3 of 3 days.
 
 ## Details
 
 2026-12-23 to 2026-12-29. Sessions with no record: 0. Records written too late (orders ignored): 0. Prices: yfinance.
-Audit head: `583fca28b5a63011bb47e0fc58b5d62bbca0bd254942e5ccb483a2b086e16fb3`
+Audit head: `e639a879179207b6d8b4086b364aad365422cba22ae0f4a731e83eba8cef70b4`
 
 Intervals are 95%. Sharpe is measured over T-bills.
 
