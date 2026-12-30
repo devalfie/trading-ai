@@ -2,26 +2,26 @@
 
 ## Is the engine ahead?
 
-3 trading days, 0 trades so far.
+4 trading days, 0 trades so far.
 The engine has not traded yet, so there is nothing to judge.
-- **Level with** an index fund plus cash with the same worst drop (4% in the index): engine +0.01%, other +0.00%. Too early to say: 3 trading days, at least 40 needed.
-- **Ahead of** holding the index only above its 200-day average: engine +0.01%, other -0.12%. Too early to say: 3 trading days, at least 40 needed.
-- **Level with** leaving the money in T-bills: engine +0.01%, other +0.01%. Too early to say: 3 trading days, at least 40 needed.
+- **Ahead of** an index fund plus cash with the same worst drop (2% in the index): engine +0.02%, other -0.00%. Too early to say: 4 trading days, at least 40 needed.
+- **Ahead of** holding the index only above its 200-day average: engine +0.02%, other -1.02%. Too early to say: 4 trading days, at least 40 needed.
+- **Level with** leaving the money in T-bills: engine +0.02%, other +0.02%. Too early to say: 4 trading days, at least 40 needed.
 
 ## In pounds
 
 The account is in dollars, so these include the exchange rate.
 
-- **Ahead of** cash in a UK account at Bank Rate: engine +0.18%, other +0.07%. Too early to say: 3 trading days, at least 40 needed.
-- **Ahead of** an S&P 500 fund in pounds plus that cash, with the same worst drop (59% in the fund): engine +0.18%, other +0.06%. Too early to say: 3 trading days, at least 40 needed.
+- **Ahead of** cash in a UK account at Bank Rate: engine +0.42%, other +0.08%. Too early to say: 4 trading days, at least 40 needed.
+- **Ahead of** an S&P 500 fund in pounds plus that cash, with the same worst drop (31% in the fund): engine +0.42%, other -0.14%. Too early to say: 4 trading days, at least 40 needed.
 
 ## With interest on idle cash
 
 Interest is not trading profit. The comparisons above count it, because the cash they compare with earns interest too. The scores under Details leave it out.
 
 - Trading alone: +0.00%
-- Interest on idle cash: +0.01% (95% of the account on average, at the T-bill fund's return after costs)
-- Together: +0.01%, over 3 trading days. All of it in T-bills: +0.01%
+- Interest on idle cash: +0.02% (95% of the account on average, at the T-bill fund's return after costs)
+- Together: +0.02%, over 4 trading days. All of it in T-bills: +0.02%
 
 The built-in paper account pays this. Alpaca's paper account does not, and it is not confirmed that a UK customer can get it at Alpaca. If the real account does not pay it, the comparisons above flatter the engine.
 
@@ -36,28 +36,28 @@ Followed by the same engine, for the record only: never traded, not scored below
 
 ## Details
 
-2026-12-23 to 2026-12-29. Sessions with no record: 0. Records written too late (orders ignored): 0. Prices: yfinance.
-Audit head: `e639a879179207b6d8b4086b364aad365422cba22ae0f4a731e83eba8cef70b4`
+2026-12-23 to 2026-12-30. Sessions with no record: 0. Records written too late (orders ignored): 0. Prices: yfinance.
+Audit head: `47fd8d72f610960a87e94ff461f95782e8118370bf685a877872fd149a1345e6`
 
 Intervals are 95%. Sharpe is measured over T-bills.
 
 | Arm | Days | Return | Yearly return (95%) | Worst fall | Worst fall (95%) | Sharpe | Sharpe (95%) | Trades | Invested |
 |---|---|---|---|---|---|---|---|---|---|
-| champion | 3 | +0.00% | - | +0.00% | - | - | - | 0 | 0% |
-| ma_cross_20_50 | 3 | +0.00% | - | +0.00% | - | - | - | 0 | 0% |
-| rsi_reversion_14 | 3 | +0.00% | - | +0.00% | - | - | - | 0 | 0% |
-| sixty_forty | 3 | -0.17% | - | -0.38% | - | - | - | 2 | 100% |
-| sma_trend_200 | 3 | -0.07% | - | -0.13% | - | - | - | 2 | 15% |
-| spy | 3 | -0.12% | - | -0.53% | - | - | - | 1 | 100% |
-| tbill | 3 | +0.01% | - | -0.01% | - | - | - | 1 | 100% |
-| trend_200 | 3 | -0.12% | - | -0.53% | - | - | - | 1 | 100% |
-| tsmom_12_1 | 3 | -0.01% | - | -0.05% | - | - | - | 1 | 8% |
+| champion | 4 | +0.00% | - | +0.00% | - | - | - | 0 | 0% |
+| ma_cross_20_50 | 4 | +0.00% | - | +0.00% | - | - | - | 0 | 0% |
+| rsi_reversion_14 | 4 | +0.00% | - | +0.00% | - | - | - | 0 | 0% |
+| sixty_forty | 4 | -0.72% | - | -0.94% | - | - | - | 2 | 100% |
+| sma_trend_200 | 4 | -0.14% | - | -0.20% | - | - | - | 2 | 15% |
+| spy | 4 | -1.02% | - | -1.43% | - | - | - | 1 | 100% |
+| tbill | 4 | +0.02% | - | -0.01% | - | - | - | 1 | 100% |
+| trend_200 | 4 | -1.02% | - | -1.43% | - | - | - | 1 | 100% |
+| tsmom_12_1 | 4 | -0.08% | - | -0.12% | - | - | - | 1 | 7% |
 
 ## What this shows
 
-- champion: too few days (3) to say anything.
-- ma_cross_20_50: too few days (3) to say anything.
-- rsi_reversion_14: too few days (3) to say anything.
-- sma_trend_200: too few days (3) to say anything.
-- tsmom_12_1: too few days (3) to say anything.
+- champion: too few days (4) to say anything.
+- ma_cross_20_50: too few days (4) to say anything.
+- rsi_reversion_14: too few days (4) to say anything.
+- sma_trend_200: too few days (4) to say anything.
+- tsmom_12_1: too few days (4) to say anything.
 - Fills are modelled (next open plus costs). Idle cash in engine arms earns nothing in the table and gaps under Details.
