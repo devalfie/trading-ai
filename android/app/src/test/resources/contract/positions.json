@@ -1,17 +1,18 @@
 [
   {
-    "avg_entry_price": 400.0058774865624,
+    "avg_entry_price": 400.0148549238325,
     "broker_stop": false,
     "last_price": 405.0,
+    "lasting_stop_quantity": 0.0,
     "market_value": 2025.0,
-    "opened_at": "2026-12-22T19:23:23Z",
+    "opened_at": "2026-12-24T05:25:39Z",
     "quantity": 5.0,
     "side": "buy",
     "sleeve": false,
     "stop_loss": null,
     "symbol": "MSFT",
     "take_profit": null,
-    "unrealised_pnl": 24.970612567188084,
-    "unrealised_pnl_pct": 0.012485122830739874
+    "unrealised_pnl": 24.92572538083749,
+    "unrealised_pnl_pct": 0.012462399870416634
   }
 ]

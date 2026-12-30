@@ -56,6 +56,8 @@ data class PositionDto(
     @SerialName("opened_at") val openedAt: String? = null,
     // v1.5: a stop order is resting at the broker. False also means unknown.
     @SerialName("broker_stop") val brokerStop: Boolean = false,
+    // Shares whose stop at the broker outlasts today, so it works with the laptop off.
+    @SerialName("lasting_stop_quantity") val lastingStopQuantity: Double = 0.0,
     // Held by the monthly fund mix, not bought on a signal.
     val sleeve: Boolean = false,
 )

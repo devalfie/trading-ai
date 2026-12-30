@@ -9,9 +9,8 @@ and starts it again. The account must hold nothing and have no open orders. It
 buys 1.2 shares of a cheap stock (--symbol, default F) and, whatever happens,
 cancels its orders and sells what it bought. Exit code 0: every check passed.
 
-It also asks Alpaca the two things that lasting stops (not in use yet) depend on:
-whether it takes a good-till-cancelled stop next to a day stop, and how long it
-keeps it. Splits can't be checked: Alpaca does not apply them to paper accounts.
+Lasting stops are switched on for part of the check only, so the account can be
+tried before TRADING_ALPACA_LASTING_STOPS is set. Splits can't be checked: Alpaca does not apply them to paper accounts.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from loguru import logger
 
 from trading_ai.brokers import alpaca
 from trading_ai.core.exceptions import AuthenticationError, OrderRejectedError
-from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
     Order,
     OrderSide,
@@ -46,7 +44,6 @@ from trading_ai.execution.tca import TcaStore
 QUANTITY = 1.2           # one whole share and a part
 MAX_PRICE = 50.0         # keeps the whole check under about $60
 CLEAN_UP_SECONDS = 180
-LASTING = timedelta(days=60)     # a lasting stop would be renewed after this long
 
 
 def _resting(broker: Any, symbol: str) -> list[tuple[float, str]]:
@@ -60,14 +57,14 @@ def _resting(broker: Any, symbol: str) -> list[tuple[float, str]]:
                   for o in raws if o.symbol == symbol)
 
 
-def _rest_stop(broker: Any, symbol: str, quantity: float, price: float, tif: str) -> Any:
-    """Place one stop directly: the engine itself only makes day stops for now."""
-    from alpaca.trading import enums, requests
-
-    return broker._api.submit_order(order_data=requests.StopOrderRequest(
-        symbol=symbol, qty=quantity, side=enums.OrderSide.SELL, stop_price=price,
-        time_in_force=enums.TimeInForce(tif),
-        client_order_id=f"{alpaca.STOP_PREFIX}{new_client_id()}"))
+def _lasting_until(broker: Any, symbol: str) -> datetime | None:
+    """When Alpaca will drop the lasting stop, as its own order record says."""
+    for order in broker.get_open_orders(symbol):
+        if order.time_in_force == "gtc":
+            until: datetime | None = getattr(broker._api.get_order_by_id(order.order_id),
+                                             "expires_at", None)
+            return until
+    return None
 
 
 def _held(broker: Any, symbol: str) -> float:
@@ -122,19 +119,26 @@ def _clean_up(broker: Any, symbol: str, sleep: Callable[[float], None]) -> bool:
 
 def _check_lasting(broker: Any, symbol: str, stop: float, expect: Callable[..., None],
                    sleep: Callable[[float], None]) -> None:
-    """Alpaca's own rules for the lasting stops of pull request 218."""
-    what = "Alpaca takes a lasting stop on the whole share next to a day stop on the part"
-    try:
-        lasting = _rest_stop(broker, symbol, 1, stop, "gtc")
-        _rest_stop(broker, symbol, round(QUANTITY - 1, 9), stop, "day")
-    except Exception as exc:  # noqa: BLE001 - an answer, not a reason to skip the rest
-        expect(False, what, exc)
-        return
-    expect(_rests(broker, symbol, [(0.2, "day"), (1.0, "gtc")], sleep), what,
+    """The engine's lasting stops, and the rules of Alpaca's that they rely on."""
+    both = [(0.2, "day"), (1.0, "gtc")]
+    broker.sync_protective_stops({symbol: stop})
+    expect(_rests(broker, symbol, both, sleep),
+           "Alpaca takes a lasting stop on the whole share next to a day stop on the part",
            _resting(broker, symbol))
-    ends = getattr(broker._api.get_order_by_id(str(lasting.id)), "expires_at", None)
-    expect(ends is not None and ends - datetime.now(UTC) > LASTING,
-           f"Alpaca keeps a lasting stop for more than {LASTING.days} days", ends)
+    ends = _lasting_until(broker, symbol)
+    expect(ends is not None and ends - datetime.now(UTC) > alpaca.STOP_RENEW_AFTER,
+           f"Alpaca keeps a lasting stop for more than {alpaca.STOP_RENEW_AFTER.days} days", ends)
+    again = broker.sync_protective_stops({symbol: stop})
+    expect(again == 0, "unchanged stops are left alone", f"{again} placed again")
+    moved = round(stop * 1.02, 2)
+    broker.sync_protective_stops({symbol: moved})
+    expect(_rests(broker, symbol, both, sleep, moved),
+           "moving the stop replaces both, never doubles them", _resting(broker, symbol))
+    broker._day_stops = False
+    broker.sync_protective_stops({symbol: moved})
+    broker._day_stops = True
+    expect(_wait(lambda: not _resting(broker, symbol), sleep),
+           "switching stops off cancels both", _resting(broker, symbol))
 
 
 def _check_emergency_stop(broker: Any, symbol: str, price: float, started: datetime,
@@ -263,11 +267,8 @@ def check(broker: Any, symbol: str = "F", sleep: Callable[[float], None] = time.
         broker.sync_protective_stops({})
         expect(_wait(lambda: not _resting(broker, symbol), sleep),
                "a stop that is no longer wanted is cancelled", _resting(broker, symbol))
+        broker._lasting_stops = True        # for the rest of the check, the sale included
         _check_lasting(broker, symbol, stop, expect, sleep)
-        for order in broker.get_open_orders(symbol):
-            broker.cancel_order(order.order_id)
-        _wait(lambda: not _resting(broker, symbol), sleep)
-
         broker.sync_protective_stops({symbol: stop})
         _check_emergency_stop(broker, symbol, price, started, expect, sleep)
     except Exception as exc:  # noqa: BLE001 - report it, then clean up
@@ -297,7 +298,8 @@ def main(argv: list[str] | None = None) -> int:
     logger.remove()
     logger.add(sys.stdout, level="WARNING", format="      log: {message}")
     try:
-        broker = alpaca.AlpacaBroker(day_stops=True, bracket_orders=False)
+        broker = alpaca.AlpacaBroker(day_stops=True, lasting_stops=False,
+                                     bracket_orders=False)
     except AuthenticationError:
         print("Refusing: no Alpaca paper keys are saved here. Run setup.ps1 first.")
         return 1

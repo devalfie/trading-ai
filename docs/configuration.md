@@ -52,7 +52,8 @@ masked as `***` in every log line.
 | `ALPACA_BASE_URL` | `https://paper-api.alpaca.markets` |  | Paper or live trading endpoint. |
 | `ALPACA_DATA_FEED` | `iex` |  | iex (free) / sip (paid). |
 | `TRADING_ALPACA_BRACKET_ORDERS` | `0` |  | 1 = send stop/take-profit as Alpaca bracket orders. |
-| `TRADING_ALPACA_DAY_STOPS` | `1` |  | 1 = also rest each stop-loss at Alpaca as a day order (survives sleep/crash). |
+| `TRADING_ALPACA_DAY_STOPS` | `1` |  | 1 = also rest each stop-loss at Alpaca, until that day's close. |
+| `TRADING_ALPACA_LASTING_STOPS` | `0` |  | 1 = stops on whole shares stay at Alpaca past the close (not yet checked on a real account; needs day stops on). |
 | `TRADING_AI_DATA_PROVIDER` | `yfinance` |  | yfinance / alpaca / synthetic / csv. |
 
 ## Private phone API

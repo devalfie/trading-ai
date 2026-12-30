@@ -271,9 +271,11 @@ def create_app(
         pos = _broker_call(engine.broker.get_positions, "positions")
         out = []
         stops = safety.broker_stop_symbols() if pos else set()
+        lasting = safety.lasting_stop_quantities() if pos else {}
         for p in pos:
             item = PositionOut.build(p)
             item.broker_stop = p.symbol in stops
+            item.lasting_stop_quantity = lasting.get(p.symbol, 0.0)
             lv = engine.exits.levels(p.symbol)
             if lv is not None:  # levels the engine actually enforces
                 item.stop_loss = lv.effective_stop()

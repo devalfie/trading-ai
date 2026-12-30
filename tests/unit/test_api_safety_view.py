@@ -87,3 +87,18 @@ def test_an_empty_equity_reading_is_unknown_not_a_total_loss() -> None:
     view = SafetyView(engine)
     assert view.drawdown_from_high() is None
     assert view.floor_blocks(view.drawdown_from_high()) is False
+
+
+def test_positions_say_how_much_of_a_holding_is_protected_while_off() -> None:
+    engine = _engine()
+    broker = engine.broker
+    broker.set_price("AAPL", 100.0)  # type: ignore[attr-defined]
+    broker.submit_order(Order(symbol="AAPL", side=OrderSide.BUY,
+                             order_type=OrderType.MARKET, quantity=1.4))
+    lasting, today = _stop("AAPL", "stop-tai-1"), _stop("AAPL", "stop-tai-2")
+    lasting.time_in_force, today.quantity = "gtc", 0.4
+    broker.sync_protective_stops = lambda levels: 0  # type: ignore[attr-defined]
+    broker.get_open_orders = lambda symbol=None: [lasting, today]  # type: ignore[method-assign]
+    (position,) = _get(engine, "/api/v1/positions")
+    assert position["quantity"] == 1.4
+    assert position["lasting_stop_quantity"] == 1.0      # partly protected, and says so
