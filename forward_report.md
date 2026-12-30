@@ -4,26 +4,26 @@
 
 3 trading days, 0 trades so far.
 The engine has not traded yet, so there is nothing to judge.
-- **Behind** an index fund plus cash with the same worst drop (0% in the index): engine +0.00%, other +0.01%. Too early to say: 3 trading days, at least 40 needed.
-- **Ahead of** holding the index only above its 200-day average: engine +0.00%, other -0.12%. Too early to say: 3 trading days, at least 40 needed.
-- **Behind** leaving the money in T-bills: engine +0.00%, other +0.01%. Too early to say: 3 trading days, at least 40 needed.
+- **Level with** an index fund plus cash with the same worst drop (4% in the index): engine +0.01%, other +0.00%. Too early to say: 3 trading days, at least 40 needed.
+- **Ahead of** holding the index only above its 200-day average: engine +0.01%, other -0.12%. Too early to say: 3 trading days, at least 40 needed.
+- **Level with** leaving the money in T-bills: engine +0.01%, other +0.01%. Too early to say: 3 trading days, at least 40 needed.
 
 ## In pounds
 
 The account is in dollars, so these include the exchange rate.
 
-- **Ahead of** cash in a UK account at Bank Rate: engine +0.17%, other +0.07%. Too early to say: 3 trading days, at least 40 needed.
-- **Ahead of** an S&P 500 fund in pounds plus that cash, with the same worst drop (59% in the fund): engine +0.17%, other +0.06%. Too early to say: 3 trading days, at least 40 needed.
+- **Ahead of** cash in a UK account at Bank Rate: engine +0.18%, other +0.07%. Too early to say: 3 trading days, at least 40 needed.
+- **Ahead of** an S&P 500 fund in pounds plus that cash, with the same worst drop (59% in the fund): engine +0.18%, other +0.06%. Too early to say: 3 trading days, at least 40 needed.
 
 ## With interest on idle cash
 
-Interest is not trading profit. It is shown here only, and no score, comparison or proof on this page counts it.
+Interest is not trading profit. The comparisons above count it, because the cash they compare with earns interest too. The scores under Details leave it out.
 
 - Trading alone: +0.00%
 - Interest on idle cash: +0.01% (95% of the account on average, at the T-bill fund's return after costs)
 - Together: +0.01%, over 3 trading days. All of it in T-bills: +0.01%
 
-The built-in paper account pays this. Alpaca's paper account does not, and it is not confirmed that a UK customer can get it at Alpaca.
+The built-in paper account pays this. Alpaca's paper account does not, and it is not confirmed that a UK customer can get it at Alpaca. If the real account does not pay it, the comparisons above flatter the engine.
 
 ## Lists on trial
 
@@ -60,4 +60,4 @@ Intervals are 95%. Sharpe is measured over T-bills.
 - rsi_reversion_14: too few days (3) to say anything.
 - sma_trend_200: too few days (3) to say anything.
 - tsmom_12_1: too few days (3) to say anything.
-- Fills are modelled (next open plus costs). Idle cash in engine arms earns nothing in every figure except the section on interest.
+- Fills are modelled (next open plus costs). Idle cash in engine arms earns nothing in the table and gaps under Details.
