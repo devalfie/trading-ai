@@ -40,10 +40,12 @@ from sqlalchemy.engine import Connection, Engine, make_url
 
 from trading_ai.core.models import OrderSide, Trade
 from trading_ai.storage import schema as s
+from trading_ai.storage.integrity import DatabaseDamagedError, refuse_damaged, sqlite_file, vanished
 from trading_ai.storage.migrations import migrate
 
 DEFAULT_DATABASE_URL = "sqlite:///data/trading.db"
 DATABASE_URL_ENV = "TRADING_AI_DATABASE_URL"
+BACKUP_DIR_ENV = "TRADING_AI_BACKUP_DIR"
 
 FINAL_ORDER_STATUSES = ("filled", "cancelled", "rejected", "expired")
 
@@ -69,6 +71,30 @@ def resolve_database_url(url: str | None = None) -> str:
     return url or os.environ.get(DATABASE_URL_ENV) or DEFAULT_DATABASE_URL
 
 
+def lost_database(url: str) -> str | None:
+    """
+    Whether the file behind ``url`` is gone although it was backed up. Only for the
+    configured database: the backups say nothing about any other file.
+    """
+    path, configured = sqlite_file(url), sqlite_file(resolve_database_url())
+    if path is None or configured is None or path.resolve() != configured.resolve():
+        return None
+    return vanished(path, Path(os.environ.get(BACKUP_DIR_ENV) or "data/backups"))
+
+
+def refuse_unusable(url: str) -> None:
+    """
+    Raise ``DatabaseDamagedError`` if the database is damaged or was lost. Everything that
+    may create or write the trading database calls this first: one command making a
+    new file would make a lost account look like a healthy empty one.
+    """
+    refuse_damaged(url)
+    lost = lost_database(url)
+    if lost:
+        raise DatabaseDamagedError(f"{sqlite_file(url)}: {lost}. Restore one, or run "
+                                   "`trading-ai db new` to start with a new account")
+
+
 def utc(ts: datetime | None) -> datetime | None:
     """Normalise to timezone-aware UTC. Naive values are assumed to already be UTC."""
     if ts is None:
@@ -85,7 +111,9 @@ def _now() -> datetime:
 class TradingStore:
     """Persistence for trading history. Thread-safe: each call uses its own connection."""
 
-    def __init__(self, url: str | None = None, echo: bool = False) -> None:
+    def __init__(self, url: str | None = None, echo: bool = False, *,
+                 start_fresh: bool = False) -> None:
+        """``start_fresh``: create the database even if an earlier one was backed up."""
         self.url = resolve_database_url(url)
         parsed = make_url(self.url)
         kwargs: dict[str, Any] = {"echo": echo, "future": True}
@@ -99,6 +127,8 @@ class TradingStore:
         else:
             kwargs["pool_pre_ping"] = True
 
+        # Before anything below can write to the file.
+        (refuse_damaged if start_fresh else refuse_unusable)(self.url)
         self.engine: Engine = create_engine(self.url, **kwargs)
         self.dialect = self.engine.dialect.name
         if self.dialect == "sqlite":
