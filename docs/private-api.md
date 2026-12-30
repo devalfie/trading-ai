@@ -22,7 +22,7 @@ the app ignores unknown keys.
 | `GET /healthz`, `GET /readyz` | none | Liveness, and whether the broker is connected (private network only) |
 | `GET /api/v1/risk` | read | Hard limits, orders used this minute/day, gross exposure, circuit breaker state, last 50 blocked orders |
 | `POST /api/v1/control/resume` | control | Allow orders again. Also clears a circuit-breaker trip or a kill, and re-bases the loss limits at current equity |
-| `POST /api/v1/control/kill` | control | Kill switch: pause, block new trades and close **every** position. Body must be `{"confirm": "KILL"}` |
+| `POST /api/v1/control/kill` | control | Kill switch: pause, block new trades, cancel waiting buys and close **every** position. Anything it can't close is alerted and retried until nothing is held or you resume, also after a restart. Body must be `{"confirm": "KILL"}` |
 
 There is no endpoint that places orders, changes settings, or moves money
 (no deposits or withdrawals). A test fails if one is ever added by accident.
