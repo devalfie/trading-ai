@@ -23,7 +23,7 @@ COMPOSITE_PARAMS = frozenset(f.name for f in fields(GeneratorConfig))
 
 @dataclass
 class CompositeSignalStrategy:
-    """The composite multi-source signal (trend, momentum, volume, ML, ...)."""
+    """The composite multi-source signal (trend, momentum, volume, ...)."""
 
     generator: SignalGenerator
     name: str = "composite"

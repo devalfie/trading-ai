@@ -19,7 +19,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -69,9 +69,6 @@ class EngineConfig:
     """Tunable parameters for the DecisionEngine."""
     # Data
     primary_timeframe:  TimeFrame      = TimeFrame.H1
-    secondary_timeframes: list[TimeFrame] = field(
-        default_factory=lambda: [TimeFrame.D1, TimeFrame.H4, TimeFrame.H1, TimeFrame.M15]
-    )
     lookback_bars:      int            = 300
 
     # Trading mode
