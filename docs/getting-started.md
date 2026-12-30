@@ -114,6 +114,7 @@ before sending them.
 | Stop it | `powershell -ExecutionPolicy Bypass -File deploy\windows\stop.ps1` |
 | Start it again | `powershell -ExecutionPolicy Bypass -File deploy\windows\start.ps1` |
 | Change keys or alerts | `powershell -ExecutionPolicy Bypass -File deploy\windows\setup.ps1` |
+| Check a newly connected Alpaca paper account (once, while the US market is open, before the engine has bought anything) | `powershell -ExecutionPolicy Bypass -File deploy\windows\check-alpaca.ps1` |
 | Get the newest version | `powershell -ExecutionPolicy Bypass -File deploy\windows\update.ps1` |
 | Remove it (keeps your data) | `powershell -ExecutionPolicy Bypass -File deploy\windows\uninstall.ps1` |
 
