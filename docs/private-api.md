@@ -22,7 +22,7 @@ the app ignores unknown keys.
 | `GET /healthz`, `GET /readyz` | none | Liveness, and whether the broker is connected (private network only) |
 | `GET /api/v1/risk` | read | Hard limits, orders used this minute/day, gross exposure, circuit breaker state, last 50 blocked orders |
 | `POST /api/v1/control/resume` | control | Allow orders again. Also clears a circuit-breaker trip or a kill, and re-bases the loss limits at current equity |
-| `POST /api/v1/control/kill` | control | Kill switch: pause, block new trades and close **every** position. Body must be `{"confirm": "KILL"}` |
+| `POST /api/v1/control/kill` | control | Kill switch: pause, block new trades, cancel waiting buys and close **every** position. Anything it can't close is alerted and retried until nothing is held or you resume, also after a restart. Body must be `{"confirm": "KILL"}` |
 
 There is no endpoint that places orders, changes settings, or moves money
 (no deposits or withdrawals). A test fails if one is ever added by accident.
@@ -144,6 +144,11 @@ Pause stops new entries but **not** protective exits. Optional settings:
 | `TRADING_EXIT_DEFAULT_STOP_PCT` | off | Stop for positions with no levels (e.g. opened by hand); off so your own holdings are never sold unless you ask |
 
 Prices are checked once per cycle, so a gap can fill beyond the stop.
+
+On a dividend's ex-date the price falls by the amount paid, so the engine takes the
+same amount off the saved stop and target, once. If Yahoo lists the dividend late or
+can't be read, the levels stay as they were, so a holding may be sold too early. A level
+set on or after the ex-date is already in the new prices and is left alone.
 
 ### Broker-side brackets (Alpaca, opt-in)
 

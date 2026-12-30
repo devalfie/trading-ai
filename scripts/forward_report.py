@@ -33,7 +33,8 @@ from trading_ai.research.forward import adopt, arms, recorder  # noqa: E402
 from trading_ai.research.forward import report as reporting  # noqa: E402
 from trading_ai.runtime.calendar import MarketCalendar  # noqa: E402
 from trading_ai.settings import bootstrap  # noqa: E402
-from trading_ai.storage.store import resolve_database_url  # noqa: E402
+from trading_ai.storage.integrity import DatabaseDamagedError  # noqa: E402
+from trading_ai.storage.store import refuse_unusable, resolve_database_url  # noqa: E402
 
 
 @click.group()
@@ -44,6 +45,10 @@ def cli(ctx: click.Context, db: str | None) -> None:
     logger.remove()
     logger.add(sys.stderr, level="ERROR")    # the replayed engine is chatty
     url = resolve_database_url(db)
+    try:
+        refuse_unusable(url)     # the engine must find a lost database still lost
+    except DatabaseDamagedError as exc:
+        raise click.ClickException(str(exc)) from exc
     if url.startswith("sqlite:///"):
         Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
     ctx.obj = create_engine(url)
@@ -54,8 +59,10 @@ def cli(ctx: click.Context, db: str | None) -> None:
               help="What the engine arms trade; match `trading-ai run`")
 @click.option("--scan-dir", type=click.Path(path_type=Path), default=ROOT / "data" / "universe",
               help="Where the market scan keeps its shortlist")
+@click.option("--trials/--no-trials", default=True,
+              help="Also follow the trial lists (they are saved after the day itself)")
 @click.pass_obj
-def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
+def record(db_engine: object, symbols: str, scan_dir: Path, trials: bool) -> None:
     from trading_ai.data import default_provider
 
     # Invented prices would poison a record that is only worth having if real.
@@ -69,13 +76,16 @@ def record(db_engine: object, symbols: str, scan_dir: Path) -> None:
         result = recorder.record_day(
             db_engine, default_provider(cache_ttl_seconds=0, disk_cache=False),  # type: ignore[arg-type]
             names, arms.engine_candidates(), arms.benchmarks(), trend=arms.TrendRule(),
-            shortlist=shortlist, pool=arms.POOL, spread=arms.SPREAD_FUNDS,
-            wide=arms.WIDE_STOCKS,
+            shortlist=shortlist, pool=arms.POOL, spread=arms.SPREAD_FUNDS if trials else (),
+            wide=arms.WIDE_STOCKS if trials else (),
             calendar=calendar, now=now)
     except recorder.NotRecordedError as exc:
         click.echo(f"Not recorded: {exc}")
         sys.exit(0 if "already recorded" in str(exc) else 1)
     click.echo(f"Recorded {result.asof}. Audit head {result.head}")
+    if result.lost:       # record.sh fails the job on this line, after saving
+        click.echo("::error::DAY LOST: no record for "
+                   + ", ".join(d.isoformat() for d in result.lost))
     for name, orders in result.orders.items():
         text = ", ".join(f"{o['symbol']} to {o['weight']:.1%}" for o in orders) or "no orders"
         click.echo(f"  {name}: {text}")

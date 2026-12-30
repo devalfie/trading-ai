@@ -1,11 +1,12 @@
 """
-Update the appliance to the newest ``main``, or go back to the version before.
+Update the appliance to the newest tested ``main``, or go back to the version before.
 
-    python deploy/windows/update.py update
+    python deploy/windows/update.py update [--unchecked]
     python deploy/windows/update.py rollback [--restore-database]
 
 An update stops the engine, takes a backup, installs the new version and starts
 it. If the new version does not come up healthy, the old one is put back.
+Only a version whose automated checks passed on GitHub is installed.
 Standard library only: it replaces the packages the rest of the code runs on.
 """
 
@@ -25,6 +26,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = "requirements/deploy.lock"       # the exact versions the tests run with
+# The whole workflow, not its job names: an installed copy must still understand
+# the answer after a job is renamed or added.
+CHECKS_URL = ("https://api.github.com/repos/{repo}/actions/workflows/ci.yml/runs"
+              "?branch=main&event=push&status=success&per_page=30")
 
 
 class UpdateError(RuntimeError):
@@ -62,6 +67,19 @@ def _healthy(port: int = 8765, wait: float = 300.0) -> bool:
     return False
 
 
+def passed_commits(origin: str) -> set[str]:
+    """The newest commits on GitHub's ``main`` whose automated checks all passed."""
+    found = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", origin)
+    if not found:
+        raise UpdateError(f"{origin} is not on GitHub, so its checks cannot be looked up")
+    try:
+        with urllib.request.urlopen(CHECKS_URL.format(repo=found[1]), timeout=60) as answer:
+            return {str(run["head_sha"]) for run in json.load(answer)["workflow_runs"]}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise UpdateError("GitHub did not say which versions passed their checks "
+                          f"({exc}). Nothing was changed; try again later") from None
+
+
 @dataclass
 class Appliance:
     """The parts that touch the machine, so tests can stand in for them."""
@@ -73,6 +91,7 @@ class Appliance:
     install: Callable[[], None]
     backup: Callable[[], str | None]
     restore: Callable[[str], None]
+    passed: Callable[[], set[str]]
 
     @property
     def record(self) -> Path:
@@ -142,10 +161,23 @@ def real_appliance(root: Path = ROOT) -> Appliance:
     port = int(os.environ.get("TRADING_API_PORT") or 8765)
     return Appliance(root, stop=lambda: _service("stop.ps1"), start=lambda: _service("start.ps1"),
                      healthy=lambda: _healthy(port), install=install, backup=backup,
-                     restore=restore)
+                     restore=restore,
+                     passed=lambda: passed_commits(
+                         _command(["git", "remote", "get-url", "origin"], root)))
 
 
-def update(app: Appliance) -> str:
+def newest_passed(app: Appliance) -> str:
+    """The newest version on origin/main whose checks passed; newer ones wait."""
+    waiting = app.git("rev-list", "--first-parent", "HEAD..origin/main").split()
+    passed = app.passed()
+    for commit in waiting:
+        if commit in passed:
+            return commit
+    raise UpdateError("there is a newer version, but its automated checks have not passed "
+                      "(they take about 15 minutes). Nothing was changed; try again later")
+
+
+def update(app: Appliance, unchecked: bool = False) -> str:
     if app.git("rev-parse", "--abbrev-ref", "HEAD") != "main":
         raise UpdateError("this copy is not on the main branch")
     if app.git("status", "--porcelain", "--untracked-files=no"):
@@ -155,6 +187,8 @@ def update(app: Appliance) -> str:
     old, new = app.git("rev-parse", "HEAD"), app.git("rev-parse", "origin/main")
     if old == new:
         return "Already up to date."
+    if not unchecked:
+        new = newest_passed(app)
     keep_stopped = app.stopped_by_owner()
     old_schema = app.schema()
     running = False
@@ -164,7 +198,7 @@ def update(app: Appliance) -> str:
         app.record.parent.mkdir(parents=True, exist_ok=True)
         app.record.write_text(json.dumps(
             {"previous": old, "schema": old_schema, "backup": backup}), encoding="utf-8")
-        app.git("merge", "--ff-only", "--quiet", "origin/main")
+        app.git("merge", "--ff-only", "--quiet", new)
         try:
             if app.packages_changed(old, new):
                 app.install()
@@ -232,11 +266,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Update or roll back the appliance.")
     parser.add_argument("command", choices=["update", "rollback"])
     parser.add_argument("--restore-database", action="store_true")
+    parser.add_argument("--unchecked", action="store_true",
+                        help="install the newest version even if its checks have not passed")
     args = parser.parse_args(argv)
     app = real_appliance()
     try:
         if args.command == "update":
-            print(update(app))
+            print(update(app, args.unchecked))
         else:
             print(rollback(app, args.restore_database))
     except (UpdateError, OSError, ValueError) as exc:

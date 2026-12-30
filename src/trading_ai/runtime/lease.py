@@ -102,6 +102,7 @@ class EngineLease:
         self.owner = uuid.uuid4().hex
         self._clock = clock
         self._held = False
+        self.taken = False      # another engine has it, not merely a failed renewal
         self._pg_conn: Connection | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -181,6 +182,7 @@ class EngineLease:
                              .values(expires_at=now + self.ttl)).rowcount
         if not n:
             self._held = False
+            self.taken = True
             raise LeaseLostError(f"lease for {self.book!r} was taken by another engine")
 
     def release(self) -> None:

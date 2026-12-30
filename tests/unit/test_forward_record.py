@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
@@ -457,3 +459,167 @@ def test_vix_pair_is_refused_without_a_settled_reading(db, monkeypatch, fault):
     result = record(db, monkeypatch, day, provider, [BUILTINS["champion"]], now=now,
                     wide=("MSFT", "NVDA"))
     assert result.trials == {} and "champion" in result.orders
+
+
+# ── trials must never cost a day ──────────────────────────────
+
+class TrialFault(FakeProvider):
+    """Misbehaves only for the symbol ``BAD``, and notes whether the day was saved."""
+
+    def __init__(self, db, fault: str) -> None:
+        super().__init__()
+        self.db, self.fault, self.saved_first = db, fault, None
+        self.release = threading.Event()
+
+    def get_bars(self, symbol, *args, **kwargs):
+        if symbol != "BAD" or self.fault == "none":
+            return super().get_bars(symbol, *args, **kwargs)
+        self.saved_first = bool(recorder.load_records(self.db))
+        if self.fault == "hang":
+            self.release.wait(30)
+        if self.fault == "crash":
+            raise RuntimeError("vendor fell over")
+        df = super().get_bars(symbol, *args, **kwargs).copy()
+        df.iloc[-1, df.columns.get_loc("close")] = np.nan      # half a bar
+        return df
+
+
+@pytest.mark.parametrize("fault", ["hang", "crash", "partial"])
+def test_the_day_is_saved_first_and_a_broken_trial_is_noted_then_filled(db, monkeypatch, fault):
+    monkeypatch.setattr(recorder, "SPREAD_LIMIT", 1.0)
+    day = dates("2026-02-02", 1)[0]
+    provider = TrialFault(db, fault)
+    champion = [BUILTINS["champion"]]
+    result = record(db, monkeypatch, day, provider, champion, spread=("MSFT", "BAD"))
+    provider.release.set()
+    assert provider.saved_first and result.trials == {} and "champion" in result.orders
+    failed = funding_store.FundingStore(db).audit_entries(action_prefix=recorder.TRIAL_ACTION)
+    assert [(e["result"], e["detail"]["trial"]) for e in failed] == [("failed", "spread")]
+
+    provider.fault = "none"                                    # the next try
+    with pytest.raises(recorder.NotRecordedError, match="already recorded; added spread"):
+        record(db, monkeypatch, day, provider, champion, spread=("MSFT", "BAD"),
+               now=evening(day) + timedelta(hours=8))
+    rows = recorder.load_records(db)
+    assert len(rows) == 1 and rows[0].trials["spread"]["since"] == day.isoformat()
+    with pytest.raises(recorder.NotRecordedError, match="already recorded$"):
+        record(db, monkeypatch, day, provider, champion, spread=("MSFT", "BAD"),
+               now=evening(day) + timedelta(hours=9))
+
+
+def test_no_trial_is_added_once_the_next_session_has_opened(db, monkeypatch):
+    day = dates("2026-02-02", 1)[0]
+    champion = [BUILTINS["champion"]]
+    record(db, monkeypatch, day, FakeProvider(), champion)
+    with pytest.raises(recorder.NotRecordedError, match="already recorded$"):
+        record(db, monkeypatch, day, FakeProvider(), champion, spread=("MSFT",),
+               now=next_open(CAL, day) + timedelta(minutes=1))
+    assert recorder.load_records(db)[0].trials == {}
+
+
+def test_a_lost_day_is_named_by_the_next_record(db, monkeypatch):
+    d1, _, d3 = dates("2026-03-02", 3)
+    with pytest.raises(recorder.NotRecordedError, match="this day is lost"):
+        record(db, monkeypatch, d1, FakeProvider(), now=next_open(CAL, d1) + timedelta(minutes=1))
+    assert record(db, monkeypatch, d1, FakeProvider()).lost == ()
+    assert record(db, monkeypatch, d3, FakeProvider()).lost == (dates("2026-03-03", 1)[0],)
+
+
+# ── interest on idle cash ─────────────────────────────────────
+
+def _champion_and_bills(weights, bill=1.0002, move=1.01):
+    """A champion holding X at ``weights`` beside a T-bill account, one record a day."""
+    days = dates("2026-03-02", len(weights))
+    out = []
+    for i, (day, weight) in enumerate(zip(days, weights, strict=True)):
+        orders = [{"symbol": "X", "weight": weight}] if i == 0 or weight != weights[i - 1] else []
+        x, b = 100 * move ** i, 100 * bill ** i
+        out.append(DayRecord(day, evening(day), {
+            "champion": {"cost_bps": 7.0, "orders": orders},
+            "tbill": {"cost_bps": 2.0, "orders": [{"symbol": "SGOV", "weight": 1.0}] if not i else []},
+        }, {"X": [[day.isoformat(), x / move, x / move, x]],
+            "SGOV": [[day.isoformat(), b / bill, b / bill, b]]}))
+    return out
+
+
+def test_idle_cash_interest_matches_the_paper_accounts_own_sweep():
+    from trading_ai.brokers.paper import PaperBroker
+    from trading_ai.portfolio.cash_sweep import CashSweep
+
+    n = 60
+    idle = report.idle_cash(replay(_champion_and_bills([0.0] * n), CAL))
+    broker = PaperBroker(initial_capital=100_000.0)
+    broker.connect()
+    fund = pd.Series([100 * 1.0002 ** i for i in range(n)],
+                     index=pd.DatetimeIndex(dates("2026-03-02", n)))
+    today = [0]
+    sweep = CashSweep(broker, lambda: fund.iloc[:today[0] + 1])
+    for i in range(n):
+        today[0] = i
+        sweep.accrue()
+    assert idle.trading == 0.0
+    # The sweep leaves its own interest out until it adds up to half a percent.
+    assert idle.together == pytest.approx(broker.get_account().equity / 100_000 - 1, rel=0.01)
+
+
+def test_invested_money_earns_no_interest_and_trading_is_left_alone():
+    records = _champion_and_bills([0.0] * 10 + [0.6] * 10)
+    book = replay(records, CAL)
+    idle = report.idle_cash(book)
+    assert idle.trading == pytest.approx(book.accounts["champion"].equity - 1)
+    assert 0 < idle.interest < idle.tbills
+    assert 0.35 < idle.idle < 0.95
+    full = report.idle_cash(replay(_champion_and_bills([1.0] * 20), CAL))
+    assert full.idle == 0.0 and full.interest <= 0      # only the cost of leaving the fund
+
+
+def test_report_keeps_interest_apart_from_every_score(db, monkeypatch):
+    provider = FakeProvider()
+    for d in dates("2026-01-05", 45):
+        record(db, monkeypatch, d, provider, [BUILTINS["champion"]])
+    rep = report.build(db, CAL)
+    champion = next(s for s in rep.scores if s.name == "champion")
+    text_ = report.markdown(rep)
+    assert "## With interest on idle cash" in text_
+    assert rep.idle.trading == pytest.approx(champion.total_return)
+    monkeypatch.setattr(report, "idle_cash", lambda book: None)
+    without = report.build(db, CAL)
+    assert "## With interest" not in report.markdown(without)
+    assert without.scores == rep.scores and without.yardsticks == rep.yardsticks
+    assert without.pounds == rep.pounds
+
+
+def test_comparisons_pay_interest_on_both_sides():
+    """An engine that never trades is level with T-bills but for the part kept back."""
+    records = [replace(r, gbpusd=1.25, uk_rate=0.0) for r in _champion_and_bills([0.0] * 60)]
+    book = replay(records, CAL)
+    usd = report.dollar_yardstick(book)
+    assert usd.engine == pytest.approx(0.95 * usd.other, rel=0.02)
+    book.accounts["spy"] = book.accounts["tbill"]            # any fund will do here
+    cash, _ = report.pound_yardsticks(records, book)
+    assert cash.engine == pytest.approx(usd.engine)          # a steady pound changes nothing
+    in_bills = next(y for y in report.yardsticks(records, book, CAL) if "T-bills" in y.label)
+    assert in_bills.engine == pytest.approx(usd.engine)
+    del book.accounts["tbill"]
+    assert report.with_interest(book).abs().max() == 0.0     # no fund on record: nothing added
+    assert report.dollar_yardstick(book) is None
+
+
+def test_a_curve_cut_to_its_newest_days_pays_the_same_interest():
+    book = replay(_champion_and_bills([0.6] * 15 + [0.0] * 15), CAL)
+    whole = report.with_interest(book)
+    for name, acct in book.accounts.items():                 # as the real-money proof does
+        book.accounts[name] = replace(acct, curve=acct.curve[12:])
+    pd.testing.assert_series_equal(report.with_interest(book), whole.iloc[12:])
+
+
+def test_a_fund_move_too_big_to_be_real_pays_nothing():
+    book = replay(_champion_and_bills([0.0] * 20, bill=1.01), CAL)
+
+    assert report.with_interest(book).max() <= 0.0
+    crash = replay(_champion_and_bills([0.0] * 20, bill=0.98), CAL)
+    assert report.dollar_yardstick(crash).other == 0.0       # nor makes T-bills easy to beat
+
+
+def test_no_interest_line_before_there_is_a_day_to_pay():
+    assert report.idle_cash(replay(_champion_and_bills([0.0]), CAL)) is None

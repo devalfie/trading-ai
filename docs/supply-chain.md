@@ -1,8 +1,9 @@
 # Supply chain and the local quality gate
 
-GitHub Actions is blocked on this account, so nothing checks a change unless
-someone runs the checks themselves. This page covers the three pieces that
-make up the gate:
+GitHub checks every pull request (`.github/workflows/ci.yml`: tests on Linux and
+Windows, a trial install, and the secrets scan) and looks for known vulnerabilities
+in the locked libraries every day (`vulnerabilities.yml`). The Windows updater only
+installs versions whose `ci.yml` run passed. This page covers what you run yourself:
 
 1. `scripts/check.sh`: the one command to run before saying "ready to merge".
 2. Hashed lockfiles in `requirements/`, so every install is identical and tamper-evident.
@@ -156,6 +157,3 @@ journalctl -u trading-ai-gate -n 100     # last run's output
 the engine or uses broker keys. `.env` is outside the gate checkout, so the
 `.env` step is skipped there.
 
-If Actions stays blocked and you want a web UI for results, a self-hosted
-Forgejo with `act_runner` can mirror the repo and run `scripts/check.sh` on
-every push. That's optional; the timer above is enough for one person.

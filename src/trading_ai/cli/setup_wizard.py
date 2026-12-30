@@ -102,18 +102,6 @@ BROKERS: dict[str, dict[str, Any]] = {
         "vars":    [],
         "signup":  None,
     },
-    "3": {
-        "name":    "Interactive Brokers (TWS)",
-        "desc":    "Professional-grade. Requires TWS or IB Gateway running locally.",
-        "vars":    ["IB_HOST", "IB_PORT", "IB_CLIENT_ID"],
-        "signup":  "https://www.interactivebrokers.com",
-    },
-    "4": {
-        "name":    "Binance (Crypto)",
-        "desc":    "Spot & futures crypto trading.",
-        "vars":    ["BINANCE_API_KEY", "BINANCE_SECRET_KEY"],
-        "signup":  "https://www.binance.com",
-    },
 }
 
 
@@ -207,13 +195,6 @@ def run_setup_wizard(env_path: Path) -> None:
     else:
         success(f"{broker['name']} selected — no API keys required.")
 
-    # Optional: News API
-    console.print()
-    wants_news = Confirm.ask("\n  Add NewsAPI for sentiment analysis? (free at newsapi.org)", default=False)
-    if wants_news:
-        news_key = Prompt.ask("  NEWS_API_KEY", password=True)
-        env_vars["NEWS_API_KEY"] = news_key
-
     console.print()
     rule("Step 4 of 4 — Saving Configuration")
 
@@ -262,8 +243,6 @@ def _build_env(broker: dict, env_vars: dict[str, str]) -> str:
         "",
         "# ── Application ────────────────────────────",
         "TRADING_AI_ENV=development",
-        "TRADING_AI_LOG_LEVEL=INFO",
-        "TRADING_AI_LOG_FILE=logs/trading.log",
         "",
         "# ── Broker ──────────────────────────────────",
     ]
@@ -277,13 +256,8 @@ def _build_env(broker: dict, env_vars: dict[str, str]) -> str:
 
     lines += [
         "",
-        "# ── News / Sentiment ────────────────────────",
-        f"NEWS_API_KEY={env_vars.get('NEWS_API_KEY', '')}",
-        "",
         "# ── Dashboard ───────────────────────────────",
         "DASHBOARD_HOST=127.0.0.1",
-        "DASHBOARD_PORT=8050",
-        "DASHBOARD_DEBUG=false",
     ]
 
     return "\n".join(lines) + "\n"

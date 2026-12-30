@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import pandas as pd
+from loguru import logger
 
 from trading_ai.core.ids import new_client_id
 from trading_ai.core.models import (
@@ -115,7 +116,12 @@ class AbstractBroker(abc.ABC):
 
     @abc.abstractmethod
     def get_position(self, symbol: str) -> Position | None:
-        """Return the open position for a symbol, or None."""
+        """
+        Return the open position for a symbol, or None if there is none.
+
+        Must raise when the broker can't be read: None means "nothing to
+        close", so an error reported as None silently cancels an exit.
+        """
 
     # ── Orders ───────────────────────────────────────────────
 
@@ -221,12 +227,17 @@ class AbstractBroker(abc.ABC):
         return self.submit_order(close_order)
 
     def close_all_positions(self) -> list[Order]:
-        """Close every open position with market orders."""
-        return [
-            order
-            for pos in self.get_positions()
-            if (order := self.close_position(pos.symbol, notes="close_all")) is not None
-        ]
+        """Close every position at market; one failure must not leave the rest open."""
+        closed: list[Order] = []
+        for position in self.get_positions():
+            try:
+                order = self.close_position(position.symbol, notes="close_all")
+            except Exception as exc:  # noqa: BLE001 - the engine checks what is left
+                logger.critical(f"Could not close {position.symbol}: {exc}")
+                continue
+            if order is not None:
+                closed.append(order)
+        return closed
 
     def print_summary(self) -> None:
         """

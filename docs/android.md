@@ -85,13 +85,28 @@ Until that is done, installs keep working everywhere the rule isn't in force yet
 
 ## Cutting a signed release
 
-On a Windows PC with the project folder (`C:\trading-ai` after the appliance setup),
-double-click `RELEASE-APP.bat`, or run `.\RELEASE-APP.bat` in that folder. The first run
-installs what is missing (a Java kit through winget, then, once you agree to Google's Android
-SDK licence, the Android tools), creates your signing key, runs the app's tests and builds the app.
-It needs a few GB of disk and an internet connection, and takes a while the first time.
-The result is `android\dist\trading-ai-viewer-<version>.apk`: copy it to the phone and open
-it. On macOS or Linux use `scripts/android-release.sh`, which runs the same script.
+On the Windows laptop:
+
+1. Get the newest version: `update.ps1` ([windows-setup.md](windows-setup.md#afterwards)).
+2. In `C:\trading-ai`, double-click **`RELEASE-APP.bat`** (not as administrator).
+3. Say yes when Windows asks to install something. When it shows a GitHub code, copy it, press
+   Enter and paste it into the page that opens. Type `y` to accept Google's Android licence.
+4. Wait for "Published". The first time takes a while, uses a few GB of disk and slows the
+   laptop down.
+5. Copy the folder `.trading-ai` from your user folder to a USB stick or a password manager. It
+   is your signing key: without it the app can never be updated, and nobody else may have it.
+6. On the phone, open the `android-v*` link it printed and tap the `.apk`.
+
+The release is public like the rest of this repository. The app in it holds no keys, addresses
+or account details; those arrive when the phone is paired.
+
+It refuses to publish a version that is not on GitHub's `main`, has hand edits, or is already
+published. After the first time only steps 1, 2 and 4 are needed, and the phone finds the
+new version by itself.
+
+`RELEASE-APP.bat --build-only` makes `android\dist\trading-ai-viewer-<version>.apk` and
+publishes nothing. On macOS or Linux use `scripts/android-release.sh`, which runs the same
+script and publishes only when told to.
 
 ```sh
 scripts/android-release.sh               # tests, signed build, signature check -> android/dist/
@@ -114,8 +129,8 @@ Before a later release, raise `versionCode` and `versionName` in
 - The script checks the built APK with `apksigner` and refuses to continue unless it is signed
   by your release key, then writes `android/dist/android-update.json` (version, download URL,
   SHA-256, size, certificate) next to the APK. `android/dist/` is git-ignored.
-- `--publish` uses the GitHub CLI (`gh auth login` first). Without `gh`, create a release named
-  `android-v<version>` by hand and attach both files from `android/dist/`.
+- `--publish` uses the GitHub CLI, which `RELEASE-APP.bat` installs and signs in. By hand:
+  create a release named `android-v<version>` and attach both files from `android/dist/`.
 
 ## Trading limits from the phone
 

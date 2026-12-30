@@ -13,14 +13,10 @@ market data (yfinance / Alpaca)
 indicators ─ trend, momentum, volatility, volume, Fibonacci
 price action ─ support/resistance, breakouts, market structure
 market regime ─ trending / ranging / high or low volatility
-multi-timeframe alignment
-      │
-      ▼
-models ─ XGBoost ensemble, optional LSTM and PPO agent, meta-labelling
-sentiment ─ news headlines scored with VADER (optional)
       │
       ▼
 decision engine ─ adaptive signal weighting + plain-English explanation of each decision
+                  (+ an XGBoost model, only for symbols where a trained one was promoted)
       │
       ▼
 risk manager ─ position sizing (Kelly, ATR, fixed-fraction), daily/weekly loss limits,
@@ -29,6 +25,10 @@ risk manager ─ position sizing (Kelly, ATR, fixed-fraction), daily/weekly loss
       ▼
 broker ─ built-in paper broker or Alpaca paper account      ─▶  Dash dashboard
 ```
+
+The package also holds research code that the running engine does not use: news sentiment,
+multi-timeframe scoring, and the LSTM and PPO models. None has been shown to improve the
+engine (see [docs/research-log.md](docs/research-log.md)), so none has a vote in its trades.
 
 ## Highlights
 
@@ -72,6 +72,7 @@ For development, `START.bat` (`start.sh` on macOS and Linux) installs the packag
 - Default: a local SQLite file at `data/trading.db` (git-ignored, nothing to install).
 - PostgreSQL: `pip install -e ".[postgres]"`, then set `TRADING_AI_DATABASE_URL=postgresql+psycopg://user:pass@host/trading_ai` or pass `--db`.
 - Turn it off with `trading-ai run --no-db`.
+- The engine does not start if this database is damaged or cannot be used; see `docs/runbook.md`.
 - View it with `trading-ai history` (latest balance, open positions, recent trades).
 
 Closed trades are paired from fills with the average-cost method. Paper-broker runs start from fresh capital, so each run is its own "book"; a real broker account is one book across runs, so a position opened before a restart still closes into one trade. In code, `trading_ai.storage.TradingStore` reads everything back as plain dicts, and `StoredTradeSource` returns `core.models.Trade` objects.
@@ -124,15 +125,15 @@ python -m pytest
 | `src/trading_ai/brokers/` | Paper broker and Alpaca integration |
 | `src/trading_ai/dashboard/` | Dash web dashboard |
 | `src/trading_ai/cli/` | Setup wizard, demo and status commands |
-| `config/` | Default settings (`settings.yaml`) |
+| `config/` | Which strategies run (`strategies.yaml`), promotion rules and sector lists. Settings are environment variables: [docs/configuration.md](docs/configuration.md). The hard risk caps are fixed in `src/trading_ai/risk/` |
 | `tests/` | pytest suite |
 
 ## Limitations
 
+Back-test results depend heavily on data quality, costs and the period tested, and past performance doesn't predict future returns. Live (non-paper) trading is intentionally not the focus of this project.
+
 ## Safety defaults
 
-- The dashboard listens on `127.0.0.1` only. To expose it on your network, pass `--host 0.0.0.0` or set `DASHBOARD_HOST`; it has no login, so only do this behind a VPN or reverse proxy with auth. Debug mode is refused on non-local addresses.
+- The dashboard listens on `127.0.0.1` only, refuses any other address, and needs a password. Set `TRADING_DASHBOARD_PASSWORD` (12+ characters); without it, the phone read token is the password, or a one-time password is printed at start-up. To open it from another device, use `tailscale serve`; see [docs/security.md](docs/security.md).
 - `trading-ai run --broker alpaca --live` asks you to type `LIVE` before any real-money session starts. For unattended starts, pass `--confirm-live` or set `TRADING_AI_CONFIRM_LIVE=I_UNDERSTAND_REAL_MONEY`. With no terminal and no confirmation, it exits without trading.
 - The Docker deployment listens on the host's `127.0.0.1` only (phone access goes through `tailscale serve`).
-
-Back-test results depend heavily on data quality, costs and the period tested, and past performance doesn't predict future returns. Live (non-paper) trading is intentionally not the focus of this project.

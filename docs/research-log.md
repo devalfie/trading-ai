@@ -1189,22 +1189,25 @@ Passing one at a time did not mean they pass together. No unseen years were look
 ## S-01 — New signals from four directions, one shared count of luck, 2026-12-27
 
 - Question: does any new kind of signal predict prices well enough to help the engine? Four lanes
-  registered 52 ideas before testing them: how prices move (12, plus 5 scheduled events), market-wide
-  warning signs (12), company data (10), and news and public attention (12, plus one second setting
-  of a price idea).
+  registered 51 ideas before testing them: how prices move (12, plus 5 scheduled events), market-wide
+  warning signs (12), company data (10), and news and public attention (12). Two more
+  make 53: a second setting of a price idea, added after its first result, and the falling-VIX rule
+  (R-14), which was tested on 24 Dec, before this count.
 - Method: tuning years only (to 2008, and 2019-22); fills at the next open or later; 14 bps a round
   trip where costs apply; p from random date shifts. No holdout or reserved year was opened, and no
-  engine code changed. Pass marks: a 10% false-discovery rate over all 52, the expected sign in both
+  engine code changed. Pass marks: a 10% false-discovery rate over all 53, the expected sign in both
   halves by day and by holding, and half the effect left after one more day.
-- **State: 32 finished, 20 not run yet. No finished idea passes.**
+- **State: 52 finished, 1 waiting (updated 29 Dec). No finished idea passes. The one near miss, company
+  bosses buying their own shares (C7), was rebuilt from the raw filings and dropped.**
 
 | Lane | Finished | Best results | Verdict |
 |---|---|---|---|
 | Price moves | 13 of 13 | Volatility burst: p 0.0011 after two settings, but the sign reverses when each holding counts equally. Lagging the leaders: p 0.008, +0.8 bp a day against 1.4 bp of costs, and mostly dip buying (A-03, A-04) | dropped |
 | Scheduled events (SPY) | 5 of 5 | Around Fed decisions: p 0.05; +40 bp an event after costs in 2001-08, -23 in 2019-22. Before holidays: p 0.16, the gain only pays the costs | dropped |
-| Market warnings (SPY) | 9 of 12 | Best p 0.32 (MOVE, bond-market fear), with opposite signs in the two halves | finished ones dropped |
-| Company data | 5 of 10 | Run-up before results: p 0.089, under half left after one more day. Drift after good news: p 0.14, +1.2 bp a day | finished ones dropped |
-| News and attention | 0 of 12 | none yet | not finished |
+| Market warnings (SPY) | 12 of 12 | Futures speculators heavily long: p 0.10, about -6 bp a day in both halves, but about one random sign in ten does as well. No other is under p 0.32 | dropped |
+| Company data | 10 of 10 | Bosses buying $100,000 or more of their own shares (C7): p 0.0075 against a bar of 0.0057, +3.4 bp a day, right sign in both halves and after a day's delay. Dropped after a re-check, see below. Five or more insiders selling (C8): p 0.0025 clears the bar, but -0.5 bp a day with the wrong sign in 2006-08. Short selling, accounts trouble and the rest: p 0.07 or more | dropped |
+| News and attention | 12 of 12 | Best p 0.13 (SPY falls after more page views of finance topics), but the sign flips in 2021-22. Next p 0.19 (jump in articles on lawsuits and layoffs), with the sign gone in the second half. Fear in the news before a rise in SPY: p 0.28, but the only one with the right sign that also paid its costs. Page-view spikes on single companies: p 0.38, nothing left after costs | dropped |
+| Falling VIX (R-14) | 0 of 1 | on trial on new days, no p value | waiting |
 
 - **Rules changed after a result was seen.** The volatility burst first scored p 0.030 after two
   settings, under the rules fixed beforehand (any date shift, days weighted equally). Two rules were
@@ -1212,12 +1215,27 @@ Passing one at a time did not mean they pass together. No unseen years were look
   over the pooled bar of 0.0019, and the expected sign by holding as well, which it fails. It stays
   dropped because the engine holds single stocks, and the typical flagged stock went the wrong way
   in both halves.
-- Not run: credit spread, futures positioning and put/call ratio; insider trades, accounts trouble
-  and short selling; every news and Wikipedia idea. Ten of these wait for sites this environment
-  blocks. Stocks joining the S&P 500 were never registered: no official announcement dates were found.
+- **C7 re-check, from the raw SEC filings with separate code.** The sum was right: +4.5 bp a day
+  (+5.2 / +3.7). The first +3.4 had dropped real daily moves over 80% in 2008. But about 60 of 530
+  purchases were in companies our price files lack, such as General Growth, CIT and Sovereign. With
+  their prices estimated from the trades insiders reported, for every missing index member, it is
+  +2.8 (+4.1 / +1.5), and 3.6% of random dates do as well (calibrated p 0.036, against a bar of
+  0.0057). On that set it is +1.1 without the five best companies and -0.1 without 2008 and 2020.
+  Filing times, late filings, planned buys and share offerings did not explain it. The confirmation
+  run on 2009-17 was withdrawn, so those years stay unseen.
+- **Missing prices can flatter any idea that buys single companies.** About one index member in ten
+  has no prices in our files, mostly companies that failed or were bought, and those did worse than
+  the rest: by about 9 bp a day in 2006-08 and 5 in 2020-22, on estimated prices. Count a signal's
+  picks among them before trusting it.
+- Waiting, 1 row: the falling-VIX rule, which gets no verdict before 252 paired days and
+  100 buys. Stocks joining the S&P 500 were never registered: no official announcement dates were found.
 - Limits: company-data ideas 1 to 5 use today's index members, so failed companies are missing. The
-  rarer price signals could hide an effect under about 5 to 8 bp a day. Company-data and
-  market-warning p values used shifts of 20 days or more, the others 30.
+  rarer price signals could hide an effect under about 5 to 8 bp a day. Market-warning p values used
+  shifts of 20 days or more, the others 30.
+- Corrected 29 Dec: the scorer's "smallest effect it would find" was too small for baskets that change
+  slowly, by up to about 30% for the news ideas (N2 1.7 bp a day, not 1.3). No effect or p changed.
+  Slow baskets also pass the 5% line by chance a little more often than 5% (8% for the slowest news
+  idea), so their p values are slightly flattering. All of them failed anyway.
 - Two traps found. An average that weights every day equally can be made by a few names on quiet
   days. Date shifts too close to the real date contain the signal's own move: this alone moved the
   volatility burst from p 0.015 to 0.0005 for one setting.
@@ -1251,3 +1269,248 @@ forward record now follows a pair, record only. Neither trades, and no engine se
   would be visible.
 - **Watch for** a replay that hits the drawdown circuit breaker: it stays paused, and that arm then
   stops teaching anything.
+
+## I-01 — Interest on idle cash: the replay, and what a UK customer can get, 2026-12-24
+
+**Replay.** `SimRunner(sweep_closes=...)` and `run_window(..., sweep_closes=...)` pay idle cash
+through the paper account's own `CashSweep`. Off by default, so benchmark figures are unchanged.
+SGOV starts in 2020; for earlier windows pass a series built from a T-bill rate. Alpaca paper does
+not pay it.
+
+**Alpaca's published pages (read 24 Dec 2026, some from cached copies).**
+
+- Cash: Trading API users who are not pattern day traders can enrol in a High-Yield Cash Program,
+  [up to 3.82% APY](https://alpaca.markets/blog/alpaca-launches-high-yield-cash-program-for-trading-api-users-enabling-growth-on-deposits/)
+  on uninvested dollars (as of 11 Dec), variable. The [sweep terms](https://files.alpaca.markets/disclosures/Alpaca+FDIC+Bank+Sweep+Program+Terms+and+Conditions.pdf)
+  set no minimum balance; the [docs](https://docs.alpaca.markets/us/docs/fdic-sweep-program)
+  require a dollar account. **Not confirmed:** that a UK resident is eligible. No page read says so
+  either way.
+- Currency: [1.5% each way on local-currency transfers, capped at $40](https://files.alpaca.markets/disclosures/library/BrokFeeSched.pdf).
+- T-bill funds: **not confirmed** whether a UK retail account at Alpaca can buy SGOV or BIL. US
+  funds are [generally not sold to UK retail](https://www.justetf.com/academy/us-etfs-how-to-buy-the-best-equivalent-etfs-in-the-uk.html)
+  (a third-party page, not Alpaca's).
+
+**A year on $1,000, exchange rate unchanged, before tax.** $985 arrives after the fee, earns about
+$37.60 at 3.82%, and about $1,007 comes home after the second fee: **+0.7%**. A UK easy-access
+account pays [about 4.5% or more](https://www.moneysavingexpert.com/news/2026/12/base-rate-hold-mortgage-savings/)
+(Bank Rate 4%), so roughly +$45 on the same money. Pounds moved into dollars only to earn
+interest lose to savings at home, before any exchange-rate risk.
+
+## W-01 — Whole shares only on a $1,000 account: pass marks, 2026-12-24
+
+Written before any replay. Why: Alpaca takes part shares for day orders only, so
+only a whole-share position can have a stop that stays at the broker while the
+laptop is off.
+
+Tuning periods 2006-03..2008-12 and 2020-02..2022-12, account $1,000, today's
+composite. Pool: the 100 most traded S&P 500 members on the first day of each
+period (point in time). A name's price is what one share cost on the last day
+before the period, not the split-adjusted price in the data.
+
+Two candidate lists: the 8 most traded in the pool at $75 or less (one share fits
+a 7.5% position; the main candidate), and at $37.50 or less (two fit).
+Comparisons: today's AAPL,MSFT with part shares and with whole shares, the $75
+list with part shares, and 16 random 8-name lists from the $75 pool with whole
+shares.
+
+A list passes only if, in **both** periods, it (a) makes money, (b) has a Sharpe
+at least that of today's part-share AAPL,MSFT, (c) has a worst fall no more than
+1 point deeper than today's, (d) loses at most 1 buy in 10 to rounding, and its
+mean Sharpe over the two periods (e) beats at least 12 of the 16 random lists.
+
+**Result: neither cheap list passes. Nothing changes.**
+`research/experiments/universe/whole_shares.py`, 42 replays, no errors. Each cell
+is 2006-08 / 2020-22 on a $1,000 account.
+
+| list | shares | return a year | Sharpe | worst fall | closed trades | buy orders lost to rounding |
+|---|---|---:|---:|---:|---:|---:|
+| AAPL,MSFT (today) | part | +0.70% / +0.11% | 0.39 / 0.09 | -2.6% / -2.8% | 25 / 31 | none |
+| AAPL,MSFT | whole | +0.09% / 0.00% | 0.11 / 0.00 | -1.0% / 0.0% | 9 / 0 | 55 of 64 / 105 of 105 |
+| 8 at $75 or less | whole | +0.11% / +0.34% | 0.07 / 0.21 | -2.3% / -4.0% | 39 / 42 | 75 of 114 / 58 of 100 |
+| up to 8 at $37.50 or less | whole | +0.05% / -0.04% | 0.03 / -0.01 | -3.0% / -2.9% | 47 / 47 | 0 of 47 / 1 of 49 |
+| the $75 list | part | +0.52% / -1.91% | 0.20 / -0.57 | -4.5% / -6.2% | 62 / 63 | none |
+
+- The $75 list failed on Sharpe, worst fall (2020-22) and rounding, and beat 10 of
+  16 random lists (bar: 12). A $75 position holds one share only while the price
+  stays under $75, so a list chosen there soon outgrows it.
+- The $37.50 list kept nearly every order but failed on return and Sharpe, and
+  beat 7 of 16. It still spent only 82% / 76% of the money the engine asked for.
+  In 2020 only six of the 100 most traded qualified: BAC, PFE, GE, SLB, F, GM.
+- The 16 random lists had mean Sharpe from -0.53 to 0.45 (middle 0.05) and lost
+  about half their buy orders. Today's pair scored 0.24.
+- A lost order is counted each time the engine asked, so one missed entry can
+  count several times.
+- The typical order was 7.5% of the account, the position cap.
+
+**Apple and Microsoft in whole shares.** At the 23 December 2026 closes ($342.43
+and $460.21) one share fits a 7.5% position from about $4,600 and $6,100
+(about £3,600 and £4,800 at 1.277 dollars to the pound). At one share, rounding
+still loses much of each order. About five shares a position, roughly $23,000 and
+$31,000, keeps the loss near a tenth (arithmetic, not replayed).
+
+**Limits.** 23 of the 100 names in 2006 have no Yahoo history and were left out,
+mostly companies since bought or closed, which flatters the cheap lists. The
+replay checks stops daily for part and whole shares alike, so it does not measure
+what a stop left at the broker is worth with the laptop off. 2009-17 and the
+reserved years were not traded.
+
+## R-15 — Per-trade cap 5% against 7.5%, re-measured, 2026-12-27
+
+Main 958a498, pinned versions, after the rounding and daytime-stop fixes. Two variants, one run each.
+Pass mark fixed before any result: worst fall shallower in at least 7 of 9 tuning cells and 9 of 13
+foreign cases, mean yearly return at most 0.05 points lower. No HOLDOUT, no 2023 onward. Each pair is
+7.5%, then 5%.
+
+| set | return a year | mean worst fall | fall shallower | Sharpe | return per unit of fall |
+|---|---|---|---|---|---|
+| 9 tuning cells | +0.23%, +0.19% | -3.85%, -3.07% | 8 of 9 | 0.12, 0.16 | 0.059, 0.062 |
+| the 8 where no breaker latched | +0.45%, +0.27% | -3.46%, -2.46% | 8 of 8 | 0.19, 0.18 | 0.129, 0.108 |
+| 13 foreign cases, pounds, over cash | -0.09%, -0.06% | -0.56%, -0.35% | 13 of 13 | -0.24, -0.24 | -0.168, -0.170 |
+| 12 lists of 20 random S&P stocks (shown, not judged) | -0.43%, -0.25% | -6.62%, -4.81% | 12 of 12 | -0.16, -0.11 | -0.065, -0.052 |
+
+- **It meets the mark, but only because of one cell.** In stocks 2020-22 the 7.5% run lost 3.61% on
+  24 February 2020, the daily breaker latched, and it stopped at 13 trades; the 5% run made 188.
+  Without that cell 5% earns 0.18 points a year less, beyond the 0.05 allowed.
+- The breaker latched in 1 of 34 runs at 7.5% and in none at 5%.
+- Where the engine makes money 5% makes less; where it loses 5% loses less. That is scale, not skill.
+- On the random lists 5% made more trades (1,554 against 1,447). The cause was not traced.
+
+**Verdict: less risk for less money, not a better engine.** The default stays 7.5%; the size of fall to
+accept is Alfie's choice. Script and full tables: project files `research/cap-retest/`.
+
+## R-16 — How fragile the engine's decisions are, and a dividend fault in its stops, 2026-12-27
+
+A test of the measuring stick, not a search for profit. The TUNE window (2001-03 to 2008-12, AAPL,
+MSFT, IBM, GOOG; main c1f2a6d, `requirements/dev.lock`) was replayed 109 times in all, mostly under
+changes that should not matter. Unchanged it scores Sharpe 0.55, +1.27% a year, worst fall -4.42%, 105 trades.
+The loss breaker never paused trading in any run.
+
+| Change | Runs | Sharpe, lowest to highest (sd) | Yearly return, % (sd) | Worst fall, % (sd) | Orders that differ, mean |
+|---|---|---|---|---|---|
+| Each stock's prices times a constant, 0.8 to 1 | 20 | 0.552 to 0.552 (0) | 1.27 (0) | -4.42 (0) | 0 |
+| Start 1 to 20 trading days later | 20 | 0.552 to 0.555 (0.001) | 1.27 to 1.28 (0.004) | -4.42 (0) | 0 |
+| Every price nudged by up to 1 bp | 20 | 0.552 to 0.630 (0.025) | 1.27 to 1.46 (0.06) | -4.42 to -3.81 (0.25) | 9 of 210 |
+| 260 to 393 bars of history, not 400 | 20 | 0.433 to 0.573 (0.037) | 0.93 to 1.31 (0.09) | -4.65 to -3.91 (0.13) | 12 |
+| Undo the price file's rounding to whole cents | 20 | 0.535 to 0.726 (0.058) | 1.23 to 1.68 (0.14) | -4.43 to -3.61 (0.32) | 39 |
+
+- **Smallest difference to believe.** The last row was added after the 1 bp runs: the file stores the
+  adjusted close in cents, so AAPL's can be out by 14 bp on a typical day, more than the nudge asked
+  for. It is the real measuring error on TUNE. One run against one run needs a gap of about **0.16 in
+  Sharpe, 0.4 points of yearly return and 0.9 points of worst fall** (2.8 sd: 95%, with error in both).
+  The lowest and highest of 20 runs were 0.19 apart. Averaging both sides over the same 20 nudges
+  should shrink this a lot, so future engine tests should do that. This is error in the measurement
+  only. Whether eight years stand for the next eight is a separate and larger doubt.
+- **The fault: dividends set off stops.** The engine's price history is restated for each dividend, but
+  its saved stop, target and high mark stayed in the prices of the day they were set. The replay above
+  uses restated prices throughout, so it never showed this. A replay in the prices a live account sees,
+  with history restated as Yahoo does on each ex-date, sold MSFT on 15 Nov 2004 because it paid $3 a
+  share, bought it back the same day, and changed 8 orders in all. That run happened to score higher
+  (0.58), which means nothing.
+- **Fixed:** `DividendStops` (portfolio/dividends.py) takes each dividend off the saved levels once, on
+  the ex-date, before any price is checked. This is what FINRA rule 5330 has brokers do to resting
+  sell stops. With it the live-price replay makes every signal and order of the plain one on the same
+  day (Sharpe 0.552). The TUNE score itself does not change. An amount of 25% or more of the stop is
+  refused with an alert, and a dividend Yahoo lists late leaves the stop too tight until it appears.
+- **Yahoo does not restate volume for dividends,** the bench does. That moved confidence by up to 0.014
+  and no order.
+- **Other flips are close calls, not faults.** In five nudged runs 398 signals appeared, vanished or
+  moved by over 0.1. In 56% on-balance volume crossed its average: it counts a whole day's volume as
+  buying or selling on the sign of the price change, and on 65 stock-days the price did not
+  change at all. In 24% the score only
+  crossed its 0.15 minimum, or the weights moved. In 16% ADX crossed 20, which switches the whole trend
+  score on or off. There were no ties made by rounding. Nothing was changed.
+- **Short histories have no high-volatility check.** It needs 272 bars; below that the value is missing
+  and the check silently says "not volatile". At 260 and 267 bars none of the 420 high-volatility
+  signals was labelled so, and 64 to 76 orders changed. Live asks for 400 bars, so this concerns only
+  stocks listed for under 13 months. Reported, not changed: it would alter which trades are taken.
+- Runs: the baseline twice, 100 in the table and 7 dividend replays. None was a candidate, so none
+  counts towards luck. No reserved year was opened.
+
+## MW-01 — Thirteen market-wide warning signs, 2026-12-29
+
+Question: does anything about the whole market say when to be out of US shares? This is the
+market-warnings lane of S-01, with its three waiting rows finished. Twelve ideas (13 settings), with directions and pass marks written down first. Scripts:
+`research/experiments/warnings/`. A sign read after the close takes SPY out from the next open for
+one day. The effect is SPY's mean daily return on warned days less other days, so a useful sign is
+negative. Returns are scored in the tuning years only (to 2008, and 2019-22). To have a history to
+compare with at the start of 2019, the signs also read some reserved years: 2018 for the daily
+series and 2015 to 2018 for futures positions. No returns were scored there. p comes from 5,000
+random shifts of the dates that keep the sign's streaks.
+
+| Sign | to 2008, bp a day | 2019-22 | p |
+|---|---:|---:|---:|
+| Investment-grade bonds lag Treasuries (LQD/IEF under 50 days) | -0.7 | 4.4 | 0.56 |
+| High-yield bonds lag Treasuries (HYG/IEF, from 2007) | -11.7 | 4.3 | 0.47 |
+| VIX above 3-month VIX (from 2006) | -0.9 | 4.8 | 0.49 |
+| Bond-market volatility (MOVE) above 50 days | 3.3 | -9.5 | 0.32 |
+| SKEW in the top fifth of its year | 0.7 | 4.0 | 0.65 |
+| VVIX in the top fifth of its year (from 2008) | -30.2 | 6.7 | 0.40 |
+| Copper/gold under 50 days | -4.4 | 5.4 | 0.39 |
+| AUD/JPY under 50 days | -3.8 | 8.3 | 0.59 |
+| Utilities beat SPY over 20 days | 9.6 | -17.7 | 0.52 |
+| Banks lag SPY | 5.0 | -6.3 | 0.60 |
+| Baa yield less 10-year Treasury above 50 days | -4.0 | 9.5 | 0.50 |
+| Futures speculators unusually long (CFTC, 3 years) | -6.3 | -5.9 | 0.10 |
+| Equity put/call ratio unusually low (from late 2007) | 87.6 | -0.8 | 0.56 |
+
+**Result: no sign passed, and none was tried in the engine.** Eleven of the 13 changed direction
+between the two periods, and SKEW pointed the wrong way in both. Futures positioning was the only
+one with the expected direction in both, and it held with an extra day of lag (-6.7), but about one
+random sign in ten would do as well. It is a lead for unseen years, not a finding.
+
+The test finds a planted sign and passes random ones 4.5% of the time at the 5% line. It could only
+notice effects of about 7 to 9 bp a day (15 to 17 for the shortest histories), so weaker warnings
+may exist. SKEW, VVIX and part of VIX3M were back-filled by Cboe before those indices were launched.
+
+## P-01 — Is the real-money test fair, and can it be passed? 2026-12-30
+
+Script: `research/experiments/proof/pass_rate.py`. It runs the test's own functions on a replay of
+today's engine (AAPL, MSFT) over 2001-08 and 2020-22, then on made-up engines of known skill. No
+reserved year was read, and nothing in the engine was changed or tuned.
+
+**Fault corrected.** The cash and fund-mix comparisons earned interest on their cash; the engine's
+idle cash (about 95% of the account) earned none. It now earns the T-bill fund's return on the paper
+sweep's terms. Counting interest also weakened the dollar check, which compared totals only: with a
+falling pound, an engine with no skill passed at some monthly check within five years in 3% of
+tries (4% at four times the size). So that check now needs a gap beyond luck as well, which brings
+it back to 0% (1.5% at four times the size, as before the change). Position sizes,
+the 252 days, the 20 trades and the 95% intervals are unchanged.
+
+| Replay, a year | Trading | With interest | US T-bills | In shares | Orders |
+|---|---:|---:|---:|---:|---:|
+| 2001-08 | +1.21% | +3.55% | +2.59% | 3.6% | 14.9 |
+| 2020-22 | +0.20% | +0.87% | +0.75% | 5.0% | 21.4 |
+
+So trading added about 1.0 point a year over T-bills in 2001-08 (95% interval -0.3 to +2.2) and 0.1
+in 2020-22 (-2.1 to +2.0). Neither is beyond luck. **No start month passed**, before or after, over
+one, two or five years (105, 81 and 34 overlapping starts).
+
+**Made-up engines** (150 tries each; the engine's own daily pattern with its average set to give the
+Sharpe over cash; shares 5% a year over cash, US rate 3.6%, Bank Rate 4%). Chance of passing every
+money check, now:
+
+| Sharpe over cash | Size | After 1 year | 3 years | 10 years |
+|---|---|---:|---:|---:|
+| 0.44 (this engine, 1994-2022) | today's | 0% | 0% | 0% |
+| 2.0 (outstanding) | today's | 1% | 3% | 4% |
+| 0.44 | four times | 1% | 2% | 1% |
+| 2.0 | four times | 17% | 40% | 90% |
+| 0.44 | today's, pound held still | 5% | 2% | 2% |
+| 2.0 | today's, pound held still | 28% | 75% | 99% |
+
+Two separate reasons it stays locked:
+
+1. **The pound hides the trading.** The account is in dollars and barely invested, so its value in
+   pounds is mostly the exchange rate. That also sets the "same worst fall": in 2001-08 the engine
+   was matched against a mix with 56% in shares while holding 3.6% itself. Even an outstanding
+   engine of this size would almost never pass.
+2. **The engine has not shown an edge.** With the pound held still it still passes about 2% of the
+   time. Being four times larger does not help: size scales the gain and the noise together.
+
+The 20-trade minimum is not a barrier. It takes about 16 months at 15 orders a year, and the record
+has no end date.
+
+**Verdict: the test is now fair about cash, and still very unlikely to be passed.** Leaving the
+exchange rate out would let a good engine through, but it would show trading skill and not that the
+owner ends up with more pounds, so it lowers the bar and is the owner's choice. It would not unlock
+this engine. The dollar check is the one to watch for whether trading itself works.

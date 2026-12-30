@@ -31,7 +31,9 @@ RESERVED: Halves = (("2009-01-01", "2018-12-31"), ("2023-01-01", "2262-01-01"))
 MIN_SHIFT = 30
 COST_BPS = 14.0          # a round trip: 5 bps commission and 2 bps slippage each way
 _BPS = 1e4
-_POWER = 1.645 + 0.842   # found 80% of the time at the 5% level, one-sided
+_FOUND = 0.8             # how often an effect of the "detectable" size is found, at the 5% level
+_POWER_TRIALS, _POWER_SHUFFLES = 300, 400
+_LONG_ENOUGH = 5 * MIN_SHIFT     # days a period needs to leave room for dates away from both
 
 
 @dataclass(frozen=True)
@@ -44,7 +46,8 @@ class Weighted:
     net: float | None        # after costs; None for "minus" ideas, which are not bought
     net_halves: tuple[float, ...] | None
     p: float
-    detectable: float        # an effect this size would be found about 80% of the time
+    detectable: float        # an effect this size would be found about 80% of the time; inf if none would,
+    #                          nan if the period is too short to tell
 
 
 @dataclass(frozen=True)
@@ -166,10 +169,11 @@ def score_held(held: pd.DataFrame, opens: pd.DataFrame, direction: Direction, *,
         if charged is not None:
             net = _effect(charged, by_day, parts)
             net_halves = tuple(_effect([c], by_day, [h]) for c, h in zip(charged, parts))
+        smallest = _detectable(shifted, _spread(parts, by_day), sign, seed)
         weighted.append(Weighted(
             effect=real * _BPS, halves=tuple(_effect([h], by_day) for h in parts),
             extra_lag=_effect(late, by_day), net=net, net_halves=net_halves,
-            p=_p(real, null, sign, _distinct(parts)), detectable=float(np.nanstd(null) * _POWER * _BPS)))
+            p=_p(real, null, sign, _distinct(parts)), detectable=smallest * _BPS))
     return Score(direction, weighted[0], weighted[1],
                  tuple(int(_entries(h).sum()) for h in parts),
                  tuple(int((h.held & h.ok).any(axis=1).sum()) for h in parts), shuffles)
@@ -180,24 +184,28 @@ def self_check(held: pd.DataFrame, opens: pd.DataFrame, *, members: pd.DataFrame
                allow_reserved: bool = False) -> Checks:
     """Plant an effect the test should find, and score random dates it should not.
 
-    The planted effect is twice the size the test claims to be able to detect, added on top of
-    returns whose dates were first shifted away from the signal, so a real effect cannot help.
+    The planted effect is twice the size the test claims to be able to detect. Everything here is
+    done on dates at least ``MIN_SHIFT`` days from the signal's own, and those are left out of the
+    shifts too: a signal built from past moves has unusual returns around its own dates.
     """
     parts = _split(held, opens, members, halves, allow_reserved)
+    if min(len(h.held) for h in parts) < _LONG_ENOUGH:
+        raise ValueError(f"the self-check needs at least {_LONG_ENOUGH} days in each period")
     rng = np.random.default_rng(seed)
-    away = [_Half(np.roll(h.held, int(rng.integers(MIN_SHIFT, len(h.held) - MIN_SHIFT + 1)), axis=0),
-                  h.returns, h.ok) for h in parts]
-    shifted = [_all_shifts(h, True) for h in away]
-    _, null = _real_and_null(shifted, shuffles, seed)
-    size = 2 * _POWER * float(np.nanstd(null))
-    planted = [_Half(h.held, h.returns + size * (h.held & h.ok), h.ok) for h in away]
-    real, planted_null = _real_and_null([_all_shifts(h, True) for h in planted], shuffles, seed)
-    planted_p = _p(real, planted_null, 1.0, _distinct(parts))
+    shifted = [_all_shifts(h, True) for h in parts]
+    spread = _spread(parts, True)
+    at = _away(shifted, 1, rng)[0]
+    size = 2 * _detectable(shifted, spread, 1.0, seed)
+    planted_p = 1.0
+    if np.isfinite(size):
+        planted = [_Shifts(np.roll(s.total, -k) + size * d.total, np.roll(s.weight, -k),
+                           s.everything + size * d.everything, s.count, s.single)
+                   for s, d, k in zip(shifted, spread, at)]
+        planted_p = _p_away(planted, at, shuffles, rng)
     alarms = 0
-    for _ in range(trials):
-        turned = [_turn(s, int(rng.integers(len(s.total)))) for s in shifted]
-        real, null = _real_and_null(turned, shuffles, int(rng.integers(2**31)))
-        alarms += _p(real, null, 1.0, _distinct(parts)) < 0.05
+    for at in _away(shifted, trials, rng):
+        turned = [_turn(s, k) for s, k in zip(shifted, at)]
+        alarms += _p_away(turned, at, shuffles, rng) < 0.05
     return Checks(size * _BPS, planted_p, alarms / trials)
 
 
@@ -332,6 +340,81 @@ def _real_and_null(shifted: Sequence[_Shifts], shuffles: int, seed: int) -> tupl
     null = _combine(shifted, pick)
     real = _combine(shifted, [np.array([0])] * len(shifted))[0]
     return float(real), null
+
+
+def _away(shifted: Sequence[_Shifts], n: int, rng: np.random.Generator) -> list[list[int]]:
+    """``n`` random dates for the signal, each at least ``MIN_SHIFT`` days from its own."""
+    return [[int(rng.integers(MIN_SHIFT, len(s.total) - MIN_SHIFT + 1)) for s in shifted]
+            for _ in range(n)]
+
+
+def _near(shift: np.ndarray, days: int) -> np.ndarray:
+    """Closer than ``MIN_SHIFT`` days to no shift at all, going round the end."""
+    k = shift % days
+    return (k < MIN_SHIFT) | (k > days - MIN_SHIFT)
+
+
+def _allowed(days: int, at: int) -> np.ndarray:
+    """Shifts from ``at`` that end up away from both ``at`` and the signal's own dates (0)."""
+    shift = np.arange(days)
+    return shift[~_near(shift, days) & ~_near(shift + at, days)]
+
+
+def _p_away(turned: Sequence[_Shifts], at: Sequence[int], shuffles: int,
+            rng: np.random.Generator) -> float:
+    """p for holdings moved to ``at``, never compared with the signal's own dates."""
+    allowed = [_allowed(len(s.total), k) for s, k in zip(turned, at)]
+    null = _combine(turned, [rng.choice(a, shuffles) for a in allowed])
+    real = float(_combine(turned, [np.array([0])] * len(turned))[0])
+    return _p(real, null, 1.0, int(np.prod([len(a) for a in allowed])))
+
+
+def _spread(parts: Sequence[_Half], by_day: bool) -> list[_Shifts]:
+    """How much of an effect of size 1 on the held names each shift would still pick up.
+
+    A basket that turns over slowly holds many of the same names weeks later, so the shifts it is
+    compared with contain part of the effect too, and it needs a larger one to stand out.
+    """
+    planted = []
+    for h in parts:
+        on = (h.held & h.ok).astype(float)
+        if on.shape[1] > 1:      # like any return, measured against the members' average
+            on = np.where(h.ok, on - (on.sum(axis=1) / np.maximum(h.ok.sum(axis=1), 1))[:, None], 0.0)
+        planted.append(_Half(h.held, on, h.ok))
+    out = [_all_shifts(h, by_day) for h in planted]
+    whole = float(_combine(out, [np.array([0])] * len(out))[0])
+    if whole < 1e-9:             # every member is held, so no effect could ever show
+        whole = float("nan")
+    return [_Shifts(s.total / whole, s.weight, s.everything / whole, s.count, s.single) for s in out]
+
+
+def _detectable(shifted: Sequence[_Shifts], spread: Sequence[_Shifts], sign: float,
+                seed: int) -> float:
+    """The planted effect found ``_FOUND`` of the time, over random dates for the signal.
+
+    Planting size x moves the real figure by x and each shift by x times its share in ``spread``,
+    so the x that beats a shift is known exactly, and no size has to be guessed and tried.
+    """
+    if min(len(h.total) for h in shifted) < _LONG_ENOUGH:
+        return float("nan")
+    rng = np.random.default_rng([seed, 1])
+    pick, landed = [], []
+    for h in shifted:                    # one row per date tried, all at once for speed
+        days = len(h.total)
+        at = rng.integers(MIN_SHIFT, days - MIN_SHIFT + 1, (_POWER_TRIALS, 1))
+        k = np.zeros((_POWER_TRIALS, _POWER_SHUFFLES), dtype=int)
+        while (bad := _near(k, days) | _near(k + at, days)).any():
+            k[bad] = rng.integers(MIN_SHIFT, days - MIN_SHIFT + 1, int(bad.sum()))
+        pick.append(k)
+        landed.append(at)
+    real = _combine(shifted, landed)
+    null = _combine(shifted, [(k + at) % len(h.total) for h, k, at in zip(shifted, pick, landed)])
+    left = 1 - _combine(spread, pick)
+    beats = np.full(null.shape, np.inf)      # also where a shift has no figure
+    np.divide(sign * (null - real), left, out=beats, where=left > 1e-9)
+    beats[np.isnan(beats)] = np.inf
+    needed = np.quantile(beats, 0.95, axis=1, method="higher")
+    return max(0.0, float(np.quantile(needed, _FOUND, method="higher")))
 
 
 def _distinct(parts: Sequence[_Half]) -> int:

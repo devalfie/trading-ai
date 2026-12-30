@@ -112,6 +112,10 @@ class NotifyingSubscriber:
         if kind == "resume":
             return "Trading resumed", "default", ("arrow_forward",)
         if kind == "kill":
+            if "could not close" in msg:
+                return "KILL SWITCH: still holding positions", "urgent", ("skull", "rotating_light")
+            if "finished" in msg and item.level != "critical":
+                return "Kill switch finished", "high", ("white_check_mark",)
             return "KILL SWITCH: closing all positions", "urgent", ("skull", "rotating_light")
         if kind == "funding":
             return "Funding settled", "high", ("moneybag",)
@@ -132,6 +136,8 @@ class NotifyingSubscriber:
                 return title, "urgent", ("rotating_light",)
             return "Price data is back", "default", ("white_check_mark",)
         if kind == "error":
+            if item.level == "critical" and msg.startswith("Could not close"):
+                return f"Could not sell{_on(item.symbol)}", "urgent", ("rotating_light",)
             return "Engine error", "default", ("x",)
         return item.kind.capitalize(), "default", ()
 

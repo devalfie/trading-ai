@@ -15,8 +15,9 @@ import json
 import math
 import os
 import subprocess
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+import threading
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,8 @@ SETTLE = timedelta(minutes=30)        # after the close, for the day's bar to be
 LOOKBACK = timedelta(days=900)        # calendar days of history before the first record
 SCAN_WAIT = timedelta(hours=3)        # after the close, how long to wait for the market scan
 FX = fx.SYMBOL
+TRIAL_ACTION = "forward.trial"    # trials are their own rows, written after the day's
+SPREAD_LIMIT, WIDE_LIMIT = 300.0, 900.0      # seconds each trial may take
 VIX_SETTLE = timedelta(hours=1)     # the VIX closes 15 minutes after the stock market
 
 
@@ -75,6 +78,7 @@ class RecordResult:
     orders: dict[str, list[dict[str, Any]]]
     head: str                          # newest audit hash: keep a copy somewhere else
     trials: dict[str, dict[str, Any]] = field(default_factory=dict)
+    lost: tuple[date, ...] = ()        # sessions since the last record that have none
 
 
 def completed_session(calendar: MarketCalendar, now: datetime) -> date:
@@ -107,8 +111,41 @@ def read_shortlist(root: Path, calendar: MarketCalendar, now: datetime) -> list[
 
 
 def load_records(engine: Engine) -> list[DayRecord]:
-    entries = FundingStore(engine).audit_entries(limit=100_000, action_prefix=ACTION)
-    return [DayRecord.from_entry(e) for e in reversed(entries)]
+    """The recorded days, each with its trials. A trial is taken from its first
+    good row for that day."""
+    store = FundingStore(engine)
+    entries = store.audit_entries(limit=100_000, action_prefix=ACTION)
+    trials: dict[str, dict[str, Any]] = {}
+    for e in reversed(store.audit_entries(limit=100_000, action_prefix=TRIAL_ACTION)):
+        if e["result"] == "ok":
+            day = trials.setdefault(e["target"], {})
+            for name, entry in e["detail"]["trials"].items():
+                day.setdefault(name, entry)
+    records = [DayRecord.from_entry(e) for e in reversed(entries)]
+    return [replace(r, trials={**trials.get(r.asof.isoformat(), {}), **r.trials})
+            for r in records]
+
+
+def _within(seconds: float, work: Callable[[], Any]) -> Any:
+    """``work()``, given up on after ``seconds``. A hung thread cannot be killed,
+    so it is left behind; it writes nothing and ends with the process."""
+    done: list[Any] = []
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            done.append(work())
+        except BaseException as exc:  # handed to the caller
+            failed.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        raise NotRecordedError(f"gave up after {seconds:g} seconds")
+    if failed:
+        raise failed[0]
+    return done[0]
 
 
 def fetch(provider: Any, symbol: str, start: datetime, asof: date) -> pd.DataFrame:
@@ -364,6 +401,43 @@ def wide_pair(candidate: Candidate, provider: Any, symbols: Sequence[str],
     return out
 
 
+def record_trials(engine: Engine, provider: Any, champion: Candidate,
+                  records: Sequence[DayRecord], asof: date, *, spread: Sequence[str],
+                  wide: Sequence[str], calendar: MarketCalendar,
+                  now: datetime) -> dict[str, dict[str, Any]]:
+    """Add the trials a recorded day still lacks, each as its own row and under
+    its own time limit. A failure is logged as a row too, so the gap is on the
+    record, and a later try before the next open fills it."""
+    before = [r for r in records if r.asof < asof]
+    have = {name for r in records if r.asof == asof for name in r.trials}
+
+    def spread_trial() -> dict[str, dict[str, Any]]:
+        start, _, tape = _trial_tape(provider, spread, SPREAD, before, asof)
+        return {SPREAD: trial_entry(champion, tape, start, SPREAD, before, asof)}
+
+    def pair() -> dict[str, dict[str, Any]]:
+        session = calendar.session_on(asof)
+        if session is None or now < session.close + VIX_SETTLE:
+            raise NotRecordedError("the VIX has not had an hour to settle")
+        return wide_pair(champion, provider, wide, before, asof)
+
+    store = FundingStore(engine)
+    out: dict[str, dict[str, Any]] = {}
+    for name, wanted, limit, work in ((SPREAD, spread, SPREAD_LIMIT, spread_trial),
+                                      (WIDE, wide, WIDE_LIMIT, pair)):
+        if not wanted or name in have:
+            continue
+        try:
+            entries = _within(limit, work)
+            store.audit("engine", TRIAL_ACTION, "ok", target=asof.isoformat(), trials=entries)
+            out |= entries
+        except Exception as exc:  # noqa: BLE001 - a trial must not lose the day
+            logger.warning(f"Forward record: no {name} trial for {asof}: {exc}")
+            store.audit("engine", TRIAL_ACTION, "failed", target=asof.isoformat(),
+                        trial=name, error=str(exc)[:300])
+    return out
+
+
 def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
                candidates: Sequence[Candidate], benches: Sequence[Benchmark], *,
                trend: TrendRule | None = None, shortlist: Sequence[str] = (),
@@ -375,16 +449,23 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
 
     ``shortlist`` adds the ``scan`` arm and ``pool`` feeds the random-pick
     control; ``spread`` follows a trial list and ``wide`` a pair of them, with and
-    without the VIX rule (trials are stored apart from the arms). None of them
-    can stop the row from being written."""
+    without the VIX rule. Trials run after the row is saved (:func:`record_trials`),
+    so none of this can stop it being written."""
     calendar = calendar or MarketCalendar()
     now = now or datetime.now(UTC)
     asof = completed_session(calendar, now)
     records = load_records(engine)
+    champion = next((c for c in candidates if c.name == "champion"), None)
     if records and records[-1].asof >= asof:
-        raise NotRecordedError(f"{asof} is already recorded")
+        added: dict[str, Any] = {}
+        if champion is not None and records[-1].asof == asof and now < next_open(calendar, asof):
+            added = record_trials(engine, provider, champion, records, asof, spread=spread,
+                                  wide=wide, calendar=calendar, now=now)
+        raise NotRecordedError(f"{asof} is already recorded"
+                               + (f"; added {', '.join(added)}" if added else ""))
     if now >= next_open(calendar, asof):
-        raise NotRecordedError(f"too late for {asof}: the next session has opened")
+        raise NotRecordedError(f"too late for {asof}: the next session has opened, "
+                               "so this day is lost")
 
     book = replay(records, calendar)
     # Where each engine arm's replay starts: the first record it appears in.
@@ -425,7 +506,6 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
     extra = _fetch_some(provider, (listed | scan_held | set(pool)) - set(bars), first, asof)
     every = {**extra, **bars}
     picks = [s for s in shortlist if s in every]
-    champion = next((c for c in candidates if c.name == "champion"), None)
     if champion is not None and (picks or scan_held):
         try:
             if scan_held - set(every):
@@ -434,22 +514,6 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
             engine_arm(SCAN, champion, tape, {**past, asof: set(picks)})
         except Exception as exc:  # noqa: BLE001 - a log-only arm must not lose the day
             logger.warning(f"Forward record: no scan arm for {asof}: {exc}")
-
-    trials: dict[str, dict[str, Any]] = {}
-    if champion is not None and spread:
-        try:
-            start, _, tape = _trial_tape(provider, spread, SPREAD, records, asof)
-            trials[SPREAD] = trial_entry(champion, tape, start, SPREAD, records, asof)
-        except Exception as exc:  # noqa: BLE001 - a trial must not lose the day
-            logger.warning(f"Forward record: no {SPREAD} trial for {asof}: {exc}")
-    if champion is not None and wide:
-        try:
-            session = calendar.session_on(asof)
-            if session is None or now < session.close + VIX_SETTLE:
-                raise NotRecordedError("the VIX has not had an hour to settle")
-            trials |= wide_pair(champion, provider, wide, records, asof)
-        except Exception as exc:  # noqa: BLE001 - a trial must not lose the day
-            logger.warning(f"Forward record: no {WIDE} pair for {asof}: {exc}")
 
     # Only what is needed to score: the replay's other names stay out of the row.
     keep = set(bars) | ((set(pool) | scan_held) & set(every))
@@ -462,8 +526,16 @@ def record_day(engine: Engine, provider: Any, symbols: Sequence[str],
                 source=getattr(provider, "name", type(provider).__name__),
                 commit=_git_commit(), symbols=sorted(symbols), shortlist=picks,
                 pool=sorted(set(pool) & set(every)), seed=SEED,
-                gbpusd=pounds_rate(provider, asof), uk_rate=uk_bank_rate(),
-                trials=trials)
+                gbpusd=pounds_rate(provider, asof), uk_rate=uk_bank_rate())
+    lost: tuple[date, ...] = ()
+    if previous is not None:
+        between = (previous + timedelta(days=n) for n in range(1, (asof - previous).days))
+        lost = tuple(d for d in between if calendar.session_on(d) is not None)
+    trials: dict[str, dict[str, Any]] = {}
+    if champion is not None:
+        trials = record_trials(engine, provider, champion, load_records(engine), asof,
+                               spread=spread, wide=wide, calendar=calendar, now=now)
     from trading_ai.storage.chain import verify_audit_log
     head = verify_audit_log(engine).head or ""
-    return RecordResult(asof, {n: a["orders"] for n, a in arms.items()}, head, trials)
+    return RecordResult(asof, {n: a["orders"] for n, a in arms.items()}, head, trials,
+                        lost)

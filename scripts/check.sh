@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/check.sh: the local quality gate. Run it before "ready to merge".
-# GitHub Actions is blocked on this account, so this script is the real gate.
+# GitHub runs the tests and the secrets scan too (ci.yml); this adds the rest.
 #
 #   scripts/check.sh             # standard gate (changed files linted, all tests)
 #   scripts/check.sh --quick     # skip soak, SBOM and audit (fast pre-push loop)

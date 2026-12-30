@@ -1,20 +1,20 @@
 """
 trading_ai.engine.signal_generator
 =====================================
-Aggregates signals from technical indicators, ML models, market regime
-detection, sentiment analysis, and multi-timeframe analysis into a
-single composite Signal object.
+Aggregates several signal sources and the market regime into a single
+composite Signal object.
 
 Architecture
 ------------
-  Indicators  ──┐
-  ML Ensemble  ──┤
-  Sentiment   ──┤─→ SignalGenerator → Signal (with confidence + rationale)
-  Regime      ──┤
-  MTF         ──┘
+  Indicators, momentum, statistics ──┐
+  ML ensemble (once promoted)       ──┤─→ SignalGenerator → Signal
+  Regime (veto, exits)              ──┘
 
 Each source produces a signed score ∈ [-1, +1] with a weight.
-The composite direction and confidence emerge from the weighted average.
+The composite direction and confidence emerge from the weighted average of the
+sources that gave a score, so a source with no data takes nothing from the rest.
+Multi-timeframe and news sentiment can be fed in by a caller, but the running
+engine feeds neither and they have no vote by default.
 """
 
 from __future__ import annotations
@@ -61,19 +61,14 @@ DEFAULT_WEIGHTS: dict[str, float] = {
     # No vote: on 2001-08 and 2006-08 / 2020-22 prices its 5-day calls pointed the
     # wrong way in every window (docs/research-log.md, R9-05).
     "price_action": 0.0,
-    "mtf":          0.19,
+    # Votes only for symbols whose trained model was promoted (scripts/train_model.py).
     "ml_ensemble":  0.19,
-    "sentiment":    0.07,
+    # No vote: the engine never feeds these, and no news or weekly-trend idea
+    # tested so far helped (docs/research-log.md). Give one a weight to test it.
+    "mtf":          0.0,
+    "sentiment":    0.0,
     "tsmom":        0.12,
 }
-
-# Sources computed from `df_primary` alone, with no network I/O and
-# cheap CPU cost — these run FIRST. Once they're in, we check whether
-# the composite can mathematically still clear the threshold before
-# paying for the expensive sources (MTF needs extra data fetches,
-# ML ensemble is CPU-heavy, sentiment makes a network call).
-CHEAP_SOURCES:      tuple[str, ...] = ("trend", "momentum", "volume", "stat_edge", "price_action", "tsmom")
-EXPENSIVE_SOURCES:  tuple[str, ...] = ("mtf", "ml_ensemble", "sentiment")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -86,10 +81,8 @@ class GeneratorConfig:
     weights:              dict[str, float]  = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
     min_composite_score:  float             = 0.15    # minimum |score| to emit a signal
     regime_veto:          bool              = True    # high-vol regime vetoes weak signals
-    require_mtf_alignment: bool             = False   # require all TFs to agree
     sentiment_lookback_h: int               = 24      # hours of news for sentiment
     enable_adaptive_weights: bool           = True     # scale weights by recent per-source hit-rate
-    enable_short_circuit:    bool           = True     # skip expensive sources when math rules them out
     adaptive_eval_horizon_bars: int         = 5        # bars ahead used to score past signal outcomes
     adaptive_history_bars:      int         = 140      # past bars rebuilt from; fits in the 400 live loads
     use_agreement:           bool           = True     # shrink confidence when sources disagree
@@ -313,7 +306,7 @@ class SignalGenerator:
             logger.debug(f"Price action failed: {exc}")
 
         # ── 5. Multi-Timeframe ────────────────────────────────
-        if multi_tf_bars:
+        if multi_tf_bars and self.config.weights.get("mtf", 0.0) > 0:
             try:
                 mtf_result = self._mtf.analyse(multi_tf_bars)
                 if mtf_result.composite != 0:
@@ -351,7 +344,7 @@ class SignalGenerator:
                 logger.warning(f"ML prediction failed: {exc}")
 
         # ── 7. Sentiment ──────────────────────────────────────
-        if self._sentiment is not None:
+        if self._sentiment is not None and self.config.weights.get("sentiment", 0.0) > 0:
             try:
                 sent_result = self._sentiment.get_sentiment(
                     self.symbol, self.config.sentiment_lookback_h

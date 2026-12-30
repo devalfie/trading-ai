@@ -39,28 +39,13 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def check_dashboard_bind(host: str, debug: bool) -> list[str]:
-    """
-    Validate a dashboard bind. Returns warnings to show the operator.
-
-    Raises ValueError for the one combination that is never safe: debug mode
-    on a non-loopback address (the Werkzeug debugger allows remote code
-    execution).
-    """
-    if is_loopback(host):
-        return []
-    if debug:
+def check_dashboard_bind(host: str) -> None:
+    """Raise ValueError unless the dashboard would listen on this machine only."""
+    if not is_loopback(host):
         raise ValueError(
-            f"Refusing to run the dashboard in debug mode on {host}: the debugger "
-            "allows remote code execution. Use --host 127.0.0.1 or drop --debug."
+            f"Refusing to run the dashboard on {host}: it only listens on this machine. "
+            "Use 127.0.0.1 and reach it from other devices with `tailscale serve`."
         )
-    return [
-        f"Dashboard is listening on {host}, not just this machine. It is behind a "
-        "password login, but anyone who can reach this port can try to log in and "
-        "traffic is plain HTTP unless you put HTTPS (e.g. tailscale serve) in front. "
-        "Set a strong TRADING_DASHBOARD_PASSWORD and TRADING_DASHBOARD_SECURE_COOKIE=1 "
-        "behind HTTPS."
-    ]
 
 
 def confirm_live_trading(

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from tests.conftest import make_ohlcv, make_trending_ohlcv
-from trading_ai.core.models import SignalDirection
-from trading_ai.engine.signal_generator import GeneratorConfig, SignalGenerator
+from trading_ai.core.models import SignalDirection, TimeFrame
+from trading_ai.engine.signal_generator import DEFAULT_WEIGHTS, GeneratorConfig, SignalGenerator
 
 
 def test_adaptive_weights_learn_from_past_bars_only():
@@ -138,6 +140,29 @@ def test_price_action_has_no_vote_by_default():
         min_composite_score=0.0, weights={"trend": 0.2, "price_action": 0.07})).generate(df)
     assert "price_action" in on.metadata["scores"]
     assert "price_action" not in off.metadata["scores"]
+
+
+def test_sources_the_engine_never_feeds_have_no_vote_by_default():
+    class News:
+        calls = 0
+
+        def get_sentiment(self, symbol, hours):
+            self.calls += 1
+            return SimpleNamespace(magnitude=0.9, score=-0.9, article_count=3)
+
+    df = make_trending_ohlcv(400, "up")
+    bars = {TimeFrame.D1: df, TimeFrame.H4: df}
+    plain = SignalGenerator("T").generate(df)
+    news = News()
+    fed = SignalGenerator("T", sentiment_analyser=news).generate(df, multi_tf_bars=bars)
+    assert news.calls == 0
+    assert fed.metadata["scores"] == plain.metadata["scores"]
+    assert fed.metadata["composite"] == plain.metadata["composite"]
+
+    weights = {**DEFAULT_WEIGHTS, "mtf": 0.2, "sentiment": 0.1}
+    voting = SignalGenerator("T", sentiment_analyser=news, config=GeneratorConfig(
+        weights=weights, min_composite_score=0.0)).generate(df, multi_tf_bars=bars)
+    assert {"mtf", "sentiment"} <= set(voting.metadata["scores"])
 
 
 def test_volume_confirm_holds_back_buys_on_thin_volume_only():

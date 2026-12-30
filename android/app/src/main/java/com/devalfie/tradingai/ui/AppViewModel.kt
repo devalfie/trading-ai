@@ -128,7 +128,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     )
     val state: StateFlow<UiState> = _state
 
-    private var repository: TradingRepository? = null
+    internal var repository: TradingRepository? = null   // replaced in tests
     private var pollJob: Job? = null
 
     // ── lock / setup ────────────────────────────────────────
@@ -533,6 +533,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val feed = runCatching { repo.activity(null, 100) }.getOrNull()
             // The offline cache and widget always describe the engine's own account.
             result.getOrNull()?.let { if (!_state.value.demo && book == null) cache.save(it) }
+            // Polling must know, or it never clears this warning when the computer is back.
+            if (result.exceptionOrNull()?.let(::isGone) == true) lostContact = true
             _state.update {
                 it.copy(
                     loading = false,
@@ -596,15 +598,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * "nothing needs you" must not stay up as if they were current. Reloads once it answers again.
      */
     private fun noteContact(failure: Throwable?) {
-        val gone = if (failure is ApiException) failure.status >= 500 else failure is java.io.IOException
-        if (gone) {
+        if (failure != null && isGone(failure)) {
             lostContact = true
-            _state.update { it.copy(error = unreachable(failure!!)) }
+            _state.update { it.copy(error = unreachable(failure)) }
         } else if (failure == null && lostContact) {
             lostContact = false
             refresh()
         }
     }
+
+    private fun isGone(failure: Throwable) =
+        if (failure is ApiException) failure.status >= 500 else failure is java.io.IOException
 
     private fun applyStatus(status: StatusDto) =
         _state.update { s -> s.copy(snapshot = s.snapshot?.copy(status = status)) }

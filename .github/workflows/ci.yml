@@ -12,6 +12,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The repository is public, so a leaked key must stop a change before it is merged.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # the scan reads the whole history
+      - name: Scan for secrets
+        run: |
+          eval "$(grep '^GITLEAKS_VERSION=' scripts/check.sh)"
+          GOBIN="$RUNNER_TEMP" go install "github.com/zricethezav/gitleaks/v8@$GITLEAKS_VERSION"
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact .
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -145,7 +159,7 @@ jobs:
           Git-Checked -C "$env:RUNNER_TEMP\newer" add NEWER
           Git-Checked -C "$env:RUNNER_TEMP\newer" commit -q -m newer
           Git-Checked -C "$env:RUNNER_TEMP\newer" push -q origin main
-          .\deploy\windows\update.ps1
+          .\deploy\windows\update.ps1 -Unchecked      # the copy has no checks to look up
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path NEWER)) { throw "update.ps1 failed" }
           .\deploy\windows\rollback.ps1
           if ($LASTEXITCODE -ne 0 -or (Test-Path NEWER)) { throw "rollback.ps1 failed" }

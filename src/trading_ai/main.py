@@ -28,13 +28,14 @@ Examples
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import click
 
@@ -599,13 +600,16 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         paper_book = None
     if not no_db:
         from trading_ai.storage import TradeRecorder, TradingStore, restore_paper_account
+        book = None
+        if broker_name != "paper":
+            try:
+                book = f"{broker_name}:{broker.get_account().account_id}"
+            except Exception as exc:
+                _start_failed(f"Could not read the account: {exc}")
+        elif paper_book:
+            book = f"paper:{paper_book}"
         try:
             store = TradingStore(db_url)
-            book = None
-            if broker_name != "paper":
-                book = f"{broker_name}:{broker.get_account().account_id}"
-            elif paper_book:
-                book = f"paper:{paper_book}"
             if standby and book is not None:
                 # Wait BEFORE restoring state or writing a run row: a paper
                 # book restored now would be hours stale at takeover.
@@ -625,13 +629,11 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
             recorder.start(symbol_list, capital, event_bus)
             info(f"History  : saving to {store.dialect} database (run {recorder.run_id[:8]})")
         except Exception as exc:
-            if standby:   # a standby without the database can't hold the lease: never trade
-                error(f"Standby stopped — database unavailable: {exc}")
-                if standby_lease is not None:
-                    standby_lease.release()
-                return
-            warn(f"Trade history disabled — database unavailable: {exc}")
-            recorder = None
+            # Never trade without it: the lease, saved pause and stops, reconciliation
+            # and phone limits all live there. --no-db is the deliberate way to do that.
+            if standby_lease is not None:
+                standby_lease.release()
+            _database_unusable(exc)
 
     # Smart execution (TRADING_EXEC_MODE=smart; default off): marketable limits
     # with a timeout, TWAP for large orders, TCA per fill. Wraps the broker, so
@@ -716,42 +718,47 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         # One engine per book: a second copy on the same account exits (75)
         # instead of double-trading. systemd: RestartPreventExitStatus=75.
         from trading_ai.runtime.lease import EXIT_LEASE_HELD, EngineLease, LeaseHeldError
-        lease = standby_lease or EngineLease(recorder.store.engine, recorder.book)
         try:
-            lease.acquire()   # no-op when the standby already holds it
-        except LeaseHeldError as exc:
-            error(str(exc))
-            recorder.stop(broker)
-            raise SystemExit(EXIT_LEASE_HELD) from None
-        lease.start_heartbeat(on_lost=lambda why: engine.pause(f"engine lease lost: {why}"))
-        # Durable activity history (before alerts, so reloaded events aren't re-pushed).
-        from trading_ai.storage.events import EventStore
-        engine.activity.attach_store(EventStore(recorder.store.engine, recorder.book))
-        # A plain-English "why" for every order (phone "Why?" screen).
-        from trading_ai.storage.explanations import ExplanationStore
-        explanations = ExplanationStore(recorder.store.engine, book=recorder.book)
-        engine.attach_explanations(explanations)
+            lease = standby_lease or EngineLease(recorder.store.engine, recorder.book)
+            try:
+                lease.acquire()   # no-op when the standby already holds it
+            except LeaseHeldError as exc:
+                error(str(exc))
+                recorder.stop(broker)
+                raise SystemExit(EXIT_LEASE_HELD) from None
+            lease.start_heartbeat(on_lost=lambda why: engine.pause(f"engine lease lost: {why}"))
+            # Durable activity history (before alerts, so reloaded events aren't re-pushed).
+            from trading_ai.storage.events import EventStore
+            engine.activity.attach_store(EventStore(recorder.store.engine, recorder.book))
+            # A plain-English "why" for every order (phone "Why?" screen).
+            from trading_ai.storage.explanations import ExplanationStore
+            explanations = ExplanationStore(recorder.store.engine, book=recorder.book)
+            engine.attach_explanations(explanations)
 
-        from trading_ai.engine.reconciliation import Reconciler
-        reconciler = Reconciler(
-            broker,
-            expected=recorder.expected_positions,
-            adopt_order=recorder.record_order,
-            known_order=recorder.knows_order,
-            on_mismatch=lambda reason: engine.pause(reason),
-        )
-        recorder.sync(broker)   # first record what filled while off (stops at the broker)
-        startup = reconciler.startup()
-        if not startup.ok:
-            warn("Positions differ from recorded history (accepted as starting point):")
-            for issue in startup.issues():
-                console.print(f"    [muted]{issue}[/muted]")
-        engine.attach_reconciler(reconciler)
-        from trading_ai.storage.exits import ExitStore
-        engine.exits.attach_store(ExitStore(recorder.store.engine, recorder.book))
-        from trading_ai.storage.engine_state import EngineStateStore
-        engine.attach_state_store(EngineStateStore(recorder.store.engine, recorder.book))
-        engine.restore_income(recorder.interest_earned())
+            from trading_ai.engine.reconciliation import Reconciler
+            reconciler = Reconciler(
+                broker,
+                expected=recorder.expected_positions,
+                adopt_order=recorder.record_order,
+                known_order=recorder.knows_order,
+                on_mismatch=lambda reason: engine.pause(reason),
+            )
+            recorder.sync(broker)   # first record what filled while off (stops at the broker)
+            startup = reconciler.startup()
+            if not startup.ok:
+                warn("Positions differ from recorded history (accepted as starting point):")
+                for issue in startup.issues():
+                    console.print(f"    [muted]{issue}[/muted]")
+            engine.attach_reconciler(reconciler)
+            from trading_ai.storage.exits import ExitStore
+            engine.exits.attach_store(ExitStore(recorder.store.engine, recorder.book))
+            from trading_ai.storage.engine_state import EngineStateStore
+            engine.attach_state_store(EngineStateStore(recorder.store.engine, recorder.book))
+            engine.restore_income(recorder.interest_earned())
+        except Exception as exc:
+            if lease is not None:
+                lease.release()
+            _database_unusable(exc)
         if engine.is_paused:
             warn(f"Engine starts PAUSED ({engine.pause_reason}). Resume from the phone "
                  "or API when you're ready.")
@@ -760,7 +767,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     # and loosen them back (never above .env) only after a delay.
     bounded = None
     if recorder is not None:
-        from trading_ai.controls import BoundedLimits, LimitOverrideStore
+        from trading_ai.controls import BoundedLimits, ControlsError, LimitOverrideStore
         from trading_ai.controls.bounded import apply_to_engine, loosen_delay_from_env
         from trading_ai.storage.audit import AuditLog
         try:
@@ -771,9 +778,15 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                 audit=AuditLog(recorder.store.engine),
                 on_change=apply_to_engine(engine), loosen_delay=loosen_delay_from_env())
             bounded.start()
-        except Exception as exc:
+        except ControlsError as exc:
             warn(f"Phone limit controls disabled: {exc}")
             bounded = None
+        except Exception as exc:     # tighter limits set on the phone would be lost
+            if lease is not None:
+                lease.release()
+            _database_unusable(exc)
+        with contextlib.suppress(OSError):       # it works: a new fault alerts at once
+            DATABASE_ALERT_MARK.unlink(missing_ok=True)
 
     # Deposits / withdrawals. Paper: simulated, only for a named --paper-book
     # (an unnamed paper run is thrown away on exit). Real broker: manual —
@@ -862,15 +875,18 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
         from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
         from trading_ai.dashboard.app import run_dashboard
         dash_host = resolve_dashboard_host()
-        for msg in check_dashboard_bind(dash_host, debug=False):
-            warn(msg)
-        threading.Thread(
-            target=run_dashboard,
-            kwargs={"engine": engine, "broker": broker, "host": dash_host,
-                    "port": 8050, "debug": False},
-            daemon=True,
-        ).start()
-        success("Dashboard → [highlight]http://localhost:8050[/highlight]")
+        try:
+            check_dashboard_bind(dash_host)
+        except ValueError as exc:
+            error(f"Dashboard not started: {exc}")      # trading carries on without it
+        else:
+            threading.Thread(
+                target=run_dashboard,
+                kwargs={"engine": engine, "broker": broker, "host": dash_host,
+                        "port": 8050, "debug": False},
+                daemon=True,
+            ).start()
+            success("Dashboard → [highlight]http://localhost:8050[/highlight]")
 
     if with_api:
         from trading_ai.api.config import ApiConfigError, ApiSettings
@@ -978,6 +994,7 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
 
     adjustments: list = []
     if provider.name != "synthetic":
+        from trading_ai.portfolio.dividends import DividendStops, yfinance_dividends
         from trading_ai.portfolio.splits import SplitAdjuster, yfinance_splits
         def _split_alert(message: str, sym: str, urgent: bool) -> None:
             # "data_outage" with a symbol is the urgent "stop-loss not being checked".
@@ -985,7 +1002,9 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
                                    level="critical" if urgent else "warning", symbol=sym)
 
         adjustments = [SplitAdjuster(broker_instance, engine.exits, recorder,
-                                     yfinance_splits, alert=_split_alert)]
+                                     yfinance_splits, alert=_split_alert),
+                       DividendStops(broker_instance, engine.exits, recorder,
+                                     yfinance_dividends, alert=_split_alert)]
 
     def _on_cycle(report: CycleReport) -> None:
         if governance is not None:
@@ -1027,7 +1046,6 @@ def run(symbols: str, broker_name: str, paper: bool, trade: bool, allow_short: b
     def _graceful(signum: int, _frame: object) -> None:
         raise KeyboardInterrupt  # same clean path as Ctrl+C
 
-    import contextlib
     with contextlib.suppress(ValueError):  # not in the main thread (e.g. tests)
         _signal.signal(_signal.SIGTERM, _graceful)
 
@@ -1147,7 +1165,7 @@ def _apply_governance(governance: Any, routers: dict[str, Any]) -> None:
         warn(f"Promotion gates check failed: {exc}")
 
 
-def _start_failed(message: str) -> None:
+def _start_failed(message: str) -> NoReturn:
     """
     Give up on starting: say why on screen and in the log file (the appliance
     keeps only the log), and exit non-zero so whatever started us knows.
@@ -1157,6 +1175,38 @@ def _start_failed(message: str) -> None:
     error(message)
     logger.error(message)
     sys.exit(1)
+
+
+DATABASE_ALERT_MARK = Path("data") / "database-alert-sent"
+DATABASE_ALERT_EVERY = 6 * 3600.0     # seconds; a supervisor retries every few minutes
+
+
+def _database_unusable(exc: Exception) -> NoReturn:
+    """Refuse to start without the trading database, and tell the phone (ntfy)."""
+    import time
+
+    from trading_ai.notify.base import Alert
+    from trading_ai.notify.ntfy import NtfyNotifier
+    from trading_ai.storage import DatabaseDamagedError
+
+    what = "is damaged or missing" if isinstance(exc, DatabaseDamagedError) else "can't be used"
+    try:
+        due = time.time() - DATABASE_ALERT_MARK.stat().st_mtime >= DATABASE_ALERT_EVERY
+    except OSError:
+        due = True
+    ntfy = NtfyNotifier.from_env() if due else None
+    # No details in the push: the error can name folders, hosts and users.
+    if ntfy is not None and ntfy.send(Alert(
+            title="Trading stopped: database problem",
+            message=f"The trading database {what}, so the engine did not start. Nothing is "
+                    "trading and the engine is not watching stops. The log has the details.",
+            priority="urgent", tags=("rotating_light",), kind="error")):
+        with contextlib.suppress(OSError):
+            DATABASE_ALERT_MARK.parent.mkdir(parents=True, exist_ok=True)
+            DATABASE_ALERT_MARK.touch()
+    _start_failed(f"Not trading: the trading database {what}: {exc}\n"
+                  "The file was not replaced. See \"The database is damaged\" in "
+                  "docs/runbook.md.")
 
 
 def _account_capital(broker: Any) -> float:
@@ -1268,7 +1318,7 @@ def history(db_url: str | None, limit: int, symbol: str | None) -> None:
 
 @cli.command()
 @click.option("--host",  default=None,
-              help="Address to listen on (default: $DASHBOARD_HOST or 127.0.0.1)")
+              help="Address on this machine to listen on (default: $DASHBOARD_HOST or 127.0.0.1)")
 @click.option("--port",  default=8050, show_default=True, help="Port to listen on")
 @click.option("--debug", is_flag=True, default=False,     help="Enable Dash debug mode")
 @click.option("--db-url", default=None,
@@ -1294,8 +1344,7 @@ def dashboard(host: str | None, port: int, debug: bool,
     from trading_ai.core.safety import check_dashboard_bind, resolve_dashboard_host
     host = resolve_dashboard_host(host)
     try:
-        for msg in check_dashboard_bind(host, debug):
-            warn(msg)
+        check_dashboard_bind(host)
     except ValueError as exc:
         error(str(exc))
         sys.exit(1)

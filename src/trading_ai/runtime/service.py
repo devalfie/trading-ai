@@ -36,16 +36,19 @@ from typing import Any
 import pandas as pd
 from loguru import logger
 
+from trading_ai.core.exceptions import BrokerConnectionError
 from trading_ai.core.models import OrderSide, Signal, TimeFrame
 from trading_ai.data.freshness import DaysWithout, missing_session
 from trading_ai.engine.exits import CONFIRM_WINDOW, MAX_QUOTE_AGE, Quote
 from trading_ai.runtime.bars import closed_bars
 from trading_ai.runtime.calendar import MarketCalendar
 from trading_ai.runtime.scheduler import BarScheduler, ScheduleConfig
+from trading_ai.storage.integrity import running_problem
 
 STOPS_BLIND_AFTER = timedelta(minutes=15)
 """Alert when a held symbol has had no fresh price for this long in market hours."""
 _DAILY_RETRY = timedelta(seconds=60)
+_FLATTEN_TRIES, _FLATTEN_WAIT = 5, 2.0     # extra passes when closing everything on exit
 
 _INTRADAY_HISTORY = (TimeFrame.M1, TimeFrame.M5, TimeFrame.M15, TimeFrame.M30, TimeFrame.H1)
 ENGINE_BARS = 400
@@ -109,6 +112,7 @@ class SymbolResult:
     signal: Signal | None = None
     detail: str | None = None
     fetch_failed: bool = False
+    broker_failed: bool = False    # the broker couldn't be read, so nothing was decided
 
     @property
     def no_data(self) -> bool:
@@ -197,6 +201,7 @@ class TradingService:
         self._sleep = sleep or self._stop.wait
         self._next_match_at = 0.0
         self._started = False
+        self._damaged = False        # the database file can't be trusted any more
         self.last_report: CycleReport | None = None
         self._cycles_without_data = 0
         self._days_without = DaysWithout()
@@ -272,6 +277,11 @@ class TradingService:
         """
         if flatten:
             self.engine.emergency_stop("flatten on exit")
+            for _ in range(_FLATTEN_TRIES):      # nothing retries once we have exited
+                if not self.engine.flattening:
+                    break
+                self._sleep(_FLATTEN_WAIT)
+                self.engine.retry_closes()
         if self.recorder is not None:
             try:
                 self.recorder.stop(self.engine.broker)
@@ -316,6 +326,7 @@ class TradingService:
             self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
             if self._stop.is_set():
                 break
+            self._retry_closes()
             if exit_every and self._monotonic() - last_exit_check >= exit_every:
                 self.check_exits_between_bars()
                 last_exit_check = self._monotonic()
@@ -342,6 +353,7 @@ class TradingService:
             return self._run_cycle(symbols, now)
 
     def _run_cycle(self, symbols: Sequence[str] | None, now: datetime | None) -> CycleReport:
+        self.check_database()        # before any decision
         now = now or self._now()
         self.engine.heartbeat(max_age_seconds=self.config.heartbeat_max_age)
         if symbols is None:
@@ -354,6 +366,7 @@ class TradingService:
             report.results.append(self._process_symbol(sym, now))
         self._watch_data(report)
 
+        self._retry_closes()
         report.exits = list(self.engine.check_exits())
         self._rebalance_sleeve(now)
         self.engine.sync_broker_stops()
@@ -366,15 +379,26 @@ class TradingService:
         self.last_report = report
         return report
 
+    def _retry_closes(self) -> None:
+        """Sales that failed are tried again, whatever the bar or exit-check timing."""
+        if not self._may_sell():
+            return
+        try:
+            self.engine.retry_closes()
+        except Exception as exc:
+            logger.error(f"Retrying failed closes went wrong: {exc}")
+
     def check_exits_between_bars(self) -> list[str]:
         """
         Sell-only pass over held positions that have saved stop/target levels and
         an open market, then the circuit breaker: on daily bars it would
         otherwise look at the account once a day. Makes no broker or data calls when there are none. Does
-        nothing without the engine lease. Never raises.
+        nothing without the engine lease (but see :meth:`_may_sell`). Never raises.
         """
         try:
             if self.lease is not None and not self.lease.held:
+                self.check_database()        # is that only because the file broke?
+            if not self._may_sell():
                 return []
             self.engine.settle_unknown()   # a late-found fill needs its stop now
             self._restore_stops()
@@ -494,7 +518,7 @@ class TradingService:
             return
         at = self._now() + _DAILY_RETRY
         for r in report.results:
-            if r.no_data and self.calendar.is_open(r.symbol, at):
+            if (r.no_data or r.broker_failed) and self.calendar.is_open(r.symbol, at):
                 self.scheduler.retry(r.symbol, at)
 
     def _quotes(self, symbols: list[str]) -> dict[str, Quote]:
@@ -526,8 +550,53 @@ class TradingService:
         worker.join(max(0.0, deadline - time.monotonic()))
         return dict(out)
 
+    def check_database(self) -> None:
+        """
+        Notice a database that broke while the engine was running, or a lost lease
+        (it is never regained: only a restart helps). ``/healthz`` fails until that
+        is over. Damage also pauses new orders, while stops keep being checked from
+        memory. Never raises.
+        """
+        if self.recorder is None:
+            return
+        store = self.recorder.store
+        found = running_problem(store.engine, store.url)
+        problem, self._damaged = found or (None, False)
+        if problem is None and self.lease is not None and not self.lease.held:
+            problem = "this engine lost its lock on the account"
+        before, self.engine.database_problem = self.engine.database_problem, problem
+        watched, self.engine.stops_watched = self.engine.stops_watched, self._may_sell()
+        if self._damaged and not self.engine.is_paused:     # again after a Resume, too
+            self.engine.pause("the trading database is damaged")
+        if problem and (not before or (watched and not self.engine.stops_watched)):
+            logger.critical(f"The trading database can't be used: {problem}")
+            if not self.engine.stops_watched:
+                message = ("The engine lost its lock on the account, so it no longer checks "
+                           "stops between price bars. It needs a restart.")
+            elif self._damaged:
+                message = ("The trading database is damaged, so new trades are paused. Stops "
+                           "are still checked while the engine runs. Restore a backup before "
+                           "restarting it.")
+            else:
+                message = "The trading database can't be reached; nothing is being saved."
+            self.engine.activity.record("error", message, level="critical")
+        elif before and not problem:
+            logger.info("The trading database works again")
+
+    def _may_sell(self) -> bool:
+        """
+        Whether this engine may act on stops between bars: it holds the lease, or lost it
+        only because the file it lives in is damaged. No other engine can start on that
+        file, so nobody else would watch them. An unreachable server is different:
+        another engine may have taken over.
+        """
+        if self.lease is None or self.lease.held:
+            return True
+        return self._damaged and not self.lease.taken
+
     def housekeeping(self) -> None:
         """Book-keeping that is useful even while every market is shut."""
+        self.check_database()
         self._accrue(self._now())
         try:
             self._sync()
@@ -564,7 +633,7 @@ class TradingService:
                 logger.warning(f"Paper cash accrual failed: {exc}")
 
     def _sync(self) -> None:
-        if self.recorder is None:
+        if self.recorder is None or self._damaged:
             return
         broker = self.engine.broker
         self.recorder.sync(broker)
@@ -603,6 +672,9 @@ class TradingService:
             if self.shadow is not None:
                 self.shadow.observe(sym, df, signal)   # never raises, never trades
             return SymbolResult(sym, "signal" if signal else "no signal", signal)
+        except BrokerConnectionError as exc:
+            logger.warning(f"{sym}: {exc}")
+            return SymbolResult(sym, "error", detail=str(exc), broker_failed=True)
         except Exception as exc:
             logger.warning(f"{sym}: {exc}")
             return SymbolResult(sym, "error", detail=str(exc))

@@ -138,6 +138,8 @@ your topic, and set the same topic on the server.
 | Paused by reconciliation | Reconciliation mismatch: trading paused | urgent |
 | Resumed | Trading resumed | default |
 | Kill switch | KILL SWITCH: closing all positions | urgent |
+| Kill switch could not close something (repeats hourly) | KILL SWITCH: still holding positions | urgent |
+| A stop-loss or other sale failed (repeats hourly) | Could not sell: AAPL | urgent |
 | Circuit breaker | Circuit breaker tripped | urgent |
 | Deposit/withdrawal requested, confirmed, cancelled | Withdrawal requested … | high |
 | Deposit/withdrawal settled | Funding settled | high |
@@ -158,7 +160,7 @@ Nothing, including Dash callbacks and assets, is served before login.
 | `TRADING_DASHBOARD_API_URL` | Optional URL of the engine's API (e.g. `http://127.0.0.1:8765`) for live state. |
 
 Keep it on `127.0.0.1` and reach it through `tailscale serve`, like the phone API.
-Binding elsewhere prints a warning; debug mode on a non-loopback address is refused.
+Any other address is refused, by the dashboard itself and by `trading-ai config check`.
 
 ## Rotating a token
 

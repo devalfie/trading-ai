@@ -23,8 +23,6 @@ masked as `***` in every log line.
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
 | `TRADING_AI_ENV` | `development` |  | development / staging / production. |
-| `TRADING_AI_LOG_LEVEL` | `INFO` |  | DEBUG / INFO / WARNING / ERROR. |
-| `TRADING_AI_LOG_FILE` | `logs/trading.log` |  | Where the full log goes. |
 | `TRADING_AI_LOG_JSON` | `0` |  | 1 = one JSON object per log line (for a log shipper). |
 | `TRADING_AI_STRATEGIES_FILE` | `config/strategies.yaml` |  | Which strategies run, live or shadow. |
 | `TRADING_AI_BROKER` | `paper` |  | paper / alpaca (deploy/run-engine.sh). |
@@ -173,9 +171,7 @@ masked as `***` in every log line.
 
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
-| `DASHBOARD_HOST` | `127.0.0.1` |  | Dashboard bind address. |
-| `DASHBOARD_PORT` | `8050` |  | Dashboard port. |
-| `DASHBOARD_DEBUG` | `false` |  | Dash debug mode (never on a server). |
+| `DASHBOARD_HOST` | `127.0.0.1` |  | Dashboard bind address; must be this machine only. |
 | `TRADING_DASHBOARD_PASSWORD` |  | yes | Dashboard login (12+ chars). Empty = API token, else a one-time password. |
 | `TRADING_DASHBOARD_BOOK` |  |  | Book to show; empty = latest run. |
 | `TRADING_DASHBOARD_API_URL` |  |  | Live engine API for the dashboard. |
@@ -198,10 +194,7 @@ masked as `***` in every log line.
 | `TRADING_SHADOW_CHALLENGERS` |  |  | Comma list of strategies.yaml ids to run as shadow challengers on live bars. |
 | `TRADING_BENCH_CACHE` | `~/.cache/trading-ai/bench` |  | Research only: cache folder for benchmark price data. |
 | `TRADING_ARENA_DIR` |  |  | Research only: where the strategy arena keeps its trial ledger and leaderboard. |
-| `BINANCE_API_KEY` |  | yes | Binance key (unused by the engine). |
-| `BINANCE_SECRET_KEY` |  | yes | Binance secret. |
-| `NEWS_API_KEY` |  | yes | newsapi.org key. |
-| `ALPHA_VANTAGE_KEY` |  | yes | alphavantage.co key. |
-| `IB_HOST` | `127.0.0.1` |  | Interactive Brokers gateway host. |
-| `IB_PORT` | `7497` |  | Interactive Brokers gateway port. |
-| `IB_CLIENT_ID` | `1` |  | Interactive Brokers client id. |
+| `BINANCE_API_KEY` |  | yes | Not used. Listed so logs hide it. |
+| `BINANCE_SECRET_KEY` |  | yes | Not used. Listed so logs hide it. |
+| `NEWS_API_KEY` |  | yes | Not used by the engine. Listed so logs hide it. |
+| `ALPHA_VANTAGE_KEY` |  | yes | Not used. Listed so logs hide it. |
