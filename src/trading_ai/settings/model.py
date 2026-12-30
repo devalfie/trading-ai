@@ -36,8 +36,6 @@ class _Section(BaseModel):
 class AppSettings(_Section):
     env: Literal["development", "staging", "production"] = Field(
         "development", alias="TRADING_AI_ENV")
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
-        "INFO", alias="TRADING_AI_LOG_LEVEL")
     broker: Literal["paper", "alpaca"] = Field("paper", alias="TRADING_AI_BROKER")
     mode: Literal["paper", "live"] = Field("paper", alias="TRADING_AI_MODE")
     confirm_live: str = Field("", alias="TRADING_AI_CONFIRM_LIVE")
@@ -66,7 +64,6 @@ class ApiSection(_Section):
 
 class DashboardSection(_Section):
     host: str = Field("127.0.0.1", alias="DASHBOARD_HOST")
-    port: int = Field(8050, ge=1, le=65535, alias="DASHBOARD_PORT")
     password: SecretStr = Field(SecretStr(""), alias="TRADING_DASHBOARD_PASSWORD")
 
 

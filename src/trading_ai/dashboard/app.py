@@ -595,7 +595,9 @@ def run_dashboard(
     db_url: str | None = None,
     book: str | None = None,
 ) -> None:
-    """Create and run the dashboard (blocking)."""
+    """Create and run the dashboard (blocking). Refuses any non-loopback host."""
+    from trading_ai.core.safety import check_dashboard_bind
+    check_dashboard_bind(host)
     app = create_dashboard(engine=engine, broker=broker, host=host, port=port, debug=debug,
                            db_url=db_url, book=book)
     print(f"\n🌐 Dashboard running at http://{host}:{port}  (login required)\n", file=sys.stderr)

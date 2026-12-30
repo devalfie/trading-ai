@@ -37,12 +37,15 @@ All but `check.ps1` need an administrator window.
 |---|---|
 | `deploy\windows\check.ps1` | Says in plain words what works and what does not |
 | `deploy\windows\setup.ps1` | Change keys or alerts; repairs the installation |
-| `deploy\windows\update.ps1` | Newest version. Puts the old one back if it does not start |
+| `deploy\windows\update.ps1` | Newest version that passed its automated checks. Puts the old one back if it does not start |
 | `deploy\windows\rollback.ps1` | Back to the version before the last update |
 
 Install, update and rollback use exactly the library versions the tests run with
 (`requirements/deploy.lock`). If those cannot be downloaded they stop and say so,
 and `check.ps1` reports any library that differs.
+
+If the newest version is still being checked, `update.ps1` takes the newest one that
+passed, or says to try again later. `-Unchecked` skips that question.
 
 An update takes a backup first. If it changed the database format, going back
 also means restoring that backup: `rollback.ps1` says so and waits for

@@ -32,7 +32,7 @@ jobs:
           ANDROID_SDK_ROOT: ""
           TAI_SIGNING_DIR: ${{ runner.temp }}\signing
         run: |
-          ("y`n" * 40) | cmd /c RELEASE-APP.bat
+          ("y`n" * 40) | cmd /c RELEASE-APP.bat --build-only
           if ($LASTEXITCODE -ne 0) { throw "RELEASE-APP.bat exited with $LASTEXITCODE" }
           if (-not (Test-Path android\dist\trading-ai-viewer-*.apk)) { throw "no APK was built" }
 

@@ -25,7 +25,7 @@ from trading_ai.settings import (
     load_settings,
 )
 from trading_ai.settings.docs import render
-from trading_ai.settings.registry import BY_NAME, LEGACY_NAMES
+from trading_ai.settings.registry import BY_NAME
 from trading_ai.settings.secrets import Redactor, parse_env_text
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,6 +83,7 @@ CASES = [
     ({"TRADING_API_HOST": "0.0.0.0"}, "TRADING_API_HOST"),
     ({"TRADING_API_HOST": "192.168.1.5"}, "TRADING_API_HOST"),
     ({"DASHBOARD_HOST": "0.0.0.0"}, "DASHBOARD_HOST"),
+    ({"DASHBOARD_HOST": "192.168.1.5", "TRADING_DASHBOARD_PASSWORD": "x" * 20}, "DASHBOARD_HOST"),
     ({"TRADING_DASHBOARD_PASSWORD": "short"}, "TRADING_DASHBOARD_PASSWORD"),
     ({"TRADING_AI_MODE": "live", "TRADING_AI_BROKER": "alpaca", "ALPACA_API_KEY": "k" * 20,
       "ALPACA_SECRET_KEY": "s" * 40, "TRADING_AI_CONFIRM_LIVE": "I_UNDERSTAND_REAL_MONEY"},
@@ -101,7 +102,6 @@ CASES = [
      "TRADING_PORTFOLIO_MAX_GROSS"),
     ({"TRADING_FUNDING_MAX_WITHDRAWAL": "5000"}, "TRADING_FUNDING_MAX_WITHDRAWAL"),
     ({"TRADING_FUNDING_COOLING_OFF_HOURS": "1"}, "TRADING_FUNDING_COOLING_OFF_HOURS"),
-    ({"TRADING_AI_ENV": "production", "DASHBOARD_DEBUG": "true"}, "DASHBOARD_DEBUG"),
 ]
 
 
@@ -185,8 +185,21 @@ def test_env_example_names_are_known() -> None:
     names = set(parse_env_text((ROOT / ".env.example").read_text()))
     commented = set(re.findall(r"^#\s*([A-Z][A-Z0-9_]+)=", (ROOT / ".env.example").read_text(),
                                re.M))
-    unknown = (names | commented) - set(BY_NAME) - LEGACY_NAMES
+    unknown = (names | commented) - set(BY_NAME)
     assert not unknown, f"add to settings/registry.py: {sorted(unknown)}"
+
+
+def test_every_listed_variable_is_read_somewhere() -> None:
+    """A documented setting that nothing reads looks like it works and does not."""
+    built_from_prefix = ("TRADING_LIMIT_", "TRADING_PORTFOLIO_", "TRADING_FUNDING_MAX_")
+    hidden_only = {"BINANCE_API_KEY", "BINANCE_SECRET_KEY", "ALPHA_VANTAGE_KEY"}
+    only_describe = {"registry.py", "setup_wizard.py", "status.py"}
+    text = "\n".join(p.read_text(encoding="utf-8")
+                     for d in ("src", "scripts", "deploy") for p in (ROOT / d).rglob("*")
+                     if p.suffix in (".py", ".sh", ".ps1") and p.name not in only_describe)
+    unread = {n for n in BY_NAME if not n.startswith(built_from_prefix)
+              and not re.search(rf"\b{n}\b", text)}
+    assert unread == hidden_only
 
 
 def test_registry_covers_every_variable_in_the_code() -> None:

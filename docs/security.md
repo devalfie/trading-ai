@@ -160,7 +160,7 @@ Nothing, including Dash callbacks and assets, is served before login.
 | `TRADING_DASHBOARD_API_URL` | Optional URL of the engine's API (e.g. `http://127.0.0.1:8765`) for live state. |
 
 Keep it on `127.0.0.1` and reach it through `tailscale serve`, like the phone API.
-Binding elsewhere prints a warning; debug mode on a non-loopback address is refused.
+Any other address is refused, by the dashboard itself and by `trading-ai config check`.
 
 ## Rotating a token
 

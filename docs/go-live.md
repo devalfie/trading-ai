@@ -25,10 +25,14 @@ Every one of these must hold. Anything missing or unreadable counts as a fail.
 | Length | 252 trading days (about a year) on the strategy settings in use now; changing them restarts the count |
 | Cash | Beat cash at UK Bank Rate, in pounds after costs, by more than luck would explain (95% interval above zero). A Bank Rate set below 4% is counted as 4% |
 | Fund mix | The same against an S&P 500 fund plus that cash, mixed to the same worst fall |
-| Exchange rate | Also ahead of US T-bills in dollars, so a falling pound cannot pass for skill |
+| Trading itself | Also ahead of US T-bills in dollars, by more than luck would explain, so neither a falling pound nor interest can pass for skill |
 | Record quality | Real market prices, unaltered audit chain, newest entry at most 7 days old, at most 5% of days missing or late, at least 20 trades |
 | Same trading | Same shares, daily timeframe, no short selling |
 | Approval | Each strategy set `mode: live` is approved for a live stage on the phone, and no other is. To trade one that was in shadow, set it `live` in the yaml first, which restarts the record |
+
+Idle cash earns interest on both sides. The engine's idle dollars are paid a US T-bill fund's
+return, on the paper account's terms: 5% kept back, a cost on every change, nothing on money in
+shares. A real account must actually pay that for the comparison to hold (see the sign-off list).
 
 **No setting, file or flag changes this bar.** With `--live` and no proof the engine refuses to
 start. If the account already holds shares it starts sell-only, so they stay protected. The check
@@ -37,6 +41,8 @@ engine falls behind.
 
 Keep the paper record being written while you trade live, or buying stops after 7 days. It is honest
 to expect this to stay locked: no tested strategy has so far beaten cash by more than luck.
+At today's size the pound's swings against the dollar are also far larger than anything the engine
+makes, so even a very good engine would rarely pass (research log, P-01).
 
 ## The lifecycle
 
@@ -128,5 +134,7 @@ Tick every line yourself. If any line can't be ticked, stay on paper.
 - [ ] Hard limits in `.env` (`TRADING_LIMIT_*`) are set to amounts you can afford to lose.
 - [ ] The kill switch works from your phone (test it on paper first).
 - [ ] Last night's backup restores (`scripts/dr_drill.py`) and phone alerts arrive.
+- [ ] The real account pays interest on idle dollars, near the US T-bill rate. The proof counts it;
+      without it, treat the proof as not passed.
 - [ ] You have decided the tax jurisdiction and per-trade cap (phase 3 owner action 4).
 - [ ] You start the server with `--live` yourself. No thread, script or schedule ever does this.

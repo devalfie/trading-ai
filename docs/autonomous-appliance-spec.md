@@ -144,7 +144,7 @@ test and planning rounds stop; tests run on each change instead.
 
 C and D come early because every day without a running forward record is evidence lost.
 
-**Shared files (conductor only):** `pyproject.toml`, `requirements/**`, `config/settings.yaml`,
+**Shared files (conductor only):** `pyproject.toml`, `requirements/**`,
 `.env.example`, `Makefile`, `START.bat`, `src/trading_ai/cli/**`, `main.py`, `api/app.py`,
 `api/schemas.py`, `api/server.py`, `engine/decision_engine.py`, `runtime/service.py`,
 `docs/mobile-api.md`, `docs/openapi.json`. Workers may add lines to `settings/registry.py`.

@@ -1,5 +1,7 @@
 """Tests for dashboard bind and live-trading guard rails."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from trading_ai.core.safety import (
@@ -33,16 +35,23 @@ class TestDashboardHost:
     @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "127.0.0.5"])
     def test_loopback(self, host):
         assert is_loopback(host)
-        assert check_dashboard_bind(host, debug=True) == []
+        check_dashboard_bind(host)
 
     @pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.10", "::", "myhost"])
-    def test_non_loopback_warns(self, host):
+    def test_non_loopback_refused(self, host):
         assert not is_loopback(host)
-        assert check_dashboard_bind(host, debug=False)
+        with pytest.raises(ValueError, match="only listens on this machine"):
+            check_dashboard_bind(host)
 
-    def test_debug_on_public_bind_refused(self):
-        with pytest.raises(ValueError):
-            check_dashboard_bind("0.0.0.0", debug=True)
+    def test_run_dashboard_refuses_the_network(self, monkeypatch):
+        from trading_ai.dashboard import app
+        started = []
+        monkeypatch.setattr(app, "create_dashboard", lambda **kw: SimpleNamespace(
+            run=lambda **run_kw: started.append(run_kw["host"])))
+        with pytest.raises(ValueError, match="only listens on this machine"):
+            app.run_dashboard(host="0.0.0.0")
+        app.run_dashboard(host="127.0.0.1")
+        assert started == ["127.0.0.1"]
 
 
 class TestLiveConfirmation:
