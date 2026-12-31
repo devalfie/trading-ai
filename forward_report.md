@@ -31,13 +31,13 @@ Followed by the same engine, for the record only: never traded, not scored below
 
 - `wide` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.03% from 2026-12-24 to 2026-12-30, 4 days recorded. Champion over the same dates: +0.00%.
 - `wide_calm` (AMZN, BE, CEG, COST, CVX, EQIX, FCX, GEV, GOOGL, JPM, LIN, LLY, META, MRNA, MU, NEE, NVDA, TSLA, V, WELL, WMT, XOM): -0.03% from 2026-12-24 to 2026-12-30, 4 days recorded. Champion over the same dates: +0.00%.
-- `spread` (DBC, EEM, EFA, GLD, IEF, SPY, TLT, VNQ): +0.00% from 2026-12-24 to 2026-12-30, 4 days recorded. Champion over the same dates: +0.00%.
+- `spread` (DBC, EEM, EFA, GLD, IEF, SPY, TLT, VNQ): +0.00% from 2026-12-24 to 2026-12-31, 5 days recorded. Champion over the same dates: +0.00%.
 - Too early to judge `wide_calm` against `wide`: 3 of 252 paired days, 4 of 100 buys by `wide`; the VIX rule allowed buying on 4 of 4 days.
 
 ## Details
 
 2026-12-23 to 2026-12-31. Sessions with no record: 0. Records written too late (orders ignored): 0. Prices: yfinance.
-Audit head: `ad164723c8b83a24f5318d58707998a3b3a5f359faa9ad0767860dea347967c3`
+Audit head: `bae4a6a71bdc8798c75fc30bdd2b996c48ff91e913cd4e659be1149a406d5e71`
 
 Intervals are 95%. Sharpe is measured over T-bills.
 
